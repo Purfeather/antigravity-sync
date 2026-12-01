@@ -10,13 +10,15 @@
 
 | 插件名称 | 目录名 | 版本 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **Claude Studio** | `agy-claude-studio` | `2.1.0` | 原生界面美学插件（暖灰/黑曜石配色、毛玻璃、模型选择器、Clawd 等） |
+| **Claude Studio** | `agy-claude-studio` | `2.3.1` | 原生界面美学插件（暖灰/黑曜石配色、毛玻璃、模型选择器、Clawd 等） |
 | **Chrome DevTools** | `chrome-devtools-plugin` | `1.10.1` | Chrome DevTools & Puppeteer 自动化与调试插件 |
 | **RM Guard** | `rm-guard` | `1.1.0` | 本地破坏性命令防护插件 |
 | **Usage & Speed Monitor** | `usage-monitor` | `1.5.8` | 实时生成速度、TTFT、上下文与配额监控插件 |
 
 ### 2. 配置文件（`config/`）
-- `mcp_config.json`：全局 MCP 服务器配置
+- `mcp_config.json`：全局 MCP 服务器配置（目标：`~/.gemini/config/mcp_config.json`）
+- `plugin_data/agy-claude-studio/config.json`：Claude Studio 插件偏好设置（目标：`~/.gemini/antigravity/plugin_data/agy-claude-studio/config.json`）
+- `sidecar_data/usage-monitor/panel/data/settings.json`：Usage & Speed Monitor 插件偏好设置（目标：`~/.gemini/antigravity/sidecar_data/usage-monitor/panel/data/settings.json`）
 
 ---
 
@@ -27,7 +29,7 @@
 ```text
 请帮我从我的 GitHub 私有仓库 https://github.com/Purfeather/antigravity-sync 同步并部署 Antigravity 插件与配置：
 1. 克隆或拉取该仓库到临时目录（例如 ~/.gemini/antigravity/scratch/antigravity-sync）。
-2. 阅读仓库中的 README.md，按照其中的说明将 plugins/ 下的所有插件复制到 ~/.gemini/config/plugins/，并将 config/mcp_config.json 同步到 ~/.gemini/config/mcp_config.json（如已有自定义配置请先提示我确认）。
+2. 阅读仓库中的 README.md，按照其中的说明将 plugins/ 下的所有插件复制到 ~/.gemini/config/plugins/，并将 config/mcp_config.json 同步到 ~/.gemini/config/mcp_config.json，同时将 config/plugin_data/ 与 config/sidecar_data/ 下的插件偏好配置还原到 ~/.gemini/antigravity/ 对应路径（如已有自定义配置请先提示我确认）。
 3. 检查各插件目录下是否有 package.json（包括 sidecars 子目录），如有需要请执行 npm install 安装依赖。
 4. 完成后汇报所有插件的安装状态，并提醒我重启 Antigravity 客户端使其生效。
 ```

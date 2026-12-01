@@ -4,14 +4,14 @@ watch.log
 
 # Local user configuration (use config.example.json as template)
 config.json
+notify.json
+notify-state.json
 
 # Compiled Windows binaries (rebuild with `npm run build:installer`)
 installer.exe
 *.exe
 
-# Compiled macOS bundles & disk images (rebuild with `npm run build:macos`)
-*.app/
-*.dmg
+# Build output directory
 dist/
 
 # Dependencies & OS metadata

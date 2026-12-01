@@ -6,10 +6,13 @@ using System.IO;
 using System.Management;
 using System.Net.Http;
 using System.Net.WebSockets;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32;
 
 namespace AgyClaudeStudio
 {
@@ -18,6 +21,7 @@ namespace AgyClaudeStudio
         public string Id;
         public string Title;
         public string Url;
+        public string Type;
         public string WebSocketDebuggerUrl;
     }
 
@@ -44,7 +48,7 @@ namespace AgyClaudeStudio
             string manifestPath = Path.Combine(baseDir, "manifest.json");
             Dictionary<string, object> raw = MiniJson.ParseObject(File.ReadAllText(manifestPath, Encoding.UTF8));
             PluginManifest m = new PluginManifest();
-            m.Version = GetString(raw, "version", "2.1.0");
+            m.Version = GetString(raw, "version", "2.3.1");
             m.StyleId = GetString(raw, "styleId", "ag-claude-studio-css");
             m.SettingBinding = GetString(raw, "settingBinding", "__agClaudeStudioSetting");
             m.RemoveExpression = GetString(raw, "removeExpression", "");
@@ -435,6 +439,27 @@ namespace AgyClaudeStudio
             return null;
         }
 
+        public static bool IsHostPage(CdpPageInfo page, string raw)
+        {
+            Uri uri;
+            if (page.Type != "page" || !Uri.TryCreate(raw, UriKind.Absolute, out uri) ||
+                raw.IndexOf("sharedProcess.html", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                Regex.IsMatch(uri.AbsolutePath, @"/sidecars?/", RegexOptions.IgnoreCase)) return false;
+            if (Regex.IsMatch(page.Title.Trim(), @"^(?:(?:AGY\s+)?Claude\s+Studio|AGY\s+Claude\s+Style(?:\s+Studio)?|Antigravity\s+UI\s+(?:增强|增強|Enhanced|強化)|(?:Antigravity\s+)?Usage\s+Monitor|Swarm\s+Board)\s*\z", RegexOptions.IgnoreCase) &&
+                !Regex.IsMatch(uri.AbsolutePath, @"/c/[0-9a-f-]{36}(?:/|$)", RegexOptions.IgnoreCase)) return false;
+            if (uri.Scheme == "http" || uri.Scheme == "https")
+                return Array.IndexOf(new[] { "127.0.0.1", "localhost", "::1", "[::1]" }, uri.Host.ToLowerInvariant()) >= 0;
+            return raw.StartsWith("file://", StringComparison.OrdinalIgnoreCase) || raw.StartsWith("vscode-file://", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsFileActionDocument(CdpPageInfo page, string raw)
+        {
+            if (!IsHostPage(page, raw)) return false;
+            Uri live = new Uri(raw), initial = new Uri(page.Url);
+            return live.Scheme == initial.Scheme && live.Authority == initial.Authority &&
+                Regex.IsMatch(live.AbsolutePath, live.Scheme == "http" || live.Scheme == "https" ? @"^/c/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/?\z" : @"/workbench(?:\.desktop)?(?:\.main)?\.html\z", RegexOptions.IgnoreCase);
+        }
+
         public static async Task<List<CdpPageInfo>> ListPagesAsync(int port)
         {
             string url = string.Format("http://127.0.0.1:{0}/json/list", port);
@@ -460,8 +485,9 @@ namespace AgyClaudeStudio
                     info.Id = GetStr(t, "id") ?? wsUrl;
                     info.Title = GetStr(t, "title") ?? "";
                     info.Url = pageUrl;
+                    info.Type = type;
                     info.WebSocketDebuggerUrl = wsUrl;
-                    pages.Add(info);
+                    if (isSwarmSidecar || IsHostPage(info, pageUrl)) pages.Add(info);
                 }
             }
             return pages;
@@ -573,24 +599,63 @@ namespace AgyClaudeStudio
             return new string(buf, pos, buf.Length - pos);
         }
 
+        private static string ResolveRuntimeAssetPath(string baseDir, string fileName)
+        {
+            string srcPath = Path.Combine(Path.Combine(baseDir, "src"), fileName);
+            if (File.Exists(srcPath)) return srcPath;
+            return Path.Combine(baseDir, fileName);
+        }
+
         public static string ReadRuntimeBundle(string baseDir, PluginManifest manifest)
         {
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < manifest.Parts.Count; i++)
             {
                 if (i > 0) sb.Append('\n');
-                sb.Append(File.ReadAllText(Path.Combine(baseDir, manifest.Parts[i]), Encoding.UTF8));
+                sb.Append(File.ReadAllText(ResolveRuntimeAssetPath(baseDir, manifest.Parts[i]), Encoding.UTF8));
             }
             return sb.ToString();
         }
 
         public static void ReadBundleAndCssHashes(string baseDir, PluginManifest manifest, out string codeHash, out string cssHash)
         {
-            string css = File.ReadAllText(Path.Combine(baseDir, "style.css"), Encoding.UTF8);
+            string css = File.ReadAllText(ResolveRuntimeAssetPath(baseDir, "style.css"), Encoding.UTF8);
             string bundle = ReadRuntimeBundle(baseDir, manifest);
             codeHash = ComputeHash(bundle);
             cssHash = ComputeHash(css);
         }
+
+        private const string FrameEarlySkipGuardJs =
+            "    const shouldSkipEarlyFrame = (() => {\n" +
+            "      const proto = typeof location !== 'undefined' && location && location.protocol ? String(location.protocol).toLowerCase() : '';\n" +
+            "      if (!proto) return false;\n" +
+            "      if (/^(?:about|blob|data|chrome|chrome-extension|devtools|vscode-webview|agy-favicon):$/i.test(proto)) return true;\n" +
+            "      const href = location && location.href ? String(location.href) : '';\n" +
+            "      let parsedUrl = null;\n" +
+            "      if (href) { try { parsedUrl = new URL(href); } catch {} }\n" +
+            "      const pathname = String((location && location.pathname) || (parsedUrl ? parsedUrl.pathname : '') || '');\n" +
+            "      const isSubFrame = (() => { try { return typeof window !== 'undefined' && Boolean(window.top) && window.top !== window; } catch { return true; } })();\n" +
+            "      if (proto === 'plugin:') {\n" +
+            "        const pluginHost = String((location && (location.hostname || location.host)) || (parsedUrl ? parsedUrl.hostname : '') || '').toLowerCase();\n" +
+            "        return !pluginHost.startsWith('swarm--') && !/^plugin:\\/\\/swarm--/i.test(href);\n" +
+            "      }\n" +
+            "      if (proto === 'file:' || proto === 'vscode-file:') {\n" +
+            "        return isSubFrame || /\\.pdf$/i.test(pathname);\n" +
+            "      }\n" +
+            "      if (proto === 'http:' || proto === 'https:') {\n" +
+            "        if (!isSubFrame) return false;\n" +
+            "        const host = String((location && location.hostname) || (parsedUrl ? parsedUrl.hostname : '') || '').toLowerCase();\n" +
+            "        const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';\n" +
+            "        const hasExtParam = (() => {\n" +
+            "          try { if (parsedUrl && (parsedUrl.searchParams.has('extensionView') || parsedUrl.searchParams.has('extensionVariant'))) return true; } catch {}\n" +
+            "          const rawSearch = String((location && location.search) || '');\n" +
+            "          return /(?:^\\?|&)extension(?:View|Variant)=/i.test(rawSearch);\n" +
+            "        })();\n" +
+            "        const isChatPath = new RegExp('/c/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:/|$)', 'i').test(pathname);\n" +
+            "        return !isLoopback || (!hasExtParam && !isChatPath);\n" +
+            "      }\n" +
+            "      return false;\n" +
+            "    })();\n";
 
         public static string BuildConfigScriptExpression(string baseDir, PluginManifest manifest, string expectedCodeHash)
         {
@@ -608,6 +673,8 @@ namespace AgyClaudeStudio
             string hashJson = MiniJson.StringifyString(expected);
             string verJson = MiniJson.StringifyString(manifest.Version);
             return "(() => {\n" +
+                FrameEarlySkipGuardJs +
+                "    if (shouldSkipEarlyFrame) return null;\n" +
                 "    const nextCfg = " + payloadJson + ";\n" +
                 "    globalThis.__agCsOverrideConfig = nextCfg;\n" +
                 "    if (\n" +
@@ -629,7 +696,7 @@ namespace AgyClaudeStudio
         public static string BuildInjectExpression(string baseDir, PluginManifest manifest)
         {
             Dictionary<string, object> config = ReadConfig(baseDir, manifest);
-            string css = File.ReadAllText(Path.Combine(baseDir, "style.css"), Encoding.UTF8);
+            string css = File.ReadAllText(ResolveRuntimeAssetPath(baseDir, "style.css"), Encoding.UTF8);
             string bundle = ReadRuntimeBundle(baseDir, manifest);
             string codeHash = ComputeHash(bundle);
 
@@ -642,11 +709,21 @@ namespace AgyClaudeStudio
             initCfg["codeHash"] = codeHash;
 
             string styleIdJson = MiniJson.StringifyString(manifest.StyleId);
+            string verJson = MiniJson.StringifyString(manifest.Version);
             StringBuilder sb = new StringBuilder(css.Length + bundle.Length + 4096);
             sb.Append("(() => {\n");
+            sb.Append(FrameEarlySkipGuardJs);
+            sb.Append("    if (shouldSkipEarlyFrame) return { version: ").Append(verJson).Append(", status: 'skipped-non-host', state: null };\n");
             sb.Append("    const css = ");
             sb.Append(MiniJson.StringifyString(css));
             sb.Append(";\n");
+            sb.Append("    for (const cancel of globalThis.__agCsPendingReady || []) cancel();\n");
+            sb.Append("    const listenUntilReady = (event, fn, opts) => {\n");
+            sb.Append("      const pending = globalThis.__agCsPendingReady ||= new Set();\n");
+            sb.Append("      const remove = () => { document.removeEventListener(event, fn); pending.delete(remove); };\n");
+            sb.Append("      pending.add(remove);\n");
+            sb.Append("      document.addEventListener(event, fn, opts);\n");
+            sb.Append("    };\n");
             sb.Append("    const applyStyle = () => {\n");
             sb.Append("      const targetParent = document.head || document.documentElement;\n");
             sb.Append("      if (!targetParent) return;\n");
@@ -669,7 +746,7 @@ namespace AgyClaudeStudio
             sb.Append("        const isSidecar = typeof location !== 'undefined' && location.protocol === 'plugin:';\n");
             sb.Append("        if (!isSidecar) {\n");
             sb.Append("          if (document.head) applyStyle();\n");
-            sb.Append("          else document.addEventListener('DOMContentLoaded', applyStyle, { once: true });\n");
+            sb.Append("          else listenUntilReady('DOMContentLoaded', applyStyle, { once: true });\n");
             sb.Append("        }\n");
             sb.Append("        ").Append(bundle).Append('\n');
             sb.Append("        if (typeof globalThis.__agCsUiMain === 'function') {\n");
@@ -696,8 +773,8 @@ namespace AgyClaudeStudio
             sb.Append("          mount();\n");
             sb.Append("        }\n");
             sb.Append("      };\n");
-            sb.Append("      document.addEventListener('readystatechange', onReady);\n");
-            sb.Append("      document.addEventListener('DOMContentLoaded', onReady);\n");
+            sb.Append("      listenUntilReady('readystatechange', onReady);\n");
+            sb.Append("      listenUntilReady('DOMContentLoaded', onReady);\n");
             sb.Append("    }\n");
             sb.Append("    const st = window.__agClaudeStudio && window.__agClaudeStudio.getState ? window.__agClaudeStudio.getState() : null;\n");
             sb.Append("    return {\n");
@@ -879,8 +956,11 @@ namespace AgyClaudeStudio
                 {
                     return WatcherPidStatus.Unknown;
                 }
-                string expectedScript = NormalizeWindowsPath(Path.Combine(normDir, "inject.js"));
-                return string.Equals(NormalizeWindowsPath(entryScript), expectedScript, StringComparison.OrdinalIgnoreCase)
+                string expectedSrcScript = NormalizeWindowsPath(Path.Combine(Path.Combine(normDir, "src"), "inject.js"));
+                string expectedRootScript = NormalizeWindowsPath(Path.Combine(normDir, "inject.js"));
+                string normalizedEntry = NormalizeWindowsPath(entryScript);
+                return (string.Equals(normalizedEntry, expectedSrcScript, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(normalizedEntry, expectedRootScript, StringComparison.OrdinalIgnoreCase))
                     ? WatcherPidStatus.Owned
                     : WatcherPidStatus.Foreign;
             }
@@ -1022,6 +1102,7 @@ namespace AgyClaudeStudio
 
         public static string FindAntigravityExePath()
         {
+            // 1. Running Antigravity process
             try
             {
                 Process[] procs = Process.GetProcessesByName("Antigravity");
@@ -1041,6 +1122,15 @@ namespace AgyClaudeStudio
             }
             catch { }
 
+            // 2. Windows Uninstall Registry (HKCU / HKLM, 64-bit & WOW6432Node)
+            string fromRegistry = FindAntigravityFromUninstallRegistry();
+            if (!string.IsNullOrEmpty(fromRegistry)) return fromRegistry;
+
+            // 3. Existing Start Menu & Desktop .lnk shortcuts pointing to Antigravity.exe
+            string fromShortcut = FindAntigravityFromShortcuts();
+            if (!string.IsNullOrEmpty(fromShortcut)) return fromShortcut;
+
+            // 4. Default install paths
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             string progFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
@@ -1057,6 +1147,176 @@ namespace AgyClaudeStudio
                     return candidates[i];
                 }
             }
+            return null;
+        }
+
+        private static string TryProbeAntigravityDir(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return null;
+            string cleaned = dir.Trim().Trim('"');
+            if (string.IsNullOrEmpty(cleaned)) return null;
+            string exe = Path.Combine(cleaned, "Antigravity.exe");
+            return File.Exists(exe) ? exe : null;
+        }
+
+        private static string TryProbeAntigravityFromCmd(string cmd)
+        {
+            if (string.IsNullOrEmpty(cmd)) return null;
+            string s = cmd.Trim();
+            string pathPart = null;
+            if (s.StartsWith("\"", StringComparison.Ordinal))
+            {
+                int end = s.IndexOf('"', 1);
+                if (end > 1) pathPart = s.Substring(1, end - 1);
+            }
+            else
+            {
+                int exeIdx = s.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+                if (exeIdx > 0) pathPart = s.Substring(0, exeIdx + 4);
+            }
+            if (string.IsNullOrEmpty(pathPart)) return null;
+            int comma = pathPart.IndexOf(',');
+            if (comma > 0) pathPart = pathPart.Substring(0, comma);
+            try
+            {
+                if (string.Equals(Path.GetFileName(pathPart), "Antigravity.exe", StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(pathPart))
+                {
+                    return pathPart;
+                }
+                return TryProbeAntigravityDir(Path.GetDirectoryName(pathPart));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string FindAntigravityFromUninstallRegistry()
+        {
+            RegistryKey[] roots = new RegistryKey[] { Registry.CurrentUser, Registry.LocalMachine };
+            string[] subPaths = new string[]
+            {
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+                @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+            };
+            for (int r = 0; r < roots.Length; r++)
+            {
+                for (int sp = 0; sp < subPaths.Length; sp++)
+                {
+                    try
+                    {
+                        using (RegistryKey parent = roots[r].OpenSubKey(subPaths[sp]))
+                        {
+                            if (parent == null) continue;
+                            string[] names = parent.GetSubKeyNames();
+                            for (int i = 0; i < names.Length; i++)
+                            {
+                                try
+                                {
+                                    using (RegistryKey item = parent.OpenSubKey(names[i]))
+                                    {
+                                        if (item == null) continue;
+                                        string disp = item.GetValue("DisplayName") as string;
+                                        if (string.IsNullOrEmpty(disp)) continue;
+                                        if (!disp.StartsWith("Antigravity", StringComparison.OrdinalIgnoreCase)) continue;
+                                        if (disp.IndexOf("IDE", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+
+                                        string loc = item.GetValue("InstallLocation") as string;
+                                        string exe = TryProbeAntigravityDir(loc);
+                                        if (exe != null) return exe;
+
+                                        string uninst = item.GetValue("UninstallString") as string;
+                                        exe = TryProbeAntigravityFromCmd(uninst);
+                                        if (exe != null) return exe;
+
+                                        string icon = item.GetValue("DisplayIcon") as string;
+                                        exe = TryProbeAntigravityFromCmd(icon);
+                                        if (exe != null) return exe;
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            return null;
+        }
+
+        private static string ReadShortcutTargetPath(object shell, Type shellType, string lnkPath)
+        {
+            try
+            {
+                object lnk = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnkPath });
+                if (lnk == null) return null;
+                return lnk.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, lnk, null) as string;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string FindAntigravityFromShortcuts()
+        {
+            try
+            {
+                Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+                if (shellType == null) return null;
+                object shell = Activator.CreateInstance(shellType);
+                if (shell == null) return null;
+
+                string[] roots = new string[]
+                {
+                    Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+                    Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
+                };
+
+                List<string> dirsToScan = new List<string>();
+                for (int r = 0; r < roots.Length; r++)
+                {
+                    if (string.IsNullOrEmpty(roots[r]) || !Directory.Exists(roots[r])) continue;
+                    dirsToScan.Add(roots[r]);
+                    try
+                    {
+                        string[] subDirs = Directory.GetDirectories(roots[r]);
+                        for (int s = 0; s < subDirs.Length; s++)
+                        {
+                            string subName = Path.GetFileName(subDirs[s]);
+                            if (!string.IsNullOrEmpty(subName) &&
+                                (subName.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 subName.IndexOf("Google", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 subName.IndexOf("Gemini", StringComparison.OrdinalIgnoreCase) >= 0))
+                            {
+                                dirsToScan.Add(subDirs[s]);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                for (int d = 0; d < dirsToScan.Count; d++)
+                {
+                    string[] lnks;
+                    try { lnks = Directory.GetFiles(dirsToScan[d], "*.lnk", SearchOption.TopDirectoryOnly); }
+                    catch { continue; }
+                    for (int i = 0; i < lnks.Length; i++)
+                    {
+                        string target = ReadShortcutTargetPath(shell, shellType, lnks[i]);
+                        if (string.IsNullOrEmpty(target)) continue;
+                        if (string.Equals(Path.GetFileName(target), "Antigravity.exe", StringComparison.OrdinalIgnoreCase) &&
+                            File.Exists(target))
+                        {
+                            return target;
+                        }
+                    }
+                }
+            }
+            catch { }
             return null;
         }
 

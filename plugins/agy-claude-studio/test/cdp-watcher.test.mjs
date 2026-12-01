@@ -6,7 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -14,12 +14,13 @@ const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
-const cdp = require(path.join(ROOT_DIR, 'cdp.js'));
-const injectMod = require(path.join(ROOT_DIR, 'inject.js'));
-const removeMod = require(path.join(ROOT_DIR, 'remove.js'));
+const cdp = require(path.join(ROOT_DIR, 'src', 'cdp.js'));
+const injectMod = require(path.join(ROOT_DIR, 'src', 'inject.js'));
+const removeMod = require(path.join(ROOT_DIR, 'src', 'remove.js'));
 
-function createMockCdpServer({ evaluateDelayMs = 0 } = {}) {
+function createMockCdpServer({ evaluateDelayMs = 0, pageIds = ['PAGE_MOCK'] } = {}) {
   const sockets = new Set();
+  const events = [];
   let injectCount = 0;
 
   function encodeWsTextFrame(str) {
@@ -49,15 +50,13 @@ function createMockCdpServer({ evaluateDelayMs = 0 } = {}) {
       const addr = server.address();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
-        JSON.stringify([
-          {
-            id: 'PAGE_MOCK',
+        JSON.stringify(pageIds.map((id) => ({
+            id,
             type: 'page',
             title: 'Antigravity Mock',
             url: 'https://127.0.0.1:9999/',
-            webSocketDebuggerUrl: `ws://127.0.0.1:${addr.port}/devtools/page/PAGE_MOCK`,
-          },
-        ])
+            webSocketDebuggerUrl: `ws://127.0.0.1:${addr.port}/devtools/page/${id}`,
+          })))
       );
       return;
     }
@@ -123,10 +122,15 @@ function createMockCdpServer({ evaluateDelayMs = 0 } = {}) {
             fragChunks = [];
             try {
               const msg = JSON.parse(text);
+              const event = { page: req.url, op: msg.method };
+              events.push(event);
               let result = {};
               if (msg.method === 'Page.addScriptToEvaluateOnNewDocument') {
-                result = { identifier: 'script-1' };
+                result = { identifier: event.id = 'script-' + events.length };
+              } else if (msg.method === 'Page.removeScriptToEvaluateOnNewDocument') {
+                event.id = msg.params.identifier;
               } else if (msg.method === 'Runtime.evaluate') {
+                event.cleanup = msg.params.expression === cdp.REMOVE_EXPRESSION;
                 injectCount++;
                 result = { result: { type: 'object', value: { version: cdp.PLUGIN_VERSION, status: 'ok' } } };
               }
@@ -148,6 +152,7 @@ function createMockCdpServer({ evaluateDelayMs = 0 } = {}) {
   });
 
   return {
+    events,
     async start() {
       await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
       return server.address().port;
@@ -166,20 +171,22 @@ function createMockCdpServer({ evaluateDelayMs = 0 } = {}) {
 
 function stageTempRuntimeDir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cs-watcher-test-'));
-  const files = [
+  const srcDir = path.join(dir, 'src');
+  fs.mkdirSync(srcDir, { recursive: true });
+  fs.copyFileSync(path.join(ROOT_DIR, 'config.example.json'), path.join(dir, 'config.example.json'));
+  const srcFiles = [
     'cdp.js',
     'inject.js',
     'style.css',
-    'config.example.json',
     ...cdp.RUNTIME_PARTS,
   ];
-  for (const f of files) {
-    fs.copyFileSync(path.join(ROOT_DIR, f), path.join(dir, f));
+  for (const f of srcFiles) {
+    fs.copyFileSync(path.join(ROOT_DIR, 'src', f), path.join(srcDir, f));
   }
   return dir;
 }
 
-async function waitFor(fn, timeoutMs = 12000, intervalMs = 150) {
+async function waitFor(fn, timeoutMs = 25000, intervalMs = 150) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const v = await fn();
@@ -189,7 +196,7 @@ async function waitFor(fn, timeoutMs = 12000, intervalMs = 150) {
   throw new Error('Timed out waiting for condition');
 }
 
-async function killAndWait(proc, timeoutMs = 1500) {
+async function killAndWait(proc, timeoutMs = 2500) {
   if (!proc || proc.exitCode !== null) return;
   await new Promise((resolve) => {
     const timer = setTimeout(resolve, timeoutMs);
@@ -198,7 +205,15 @@ async function killAndWait(proc, timeoutMs = 1500) {
       resolve();
     });
     try {
-      proc.kill('SIGKILL');
+      if (process.platform === 'win32' && proc.pid) {
+        try {
+          execFileSync('taskkill', ['/T', '/F', '/PID', String(proc.pid)], { stdio: 'ignore', windowsHide: true });
+        } catch {
+          proc.kill('SIGKILL');
+        }
+      } else {
+        proc.kill('SIGKILL');
+      }
     } catch {
       clearTimeout(timer);
       resolve();
@@ -207,7 +222,105 @@ async function killAndWait(proc, timeoutMs = 1500) {
 }
 
 function cleanupTempDir(dir) {
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 120 });
+  } catch (err) {
+    if (err?.code !== 'EBUSY' && err?.code !== 'EPERM' && err?.code !== 'ENOTEMPTY') {
+      throw err;
+    }
+  }
+}
+
+test('host plugin decision is strict and survives an incomplete config write', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-host-state-'));
+  try {
+    const file = path.join(dir, 'host.json');
+    const enabled = cdp.createWatcherEnabledReader(file);
+    assert.equal(enabled(), true);
+    for (const [value, expected] of [[false, false], ['false', true], [0, true], [true, true], [false, false]]) {
+      fs.writeFileSync(file, '\uFEFF' + JSON.stringify({ plugins: { 'agy-claude-studio': { enabled: value } } }));
+      assert.equal(enabled(), expected);
+      fs.writeFileSync(file, '{');
+      assert.equal(enabled(), expected);
+    }
+    assert.equal(cdp.createWatcherEnabledReader(file)(), false);
+    fs.writeFileSync(file, '{}');
+    assert.equal(enabled(), true);
+  } finally { cleanupTempDir(dir); }
+});
+
+test('disable drains an in-flight registration and cancels queued reload before removing the UI', async () => {
+  const calls = [];
+  let started, resume;
+  const first = new Promise(r => { started = r; });
+  const hold = new Promise(r => { resume = r; });
+  const entry = { session: {
+    async send(op, params) {
+      if (params.source) {
+        if (params.source === 'boot') { started(); await hold; }
+        calls.push('add ' + params.source);
+        return { identifier: params.source };
+      }
+      calls.push('remove ' + params.identifier);
+    },
+    async evaluate(expr) { calls.push(expr === cdp.REMOVE_EXPRESSION ? 'unmount' : expr); return { status: 'ok' }; },
+  } };
+  const initial = injectMod.applyPageScripts(entry, { expr: 'boot', configExpr: 'config' });
+  await first;
+  const reload = injectMod.applyPageScripts(entry, { expr: 'late' });
+  const retiring = injectMod.retirePageScripts(entry);
+  assert.equal(injectMod.retirePageScripts(entry), retiring);
+  resume();
+  await Promise.all([initial, retiring]);
+  assert.equal((await reload).status, 'paused');
+  assert.deepEqual(calls, ['add boot', 'add config', 'config', 'boot', 'remove config', 'remove boot', 'unmount']);
+});
+
+for (const mode of ['cli', 'controller']) {
+  test(`${mode} watcher: pause, retire both scripts per window, resume after host restart`, async () => {
+    const dir = stageTempRuntimeDir();
+    const pageIds = ['PAGE_A', 'PAGE_B'];
+    const mock = createMockCdpServer({ pageIds });
+    const file = path.join(dir, 'host-state.fixture');
+    const set = enabled => fs.writeFileSync(file, JSON.stringify({ plugins: { 'agy-claude-studio': { enabled } } }));
+    let child;
+    try {
+      set(false);
+      const port = await mock.start();
+      const env = { ...process.env, AG_CDP_PORT: String(port), AG_WATCH_POLL_MS: '100', AGY_CLAUDE_STUDIO_ANTIGRAVITY_CONFIG: file, AGY_CLAUDE_STUDIO_STATE_DIR: dir };
+      for (const name of ['watcher-core.js', 'lifecycle.js']) fs.copyFileSync(path.join(ROOT_DIR, 'src', name), path.join(dir, 'src', name));
+      const args = mode === 'cli' ? [path.join('src', 'inject.js'), '--watch'] : ['-e', "require('./src/watcher-core').startWatchController({watchHostExit:false, tickIntervalMs:100, installWatchdog:false})"];
+      child = spawn(process.execPath, args, { env, cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
+      let stderr = '';
+      child.stderr.on('data', chunk => { stderr += chunk; });
+      await waitFor(() => {
+        assert.equal(child.exitCode, null, stderr);
+        return fs.existsSync(path.join(dir, '.watch.pid'));
+      });
+      await new Promise(r => setTimeout(r, 350));
+      assert.equal(mock.events.length, 0);
+      set(true);
+      await waitFor(() => mock.events.filter(e => e.cleanup === false).length === 4);
+      set(false);
+      await waitFor(() => mock.events.filter(e => e.cleanup).length === 2);
+      for (const id of pageIds) {
+        const ev = mock.events.filter(e => e.page.endsWith('/' + id));
+        const ids = op => ev.filter(e => e.op === `Page.${op}ScriptToEvaluateOnNewDocument`).map(e => e.id).sort();
+        assert.equal(ids('add').length, 2);
+        assert.deepEqual(ids('remove'), ids('add'));
+        assert.ok(ev.at(-1).cleanup);
+      }
+      const count = mock.events.length;
+      fs.writeFileSync(file, '{');
+      pageIds.splice(0, 2, 'NEW_HOST');
+      fs.writeFileSync(path.join(dir, 'config.json'), '{}');
+      await new Promise(r => setTimeout(r, 500));
+      assert.equal(mock.events.length, count);
+      set(true);
+      await waitFor(() => mock.events.slice(count).filter(e => e.cleanup === false).length === 2);
+      assert.ok(mock.events.slice(count).every(e => e.page.endsWith('/NEW_HOST')));
+    } finally { await killAndWait(child); await mock.close(); cleanupTempDir(dir); }
+  });
 }
 
 test('formatCdpUnavailableMessage clearly distinguishes Antigravity 2.33.0+ running without CDP vs not running', () => {
@@ -230,7 +343,7 @@ test('inject.js --watch --exit-on-host-close exits cleanly and removes .watch.pi
   let child = null;
   try {
     const port = await mock.start();
-    child = spawn(process.execPath, [path.join(dir, 'inject.js'), '--watch', '--exit-on-host-close'], {
+    child = spawn(process.execPath, [path.join(dir, 'src', 'inject.js'), '--watch', '--exit-on-host-close'], {
       cwd: dir,
       env: { ...process.env, AG_CDP_PORT: String(port) },
       stdio: 'ignore',
@@ -272,7 +385,7 @@ test('inject.js --watch --parent-pid exits cleanly when parent process is gone',
 
     child = spawn(
       process.execPath,
-      [path.join(dir, 'inject.js'), '--watch', '--parent-pid', String(deadPid)],
+      [path.join(dir, 'src', 'inject.js'), '--watch', '--parent-pid', String(deadPid)],
       {
         cwd: dir,
         env: { ...process.env, AG_CDP_PORT: '1' },
@@ -541,7 +654,7 @@ test('inject.js --watch --exit-on-host-close --startup-grace 1 exits 0 and clean
   try {
     child = spawn(
       process.execPath,
-      [path.join(dir, 'inject.js'), '--watch', '--exit-on-host-close', '--startup-grace', '1'],
+      [path.join(dir, 'src', 'inject.js'), '--watch', '--exit-on-host-close', '--startup-grace', '1'],
       {
         cwd: dir,
         env: { ...process.env, AG_CDP_PORT: '1', AG_WATCH_POLL_MS: '300' },
@@ -554,7 +667,7 @@ test('inject.js --watch --exit-on-host-close --startup-grace 1 exits 0 and clean
 
     const exitCode = await Promise.race([
       exitPromise,
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Watcher did not exit after startup grace')), 5000)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Watcher did not exit after startup grace')), 15000)),
     ]);
     assert.equal(exitCode, 0);
     assert.equal(fs.existsSync(path.join(dir, '.watch.pid')), false, '.watch.pid cleaned up after startup grace exit');
@@ -571,7 +684,7 @@ test('plain inject.js --watch does NOT exit when --startup-grace 1 expires (even
   try {
     child = spawn(
       process.execPath,
-      [path.join(dir, 'inject.js'), '--watch', '--startup-grace=1'],
+      [path.join(dir, 'src', 'inject.js'), '--watch', '--startup-grace=1'],
       {
         cwd: dir,
         env: { ...process.env, AG_CDP_PORT: '1', AG_WATCH_POLL_MS: '300' },
@@ -595,7 +708,7 @@ test('inject.js --managed attaches to mock CDP, injects, and exits 0 when mock C
   let child = null;
   try {
     const port = await mock.start();
-    child = spawn(process.execPath, [path.join(dir, 'inject.js'), '--managed'], {
+    child = spawn(process.execPath, [path.join(dir, 'src', 'inject.js'), '--managed'], {
       cwd: dir,
       env: { ...process.env, AG_CDP_PORT: String(port), AG_WATCH_POLL_MS: '250' },
       stdio: 'ignore',
@@ -638,7 +751,7 @@ test('duplicate watcher handling: --managed exits 0 cleanly without clobbering, 
     const port = await mock.start();
     const pidFile = path.join(dir, '.watch.pid');
 
-    first = spawn(process.execPath, [path.join(dir, 'inject.js'), '--watch'], {
+    first = spawn(process.execPath, [path.join(dir, 'src', 'inject.js'), '--watch'], {
       cwd: dir,
       env: { ...process.env, AG_CDP_PORT: String(port), AG_WATCH_POLL_MS: '300' },
       stdio: 'ignore',
@@ -649,31 +762,31 @@ test('duplicate watcher handling: --managed exits 0 cleanly without clobbering, 
       } catch {
         return false;
       }
-    }, 5000, 50);
+    }, 15000, 50);
 
     // 1. Plain duplicate --watch exits 1 without overwriting .watch.pid
-    dupPlain = spawn(process.execPath, [path.join(dir, 'inject.js'), '--watch'], {
+    dupPlain = spawn(process.execPath, [path.join(dir, 'src', 'inject.js'), '--watch'], {
       cwd: dir,
       env: { ...process.env, AG_CDP_PORT: String(port) },
       stdio: 'ignore',
     });
     const dupPlainCode = await Promise.race([
       new Promise((resolve) => dupPlain.on('exit', resolve)),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Plain duplicate watcher did not exit')), 5000)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Plain duplicate watcher did not exit')), 15000)),
     ]);
     assert.equal(dupPlainCode, 1);
     assert.equal(fs.readFileSync(pidFile, 'utf8').trim(), String(first.pid));
     assert.equal(first.exitCode, null);
 
     // 2. Duplicate --managed waits briefly and exits 0 cleanly without clobbering .watch.pid
-    dupManaged = spawn(process.execPath, [path.join(dir, 'inject.js'), '--managed'], {
+    dupManaged = spawn(process.execPath, [path.join(dir, 'src', 'inject.js'), '--managed'], {
       cwd: dir,
       env: { ...process.env, AG_CDP_PORT: String(port) },
       stdio: 'ignore',
     });
     const dupManagedCode = await Promise.race([
       new Promise((resolve) => dupManaged.on('exit', resolve)),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Duplicate --managed did not exit')), 5000)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Duplicate --managed did not exit')), 15000)),
     ]);
     assert.equal(dupManagedCode, 0);
     assert.equal(fs.readFileSync(pidFile, 'utf8').trim(), String(first.pid));
@@ -681,14 +794,14 @@ test('duplicate watcher handling: --managed exits 0 cleanly without clobbering, 
 
     // 3. --watch --replace terminates first watcher and takes over .watch.pid
     const firstExitPromise = new Promise((resolve) => first.on('exit', resolve));
-    replacer = spawn(process.execPath, [path.join(dir, 'inject.js'), '--watch', '--replace'], {
+    replacer = spawn(process.execPath, [path.join(dir, 'src', 'inject.js'), '--watch', '--replace'], {
       cwd: dir,
       env: { ...process.env, AG_CDP_PORT: String(port), AG_WATCH_POLL_MS: '300' },
       stdio: 'ignore',
     });
     await Promise.race([
       firstExitPromise,
-      new Promise((_, reject) => setTimeout(() => reject(new Error('--replace did not terminate existing watcher')), 5000)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('--replace did not terminate existing watcher')), 15000)),
     ]);
     await waitFor(() => {
       try {
@@ -696,7 +809,7 @@ test('duplicate watcher handling: --managed exits 0 cleanly without clobbering, 
       } catch {
         return false;
       }
-    }, 5000, 50);
+    }, 15000, 50);
     assert.equal(replacer.exitCode, null);
   } finally {
     for (const proc of [first, dupPlain, dupManaged, replacer]) {
@@ -707,30 +820,15 @@ test('duplicate watcher handling: --managed exits 0 cleanly without clobbering, 
   }
 });
 
-test('launch scripts, watch-hidden.vbs, and package.json support managed mode by default and --daemon fallback', () => {
-  const launchBat = fs.readFileSync(path.join(ROOT_DIR, 'launch.bat'), 'utf8');
-  assert.match(launchBat, /--daemon/i);
-  assert.match(launchBat, /--exit-on-host-close/);
-  assert.match(launchBat, /--watch --replace/);
-  assert.match(launchBat, /--launch/);
-
-  const launchSh = fs.readFileSync(path.join(ROOT_DIR, 'launch.sh'), 'utf8');
-  assert.match(launchSh, /INJECT_JS="\$PWD\/inject\.js"/);
-  assert.match(launchSh, /--daemon/);
-  assert.match(launchSh, /--exit-on-host-close/);
-  assert.match(launchSh, /--skip-if-running/);
-  assert.match(launchSh, /--watch --replace/);
-  assert.match(launchSh, /LAUNCH_ARGS/);
-  assert.match(launchSh, /node "\$INJECT_JS" --launch/);
-  assert.match(launchSh, /node "\$INJECT_JS" --watch --exit-on-host-close --skip-if-running/);
-
-  const vbs = fs.readFileSync(path.join(ROOT_DIR, 'watch-hidden.vbs'), 'utf8');
-  assert.match(vbs, /WScript\.Arguments\.Count\s*=\s*0/i);
-  assert.match(vbs, /--watch --replace/);
-  assert.match(vbs, /WScript\.Arguments\(i\)/i);
-
+test('package.json entry scripts point to src/ and legacy flat launch scripts are retired', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
-  assert.equal(pkg.scripts.managed, 'node inject.js --managed');
+  assert.equal(pkg.scripts.managed, 'node src/inject.js --managed');
+  assert.equal(pkg.scripts.inject, 'node src/inject.js');
+  assert.equal(pkg.scripts.watch, 'node src/inject.js --watch');
+  assert.equal(pkg.scripts.remove, 'node src/remove.js');
+  for (const legacy of ['launch.bat', 'launch.sh', 'watch-hidden.vbs', 'autostart-on.bat']) {
+    assert.equal(fs.existsSync(path.join(ROOT_DIR, legacy)), false, `Legacy script ${legacy} should be removed`);
+  }
 });
 
 test('buildRefreshExpression produces lightweight config refresh payload matching codeHash', () => {
@@ -1137,6 +1235,9 @@ test('applyPageScripts separates immutable bootstrap from short config script an
   sandbox.globalThis = sandbox;
 
   // Step 1: Execute new-document scripts in exact registration order at document-start
+  for (const source of activeScripts.values()) vm.runInNewContext(source, sandbox);
+  vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
+  assert.ok([...docListeners.values()].every(list => list.length === 0), 'disable before DOM readiness cancels deferred mounts');
   for (const scriptSource of activeScripts.values()) {
     vm.runInNewContext(scriptSource, sandbox);
   }

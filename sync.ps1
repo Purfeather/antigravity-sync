@@ -6,6 +6,7 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $TargetConfigDir = Join-Path $env:USERPROFILE ".gemini\config"
 $TargetPluginsDir = Join-Path $TargetConfigDir "plugins"
+$TargetAntigravityDir = Join-Path $env:USERPROFILE ".gemini\antigravity"
 
 if (-not (Test-Path $TargetPluginsDir)) {
   New-Item -ItemType Directory -Path $TargetPluginsDir -Force | Out-Null
@@ -15,7 +16,7 @@ Write-Host "Syncing plugins to $TargetPluginsDir ..."
 $PluginDirs = Get-ChildItem -Path (Join-Path $RepoRoot "plugins") -Directory
 foreach ($p in $PluginDirs) {
   $dest = Join-Path $TargetPluginsDir $p.Name
-  robocopy $p.FullName $dest /E /XD node_modules .git /NFL /NDL /NJH /NJS /nc /ns /np | Out-Null
+  robocopy $p.FullName $dest /MIR /XD node_modules .git /NFL /NDL /NJH /NJS /nc /ns /np | Out-Null
   Write-Host "  [OK] $($p.Name)"
 }
 
@@ -26,6 +27,24 @@ if ((Test-Path $SrcMcp) -and ($ForceConfig -or -not (Test-Path $DstMcp))) {
   Write-Host "  [OK] mcp_config.json"
 } else {
   Write-Host "  [SKIP] mcp_config.json already exists (use -ForceConfig to overwrite)"
+}
+
+$PluginConfigs = @(
+  @{ Src = "config\plugin_data\agy-claude-studio\config.json"; Dst = "plugin_data\agy-claude-studio\config.json" },
+  @{ Src = "config\sidecar_data\usage-monitor\panel\data\settings.json"; Dst = "sidecar_data\usage-monitor\panel\data\settings.json" }
+)
+Write-Host "`nSyncing plugin settings to $TargetAntigravityDir ..."
+foreach ($item in $PluginConfigs) {
+  $srcPath = Join-Path $RepoRoot $item.Src
+  $dstPath = Join-Path $TargetAntigravityDir $item.Dst
+  if (-not (Test-Path $srcPath)) { continue }
+  if ($ForceConfig -or -not (Test-Path $dstPath)) {
+    New-Item -ItemType Directory -Path (Split-Path $dstPath) -Force | Out-Null
+    Copy-Item $srcPath $dstPath -Force
+    Write-Host "  [OK] $($item.Dst)"
+  } else {
+    Write-Host "  [SKIP] $($item.Dst) already exists (use -ForceConfig to overwrite)"
+  }
 }
 
 Write-Host "`nChecking npm dependencies..."

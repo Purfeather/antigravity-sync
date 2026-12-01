@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.Compression;
 using System.Management;
@@ -24,10 +25,9 @@ namespace AgyClaudeStudio.Installer
         public bool NoAutostart;
         public bool NoKillLegacy;
         public string InstallDir;
+        public string AntigravityExe;
         public int? CdpPort;
         public string OutFile;
-        public string RunMode;
-        public bool ModeExplicit;
         public bool DesktopShortcut = true;
         public bool NoDesktopShortcut;
     }
@@ -39,36 +39,64 @@ namespace AgyClaudeStudio.Installer
         public bool IsRunning;
     }
 
+    internal class LegacyDetectSummary
+    {
+        public bool HasLegacyStyleStandalone;
+        public bool HasLegacyStudioStandalone;
+        public bool HasLegacyStylePlugin;
+        public List<string> Items = new List<string>();
+    }
+
     internal class OperationResult
     {
         public bool Ok;
         public string Mode;
-        public string RunMode;
-        public bool WatcherStarted;
+        public string InstallType = "native-plugin";
         public string LauncherShortcutPath;
         public string DesktopShortcutPath;
-        public bool StartupShortcutActive;
+        public string ShortcutIconPath;
         public string Headline;
         public string Detail;
         public string InstallDir;
+        public string PluginDataDir;
+        public string UninstallerExePath;
         public string AntigravityExe;
         public string AntigravityVersion;
+        public bool AntigravityRunning;
         public bool AntigravityRunningWithoutCdp;
+        public bool HostPluginEnabled;
         public int? CdpPort;
         public List<string> InjectedPages = new List<string>();
+        public List<string> CleanedLegacyItems = new List<string>();
         public bool PreservedExistingConfig;
+        public string MigratedConfigFrom;
         public bool SelfDeleteScheduled;
         public string ConfigSummary;
     }
 
     internal static class InstallerCore
     {
+        internal const string FallbackVersion = "2.3.1";
         private const string UninstallRegSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AGYClaudeStudio";
-        private const string StartupLnkName = "Claude-Studio.lnk";
+        private const string LegacyStyleUninstallRegSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AGYClaudeStyle";
         private const string LauncherLnkName = "Antigravity (Claude Studio).lnk";
-        private const string WatcherExeName = "agy-claude-studio-watcher.exe";
         private const string SelfInstalledExeName = "agy-claude-studio-installer.exe";
-        private const string InstallModeFileName = ".install-mode";
+        private const string GeminiIconRelPath = @"assets\agy-gemini-clawd.ico";
+
+        private static readonly string[] LegacyStartupLnkNames = new string[]
+        {
+            "AGY-Claude-Style.lnk",
+            "Claude-Style.lnk",
+            "Claude-Studio.lnk",
+            "agy-claude-style.lnk",
+            "agy-claude-studio.lnk"
+        };
+
+        private static readonly string[] LegacyLauncherLnkNames = new string[]
+        {
+            "Antigravity (AGY Claude Style).lnk",
+            "Antigravity (Claude Style).lnk"
+        };
 
         public static string GetTestSystemRoot()
         {
@@ -78,73 +106,117 @@ namespace AgyClaudeStudio.Installer
             return string.IsNullOrEmpty(trimmed) ? null : Path.GetFullPath(trimmed);
         }
 
-        public static string NormalizeRunMode(string value)
+        public static string GetUserProfileDir()
         {
-            if (string.Equals(value, "daemon", StringComparison.OrdinalIgnoreCase)) return "daemon";
-            if (string.Equals(value, "managed", StringComparison.OrdinalIgnoreCase)) return "managed";
-            return null;
-        }
-
-        public static string ReadInstalledMode(string installDir)
-        {
-            try
+            string testRoot = GetTestSystemRoot();
+            if (!string.IsNullOrEmpty(testRoot))
             {
-                if (string.IsNullOrEmpty(installDir)) return null;
-                string modePath = Path.Combine(installDir, InstallModeFileName);
-                if (!File.Exists(modePath)) return null;
-                return NormalizeRunMode(File.ReadAllText(modePath, Encoding.UTF8).Trim());
+                return Path.Combine(testRoot, "UserProfile");
             }
-            catch
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrEmpty(home)) home = Environment.GetEnvironmentVariable("USERPROFILE");
+            return home;
+        }
+
+        public static string GetLocalAppDataDir()
+        {
+            string testRoot = GetTestSystemRoot();
+            if (!string.IsNullOrEmpty(testRoot))
             {
-                return null;
+                return Path.Combine(testRoot, "LocalAppData");
             }
-        }
-
-        public static void WriteInstalledMode(string installDir, string mode)
-        {
-            string normalized = NormalizeRunMode(mode) ?? "managed";
-            Directory.CreateDirectory(installDir);
-            File.WriteAllText(Path.Combine(installDir, InstallModeFileName), normalized + "\n", new UTF8Encoding(false));
-        }
-
-        public static string ResolveRunMode(InstallerOptions opts, string installDir)
-        {
-            if (opts != null && opts.ModeExplicit)
-            {
-                string explicitMode = NormalizeRunMode(opts.RunMode);
-                if (!string.IsNullOrEmpty(explicitMode)) return explicitMode;
-            }
-            if (opts != null && opts.NoAutostart) return "managed";
-            string installed = ReadInstalledMode(installDir);
-            if (!string.IsNullOrEmpty(installed)) return installed;
-            if (File.Exists(GetStartupShortcutPath())) return "daemon";
-            return "managed";
-        }
-
-        public static bool IsWatcherRunningInDir(string dir)
-        {
-            try
-            {
-                string pidFile = Path.Combine(dir, ".watch.pid");
-                if (!File.Exists(pidFile)) return false;
-                int pid;
-                if (int.TryParse(File.ReadAllText(pidFile, Encoding.UTF8).Trim(), out pid) && pid > 0)
-                {
-                    return CdpHelper.IsProcessAlive(pid);
-                }
-            }
-            catch { }
-            return false;
-        }
-
-        public static string GetDefaultInstallDir()
-        {
             string localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
             if (string.IsNullOrEmpty(localAppData))
             {
                 localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             }
-            return Path.Combine(localAppData, "agy-claude-studio");
+            return localAppData;
+        }
+
+        public static string GetDefaultInstallDir()
+        {
+            return Path.Combine(GetUserProfileDir(), ".gemini", "config", "plugins", "agy-claude-studio");
+        }
+
+        public static string GetPluginDataDir()
+        {
+            return Path.Combine(GetUserProfileDir(), ".gemini", "antigravity", "plugin_data", "agy-claude-studio");
+        }
+
+        public static string GetLegacyStylePluginDataDir()
+        {
+            return Path.Combine(GetUserProfileDir(), ".gemini", "antigravity", "plugin_data", "agy-claude-style");
+        }
+
+        public static string GetLegacyStylePluginDir()
+        {
+            return Path.Combine(GetUserProfileDir(), ".gemini", "config", "plugins", "agy-claude-style");
+        }
+
+        public static string GetLegacyStyleStandaloneDir()
+        {
+            return Path.Combine(GetLocalAppDataDir(), "agy-claude-style");
+        }
+
+        public static string GetLegacyStudioStandaloneDir()
+        {
+            return Path.Combine(GetLocalAppDataDir(), "agy-claude-studio");
+        }
+
+        public static string GetUninstallerDir()
+        {
+            return Path.Combine(GetLocalAppDataDir(), "agy-claude-studio-setup");
+        }
+
+        public static string GetHostConfigPath()
+        {
+            string envPath = Environment.GetEnvironmentVariable("AGY_CLAUDE_STUDIO_ANTIGRAVITY_CONFIG");
+            if (!string.IsNullOrEmpty(envPath) && !string.IsNullOrEmpty(envPath.Trim()))
+            {
+                return Path.GetFullPath(envPath.Trim());
+            }
+            return Path.Combine(GetUserProfileDir(), ".gemini", "config", "config.json");
+        }
+
+        public static string GetStartupDir()
+        {
+            string testRoot = GetTestSystemRoot();
+            return !string.IsNullOrEmpty(testRoot)
+                ? Path.Combine(testRoot, "Startup")
+                : Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+        }
+
+        public static string GetStartMenuDir()
+        {
+            string testRoot = GetTestSystemRoot();
+            return !string.IsNullOrEmpty(testRoot)
+                ? Path.Combine(testRoot, "StartMenu")
+                : Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+        }
+
+        public static string GetDesktopDir()
+        {
+            string testRoot = GetTestSystemRoot();
+            return !string.IsNullOrEmpty(testRoot)
+                ? Path.Combine(testRoot, "Desktop")
+                : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        }
+
+        public static string GetStartMenuLauncherShortcutPath()
+        {
+            return Path.Combine(GetStartMenuDir(), LauncherLnkName);
+        }
+
+        public static string GetDesktopLauncherShortcutPath()
+        {
+            return Path.Combine(GetDesktopDir(), LauncherLnkName);
+        }
+
+        public static bool IsNativePluginInstalled(string installDir)
+        {
+            if (string.IsNullOrEmpty(installDir) || !Directory.Exists(installDir)) return false;
+            return File.Exists(Path.Combine(installDir, "plugin.json")) &&
+                   File.Exists(Path.Combine(installDir, "sidecars", "studio", "main.mjs"));
         }
 
         public static string GetDirHash(string dir)
@@ -152,61 +224,46 @@ namespace AgyClaudeStudio.Installer
             return CdpHelper.ComputeHash(Path.GetFullPath(dir).TrimEnd('\\', '/').ToLowerInvariant());
         }
 
-        public static string GetStartupShortcutPath()
+        public static bool PathsEqual(string a, string b)
         {
-            string testRoot = GetTestSystemRoot();
-            string dir = !string.IsNullOrEmpty(testRoot)
-                ? Path.Combine(testRoot, "Startup")
-                : Environment.GetFolderPath(Environment.SpecialFolder.Startup);
-            return Path.Combine(dir, StartupLnkName);
-        }
-
-        public static string GetStartMenuLauncherShortcutPath()
-        {
-            string testRoot = GetTestSystemRoot();
-            string dir = !string.IsNullOrEmpty(testRoot)
-                ? Path.Combine(testRoot, "StartMenu")
-                : Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-            return Path.Combine(dir, LauncherLnkName);
-        }
-
-        public static string GetDesktopLauncherShortcutPath()
-        {
-            string testRoot = GetTestSystemRoot();
-            string dir = !string.IsNullOrEmpty(testRoot)
-                ? Path.Combine(testRoot, "Desktop")
-                : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            return Path.Combine(dir, LauncherLnkName);
-        }
-
-        public static void CreateManagedLauncherShortcut(string lnkPath, string installDir, string antigravityExe)
-        {
-            if (string.IsNullOrEmpty(lnkPath) || string.IsNullOrEmpty(installDir)) return;
-            string cleanDir = installDir.TrimEnd('\\', '/');
-            string watcherExe = Path.Combine(cleanDir, WatcherExeName);
-            if (!File.Exists(watcherExe)) return;
-            string iconTarget = (!string.IsNullOrEmpty(antigravityExe) && File.Exists(antigravityExe))
-                ? antigravityExe
-                : watcherExe;
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
             try
             {
-                string parent = Path.GetDirectoryName(lnkPath);
-                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-                Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-                object shell = Activator.CreateInstance(shellType);
-                object lnk = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnkPath });
-                Type lnkType = lnk.GetType();
-                lnkType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, lnk, new object[] { watcherExe });
-                lnkType.InvokeMember("Arguments", BindingFlags.SetProperty, null, lnk, new object[] { "--launch --relaunch --exit-on-host-close --dir \"" + cleanDir + "\"" });
-                lnkType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { cleanDir });
-                lnkType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { iconTarget + ",0" });
-                lnkType.InvokeMember("Description", BindingFlags.SetProperty, null, lnk, new object[] { "Launch Antigravity Desktop with Claude Studio (Managed Mode)" });
-                lnkType.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
+                string na = Path.GetFullPath(a).TrimEnd('\\', '/');
+                string nb = Path.GetFullPath(b).TrimEnd('\\', '/');
+                return string.Equals(na, nb, StringComparison.OrdinalIgnoreCase);
             }
-            catch { }
+            catch
+            {
+                return false;
+            }
         }
 
-        public static AntigravityDetectResult DetectAntigravityDesktop()
+        public static LegacyDetectSummary DetectLegacyInstalls(string targetInstallDir)
+        {
+            LegacyDetectSummary summary = new LegacyDetectSummary();
+            string styleStandalone = GetLegacyStyleStandaloneDir();
+            if (Directory.Exists(styleStandalone) && !PathsEqual(styleStandalone, targetInstallDir))
+            {
+                summary.HasLegacyStyleStandalone = true;
+                summary.Items.Add("v2.1.0 独立安装 (" + styleStandalone + ")");
+            }
+            string studioStandalone = GetLegacyStudioStandaloneDir();
+            if (Directory.Exists(studioStandalone) && !PathsEqual(studioStandalone, targetInstallDir))
+            {
+                summary.HasLegacyStudioStandalone = true;
+                summary.Items.Add("v2.2.0/v2.2.1 独立安装 (" + studioStandalone + ")");
+            }
+            string stylePlugin = GetLegacyStylePluginDir();
+            if (Directory.Exists(stylePlugin) && !PathsEqual(stylePlugin, targetInstallDir))
+            {
+                summary.HasLegacyStylePlugin = true;
+                summary.Items.Add("旧版 agy-claude-style 插件 (" + stylePlugin + ")");
+            }
+            return summary;
+        }
+
+        public static AntigravityDetectResult DetectAntigravityDesktop(string overrideExe)
         {
             AntigravityDetectResult res = new AntigravityDetectResult();
             try
@@ -217,54 +274,27 @@ namespace AgyClaudeStudio.Installer
                     res.IsRunning = true;
                     for (int i = 0; i < procs.Length; i++)
                     {
-                        try
-                        {
-                            string p = procs[i].MainModule.FileName;
-                            if (!string.IsNullOrEmpty(p) && File.Exists(p))
-                            {
-                                res.ExePath = p;
-                                break;
-                            }
-                        }
-                        catch { }
-                        finally
-                        {
-                            try { procs[i].Dispose(); } catch { }
-                        }
+                        try { procs[i].Dispose(); } catch { }
                     }
                 }
             }
             catch { }
 
-            if (string.IsNullOrEmpty(res.ExePath))
+            if (!string.IsNullOrEmpty(overrideExe))
             {
-                List<string> candidates = new List<string>();
-                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-                string progFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-                if (!string.IsNullOrEmpty(localAppData))
-                    candidates.Add(Path.Combine(localAppData, "Programs", "antigravity", "Antigravity.exe"));
-                if (!string.IsNullOrEmpty(progFiles))
-                    candidates.Add(Path.Combine(progFiles, "Antigravity", "Antigravity.exe"));
-                if (!string.IsNullOrEmpty(progFilesX86))
-                    candidates.Add(Path.Combine(progFilesX86, "Antigravity", "Antigravity.exe"));
-
-                for (int i = 0; i < candidates.Count; i++)
+                string trimmed = overrideExe.Trim().Trim('"');
+                if (!string.IsNullOrEmpty(trimmed) && File.Exists(trimmed))
                 {
-                    if (File.Exists(candidates[i]))
-                    {
-                        res.ExePath = candidates[i];
-                        break;
-                    }
+                    res.ExePath = Path.GetFullPath(trimmed);
                 }
             }
 
             if (string.IsNullOrEmpty(res.ExePath))
             {
-                res.ExePath = FindAntigravityFromUninstallRegistry();
+                res.ExePath = CdpHelper.FindAntigravityExePath();
             }
 
-            if (!string.IsNullOrEmpty(res.ExePath))
+            if (!string.IsNullOrEmpty(res.ExePath) && File.Exists(res.ExePath))
             {
                 try
                 {
@@ -274,101 +304,91 @@ namespace AgyClaudeStudio.Installer
                 catch { }
                 if (string.IsNullOrEmpty(res.Version))
                 {
-                    string dir = Path.GetDirectoryName(res.ExePath);
-                    string versionFile = Path.Combine(dir, "version");
-                    if (File.Exists(versionFile))
+                    try
                     {
-                        try { res.Version = File.ReadAllText(versionFile, Encoding.UTF8).Trim(); } catch { }
+                        string dir = Path.GetDirectoryName(res.ExePath);
+                        string versionFile = Path.Combine(dir, "version");
+                        if (File.Exists(versionFile))
+                        {
+                            res.Version = File.ReadAllText(versionFile, Encoding.UTF8).Trim();
+                        }
                     }
+                    catch { }
                 }
             }
 
             return res;
         }
 
-        private static string FindAntigravityFromUninstallRegistry()
+        public static string ResolveShortcutIconPath(string installDir, string antigravityExe)
         {
-            RegistryKey[] roots = new RegistryKey[] { Registry.CurrentUser, Registry.LocalMachine };
-            string[] subPaths = new string[]
+            string stableIconPath = Path.Combine(GetUninstallerDir(), "agy-gemini-clawd.ico");
+            if (!string.IsNullOrEmpty(installDir))
             {
-                @"Software\Microsoft\Windows\CurrentVersion\Uninstall",
-                @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
-            };
-            for (int r = 0; r < roots.Length; r++)
-            {
-                for (int sp = 0; sp < subPaths.Length; sp++)
+                string geminiIco = Path.Combine(installDir, GeminiIconRelPath);
+                if (File.Exists(geminiIco))
                 {
                     try
                     {
-                        using (RegistryKey parent = roots[r].OpenSubKey(subPaths[sp]))
-                        {
-                            if (parent == null) continue;
-                            string[] names = parent.GetSubKeyNames();
-                            for (int i = 0; i < names.Length; i++)
-                            {
-                                try
-                                {
-                                    using (RegistryKey item = parent.OpenSubKey(names[i]))
-                                    {
-                                        if (item == null) continue;
-                                        string disp = item.GetValue("DisplayName") as string;
-                                        if (string.IsNullOrEmpty(disp)) continue;
-                                        if (!disp.StartsWith("Antigravity", StringComparison.OrdinalIgnoreCase)) continue;
-                                        if (disp.IndexOf("IDE", StringComparison.OrdinalIgnoreCase) >= 0) continue;
-
-                                        string loc = item.GetValue("InstallLocation") as string;
-                                        string exe = TryProbeAntigravityDir(loc);
-                                        if (exe != null) return exe;
-
-                                        string uninst = item.GetValue("UninstallString") as string;
-                                        exe = TryProbeAntigravityFromCmd(uninst);
-                                        if (exe != null) return exe;
-
-                                        string icon = item.GetValue("DisplayIcon") as string;
-                                        exe = TryProbeAntigravityFromCmd(icon);
-                                        if (exe != null) return exe;
-                                    }
-                                }
-                                catch { }
-                            }
-                        }
+                        string setupDir = Path.GetDirectoryName(stableIconPath);
+                        if (!string.IsNullOrEmpty(setupDir)) Directory.CreateDirectory(setupDir);
+                        File.Copy(geminiIco, stableIconPath, true);
+                        if (File.Exists(stableIconPath)) return stableIconPath;
                     }
                     catch { }
+                    return geminiIco;
                 }
+            }
+            if (File.Exists(stableIconPath)) return stableIconPath;
+            if (!string.IsNullOrEmpty(antigravityExe) && File.Exists(antigravityExe))
+            {
+                return antigravityExe;
             }
             return null;
         }
 
-        private static string TryProbeAntigravityDir(string dir)
+        public static bool CreateDirectAntigravityShortcut(string lnkPath, string antigravityExe, string iconPath)
         {
-            if (string.IsNullOrEmpty(dir)) return null;
-            string cleaned = dir.Trim().Trim('"');
-            if (string.IsNullOrEmpty(cleaned)) return null;
-            string exe = Path.Combine(cleaned, "Antigravity.exe");
-            return File.Exists(exe) ? exe : null;
-        }
-
-        private static string TryProbeAntigravityFromCmd(string cmd)
-        {
-            if (string.IsNullOrEmpty(cmd)) return null;
-            string s = cmd.Trim();
-            string pathPart = null;
-            if (s.StartsWith("\"", StringComparison.Ordinal))
+            if (string.IsNullOrEmpty(lnkPath) || string.IsNullOrEmpty(antigravityExe) || !File.Exists(antigravityExe))
             {
-                int end = s.IndexOf('"', 1);
-                if (end > 1) pathPart = s.Substring(1, end - 1);
+                return false;
             }
-            else
-            {
-                int exeIdx = s.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
-                if (exeIdx > 0) pathPart = s.Substring(0, exeIdx + 4);
-            }
-            if (string.IsNullOrEmpty(pathPart)) return null;
-            int comma = pathPart.IndexOf(',');
-            if (comma > 0) pathPart = pathPart.Substring(0, comma);
             try
             {
-                return TryProbeAntigravityDir(Path.GetDirectoryName(pathPart));
+                string parent = Path.GetDirectoryName(lnkPath);
+                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                string workDir = Path.GetDirectoryName(antigravityExe);
+                string effectiveIcon = (!string.IsNullOrEmpty(iconPath) && File.Exists(iconPath))
+                    ? iconPath
+                    : antigravityExe;
+
+                Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+                object shell = Activator.CreateInstance(shellType);
+                object lnk = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnkPath });
+                Type lnkType = lnk.GetType();
+                lnkType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, lnk, new object[] { antigravityExe });
+                lnkType.InvokeMember("Arguments", BindingFlags.SetProperty, null, lnk, new object[] { "--remote-debugging-port=0" });
+                lnkType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { workDir ?? "" });
+                lnkType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { effectiveIcon + ",0" });
+                lnkType.InvokeMember("Description", BindingFlags.SetProperty, null, lnk, new object[] { "启动 Antigravity Desktop（已开启 Claude Studio 原生插件 CDP 端口）" });
+                lnkType.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
+                return File.Exists(lnkPath);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string ReadShortcutTargetPath(string lnkPath)
+        {
+            try
+            {
+                if (!File.Exists(lnkPath)) return null;
+                Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+                object shell = Activator.CreateInstance(shellType);
+                object lnk = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnkPath });
+                return lnk.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, lnk, null) as string;
             }
             catch
             {
@@ -376,166 +396,143 @@ namespace AgyClaudeStudio.Installer
             }
         }
 
-        public static void StopWatcherInDir(string dir, Action<string> log)
+        private static bool IsBrokenLegacyWatcherShortcut(string lnkPath)
         {
-            if (!Directory.Exists(dir)) return;
+            string target = ReadShortcutTargetPath(lnkPath);
+            if (string.IsNullOrEmpty(target)) return false;
+            string name = Path.GetFileName(target);
+            if (string.Equals(name, "agy-claude-studio-watcher.exe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "agy-claude-style-watcher.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        private static bool IsExecutableInsideDir(string exePath, string dir)
+        {
+            if (string.IsNullOrEmpty(exePath) || string.IsNullOrEmpty(dir)) return false;
+            try
+            {
+                string normExe = Path.GetFullPath(exePath);
+                string normDir = Path.GetFullPath(dir).TrimEnd('\\', '/') + "\\";
+                return normExe.StartsWith(normDir, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void StopProcessesInDirectory(string dir, Action<string> log)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
             int selfPid = Process.GetCurrentProcess().Id;
-            string pidFile = Path.Combine(dir, ".watch.pid");
+            string normDir = Path.GetFullPath(dir).TrimEnd('\\', '/');
+            string hash = GetDirHash(normDir);
+
+            // Signal known watcher stop events gently first.
+            string[] eventPrefixes = new string[] { "Local\\AGYClaudeStudioStop_", "Local\\AGYClaudeStyleStop_" };
+            for (int e = 0; e < eventPrefixes.Length; e++)
+            {
+                try
+                {
+                    using (EventWaitHandle stopEvt = EventWaitHandle.OpenExisting(eventPrefixes[e] + hash))
+                    {
+                        stopEvt.Set();
+                    }
+                }
+                catch { }
+            }
+
+            // 1. Check .watch.pid with strict ownership verification.
+            string pidFile = Path.Combine(normDir, ".watch.pid");
             if (File.Exists(pidFile))
             {
-                bool shouldDeletePidFile = false;
+                bool deletePid = false;
                 try
                 {
                     int pid;
                     if (!int.TryParse(File.ReadAllText(pidFile, Encoding.UTF8).Trim(), out pid) || pid <= 0)
                     {
-                        shouldDeletePidFile = true;
+                        deletePid = true;
                     }
                     else if (pid != selfPid)
                     {
-                        CdpHelper.WatcherPidClassification cls = CdpHelper.ClassifyWatcherPid(pid, dir);
+                        CdpHelper.WatcherPidClassification cls = CdpHelper.ClassifyWatcherPid(pid, normDir);
                         if (cls.Status == CdpHelper.WatcherPidStatus.Owned)
                         {
-                            string hash = GetDirHash(dir);
-                            try
-                            {
-                                using (EventWaitHandle stopEvt = EventWaitHandle.OpenExisting("Local\\AGYClaudeStudioStop_" + hash))
-                                {
-                                    stopEvt.Set();
-                                }
-                            }
-                            catch { }
-
                             try
                             {
                                 using (Process p = Process.GetProcessById(pid))
                                 {
-                                    if (!p.WaitForExit(2000))
+                                    if (!p.WaitForExit(1500))
                                     {
                                         p.Kill();
-                                        p.WaitForExit(2000);
+                                        p.WaitForExit(1500);
                                     }
-                                    if (log != null) log("已停止运行中的守护进程 (PID " + pid + ")");
+                                    if (log != null) log("已停止旧版守护进程 (PID " + pid + ")");
                                 }
                             }
                             catch { }
-                            shouldDeletePidFile = true;
+                            deletePid = true;
                         }
                         else if (cls.Status == CdpHelper.WatcherPidStatus.Dead || cls.Status == CdpHelper.WatcherPidStatus.Foreign)
                         {
-                            // Never signal/kill foreign processes; clean stale pointer only.
-                            shouldDeletePidFile = true;
-                        }
-                        else
-                        {
-                            // Fail closed: unknown ownership must not be terminated or unlinked.
-                            if (log != null) log("无法验证 .watch.pid 进程归属 (PID " + pid + ")，已拒绝终止并保留锁文件");
+                            deletePid = true;
                         }
                     }
                 }
                 catch { }
-                if (shouldDeletePidFile)
+                if (deletePid)
                 {
                     try { File.Delete(pidFile); } catch { }
                 }
             }
 
-            try
+            // 2. Stop legacy standalone C# watchers whose executable resides inside dir.
+            string[] watcherNames = new string[] { "agy-claude-studio-watcher", "agy-claude-style-watcher" };
+            for (int w = 0; w < watcherNames.Length; w++)
             {
-                string hash = GetDirHash(dir);
-                Process[] procs = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(WatcherExeName));
-                for (int i = 0; i < procs.Length; i++)
+                try
                 {
-                    try
+                    Process[] procs = Process.GetProcessesByName(watcherNames[w]);
+                    for (int i = 0; i < procs.Length; i++)
                     {
-                        if (procs[i].Id == selfPid) continue;
-                        CdpHelper.WatcherPidClassification cls = CdpHelper.ClassifyWatcherPid(procs[i].Id, dir);
-                        if (cls.Status == CdpHelper.WatcherPidStatus.Owned)
+                        try
                         {
-                            try
+                            if (procs[i].Id == selfPid) continue;
+                            string exe = null;
+                            try { exe = procs[i].MainModule.FileName; } catch { }
+                            bool owned = IsExecutableInsideDir(exe, normDir);
+                            if (!owned)
                             {
-                                using (EventWaitHandle stopEvt = EventWaitHandle.OpenExisting("Local\\AGYClaudeStudioStop_" + hash))
-                                {
-                                    stopEvt.Set();
-                                }
+                                CdpHelper.WatcherPidClassification cls = CdpHelper.ClassifyWatcherPid(procs[i].Id, normDir);
+                                owned = (cls.Status == CdpHelper.WatcherPidStatus.Owned);
                             }
-                            catch { }
-
-                            if (!procs[i].WaitForExit(1500))
+                            if (owned)
                             {
-                                procs[i].Kill();
-                                procs[i].WaitForExit(1500);
+                                if (!procs[i].WaitForExit(1200))
+                                {
+                                    procs[i].Kill();
+                                    procs[i].WaitForExit(1500);
+                                }
+                                if (log != null) log("已终止旧版独立守护进程 " + watcherNames[w] + ".exe (PID " + procs[i].Id + ")");
                             }
                         }
-                    }
-                    catch { }
-                    finally
-                    {
-                        try { procs[i].Dispose(); } catch { }
-                    }
-                }
-            }
-            catch { }
-        }
-
-        public static void StopLegacyNodeWatchers(Action<string> log)
-        {
-            try
-            {
-                string lnkPath = GetStartupShortcutPath();
-                if (File.Exists(lnkPath))
-                {
-                    string workDir = ReadShortcutWorkingDir(lnkPath);
-                    if (!string.IsNullOrEmpty(workDir) && Directory.Exists(workDir))
-                    {
-                        string legacyPidFile = Path.Combine(workDir, ".watch.pid");
-                        if (File.Exists(legacyPidFile))
+                        catch { }
+                        finally
                         {
-                            bool deleteLegacyPid = false;
-                            int pid;
-                            if (int.TryParse(File.ReadAllText(legacyPidFile, Encoding.UTF8).Trim(), out pid) && pid > 0)
-                            {
-                                CdpHelper.WatcherPidClassification cls = CdpHelper.ClassifyWatcherPid(pid, workDir);
-                                if (cls.Status == CdpHelper.WatcherPidStatus.Owned)
-                                {
-                                    try
-                                    {
-                                        using (Process p = Process.GetProcessById(pid))
-                                        {
-                                            p.Kill();
-                                            p.WaitForExit(1500);
-                                        }
-                                        if (log != null) log("已停止旧版脚本守护进程 (PID " + pid + ")");
-                                    }
-                                    catch { }
-                                    deleteLegacyPid = true;
-                                }
-                                else if (cls.Status == CdpHelper.WatcherPidStatus.Dead || cls.Status == CdpHelper.WatcherPidStatus.Foreign)
-                                {
-                                    deleteLegacyPid = true;
-                                }
-                                else if (log != null)
-                                {
-                                    log("无法验证旧版 .watch.pid 进程归属 (PID " + pid + ")，已跳过终止");
-                                }
-                            }
-                            else
-                            {
-                                deleteLegacyPid = true;
-                            }
-                            if (deleteLegacyPid)
-                            {
-                                try { File.Delete(legacyPidFile); } catch { }
-                            }
+                            try { procs[i].Dispose(); } catch { }
                         }
                     }
                 }
+                catch { }
             }
-            catch { }
 
+            // 3. Stop node.exe scripts whose entry script path resides strictly inside normDir.
             try
             {
-                int selfPid = Process.GetCurrentProcess().Id;
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "SELECT ProcessId, ExecutablePath, CommandLine FROM Win32_Process WHERE Name = 'node.exe'"))
                 {
@@ -544,39 +541,40 @@ namespace AgyClaudeStudio.Installer
                         try
                         {
                             string cmd = obj["CommandLine"] as string;
-                            string exePath = obj["ExecutablePath"] as string;
                             if (string.IsNullOrWhiteSpace(cmd)) continue;
                             int pid = Convert.ToInt32(obj["ProcessId"]);
                             if (pid <= 0 || pid == selfPid) continue;
 
                             List<string> args = CdpHelper.SplitCommandArgs(cmd);
                             if (args.Count < 2) continue;
-                            string scriptArg = args[1];
-                            if (string.IsNullOrEmpty(scriptArg) || scriptArg.StartsWith("-", StringComparison.Ordinal)) continue;
-                            if (!Path.IsPathRooted(scriptArg)) continue;
-                            if (!string.Equals(Path.GetFileName(scriptArg), "inject.js", StringComparison.OrdinalIgnoreCase)) continue;
-
-                            string parentDir = Path.GetDirectoryName(Path.GetFullPath(scriptArg));
-                            if (string.IsNullOrEmpty(parentDir) ||
-                                parentDir.IndexOf("agy-claude-studio", StringComparison.OrdinalIgnoreCase) < 0)
+                            string scriptArg = null;
+                            for (int a = 1; a < args.Count; a++)
                             {
-                                continue;
+                                if (string.IsNullOrEmpty(args[a]) || args[a].StartsWith("-", StringComparison.Ordinal)) continue;
+                                scriptArg = args[a];
+                                break;
                             }
+                            if (string.IsNullOrEmpty(scriptArg) || !Path.IsPathRooted(scriptArg)) continue;
+                            if (!IsExecutableInsideDir(scriptArg, normDir)) continue;
 
-                            CdpHelper.WatcherPidStatus status = CdpHelper.EvaluateWatcherOwnership(exePath, cmd, parentDir);
-                            if (status == CdpHelper.WatcherPidStatus.Owned)
+                            string scriptName = Path.GetFileName(scriptArg);
+                            bool isKnownPluginScript =
+                                string.Equals(scriptName, "inject.js", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(scriptName, "lifecycle.js", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(scriptName, "mcp-host.js", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(scriptName, "main.mjs", StringComparison.OrdinalIgnoreCase);
+                            if (!isKnownPluginScript) continue;
+
+                            try
                             {
-                                try
+                                using (Process p = Process.GetProcessById(pid))
                                 {
-                                    using (Process p = Process.GetProcessById(pid))
-                                    {
-                                        p.Kill();
-                                        p.WaitForExit(1500);
-                                    }
-                                    if (log != null) log("已替换旧版 Node 守护进程 (PID " + pid + ")");
+                                    p.Kill();
+                                    p.WaitForExit(1500);
                                 }
-                                catch { }
+                                if (log != null) log("已停止旧版插件 Node 进程 (" + scriptName + ", PID " + pid + ")");
                             }
+                            catch { }
                         }
                         catch { }
                         finally
@@ -589,56 +587,472 @@ namespace AgyClaudeStudio.Installer
             catch { }
         }
 
-        private static string ReadShortcutWorkingDir(string lnkPath)
+        private static bool IsValidJsonObjectFile(string filePath)
         {
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return false;
             try
             {
-                Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-                object shell = Activator.CreateInstance(shellType);
-                object lnk = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnkPath });
-                return lnk.GetType().InvokeMember("WorkingDirectory", BindingFlags.GetProperty, null, lnk, null) as string;
+                string raw = File.ReadAllText(filePath, Encoding.UTF8);
+                if (string.IsNullOrWhiteSpace(raw)) return false;
+                Dictionary<string, object> parsed = MiniJson.ParseObject(raw);
+                return parsed != null && parsed.Count > 0;
             }
             catch
             {
-                return null;
+                return false;
             }
         }
 
-        public static void CreateStartupShortcut(string installDir)
+        public static void PreserveOrMigrateUserConfig(string installDir, OperationResult result, Action<string> log)
         {
-            string cleanDir = installDir.TrimEnd('\\', '/');
-            string lnkPath = GetStartupShortcutPath();
-            string parent = Path.GetDirectoryName(lnkPath);
-            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-            string targetExe = Path.Combine(cleanDir, WatcherExeName);
-            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-            object shell = Activator.CreateInstance(shellType);
-            object lnk = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnkPath });
-            Type lnkType = lnk.GetType();
-            lnkType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, lnk, new object[] { targetExe });
-            lnkType.InvokeMember("Arguments", BindingFlags.SetProperty, null, lnk, new object[] { "--watch --dir \"" + cleanDir + "\"" });
-            lnkType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { cleanDir });
-            lnkType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { targetExe + ",0" });
-            lnkType.InvokeMember("Description", BindingFlags.SetProperty, null, lnk, new object[] { "Claude Studio (agy-claude-studio) watcher" });
-            lnkType.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
+            string pluginDataDir = GetPluginDataDir();
+            result.PluginDataDir = pluginDataDir;
+            Directory.CreateDirectory(pluginDataDir);
+            string targetCfg = Path.Combine(pluginDataDir, "config.json");
+
+            if (File.Exists(targetCfg))
+            {
+                result.PreservedExistingConfig = true;
+                if (log != null) log("已保留现有插件用户配置: " + targetCfg);
+                return;
+            }
+
+            string[] migrationCandidates = new string[]
+            {
+                Path.Combine(GetLegacyStudioStandaloneDir(), "config.json"),
+                Path.Combine(installDir, "config.json"),
+                Path.Combine(GetLegacyStylePluginDataDir(), "config.json"),
+                Path.Combine(GetLegacyStyleStandaloneDir(), "config.json")
+            };
+
+            for (int i = 0; i < migrationCandidates.Length; i++)
+            {
+                string candidate = migrationCandidates[i];
+                if (PathsEqual(candidate, targetCfg)) continue;
+                if (!IsValidJsonObjectFile(candidate)) continue;
+                try
+                {
+                    File.Copy(candidate, targetCfg, false);
+                    result.PreservedExistingConfig = true;
+                    result.MigratedConfigFrom = candidate;
+                    if (log != null) log("已从旧版无损迁移用户配置至 plugin_data: " + candidate);
+                    return;
+                }
+                catch { }
+            }
         }
 
-        public static void RegisterUninstallEntry(string installDir, string version)
+        public static void CleanupLegacyInstallations(string targetInstallDir, OperationResult result, Action<string> log)
+        {
+            // 1. Clean legacy v2.1.0 standalone (%LOCALAPPDATA%\agy-claude-style)
+            string styleStandalone = GetLegacyStyleStandaloneDir();
+            if (Directory.Exists(styleStandalone) && !PathsEqual(styleStandalone, targetInstallDir))
+            {
+                StopProcessesInDirectory(styleStandalone, log);
+                try
+                {
+                    Directory.Delete(styleStandalone, true);
+                    result.CleanedLegacyItems.Add("legacy-standalone:agy-claude-style");
+                    if (log != null) log("已清理 v2.1.0 旧版独立目录: " + styleStandalone);
+                }
+                catch (Exception ex)
+                {
+                    if (log != null) log("[!] 清理旧目录部分受限 (" + styleStandalone + "): " + ex.Message);
+                }
+            }
+
+            // 2. Clean legacy v2.2.0 / v2.2.1 standalone (%LOCALAPPDATA%\agy-claude-studio)
+            string studioStandalone = GetLegacyStudioStandaloneDir();
+            if (Directory.Exists(studioStandalone) && !PathsEqual(studioStandalone, targetInstallDir))
+            {
+                StopProcessesInDirectory(studioStandalone, log);
+                try
+                {
+                    Directory.Delete(studioStandalone, true);
+                    result.CleanedLegacyItems.Add("legacy-standalone:agy-claude-studio");
+                    if (log != null) log("已清理 v2.2.0/v2.2.1 旧版独立守护目录: " + studioStandalone);
+                }
+                catch (Exception ex)
+                {
+                    if (log != null) log("[!] 清理旧目录部分受限 (" + studioStandalone + "): " + ex.Message);
+                }
+            }
+
+            // 3. Clean legacy native plugin (~/.gemini/config/plugins/agy-claude-style)
+            string stylePlugin = GetLegacyStylePluginDir();
+            if (Directory.Exists(stylePlugin) && !PathsEqual(stylePlugin, targetInstallDir))
+            {
+                StopProcessesInDirectory(stylePlugin, log);
+                try
+                {
+                    Directory.Delete(stylePlugin, true);
+                    result.CleanedLegacyItems.Add("legacy-plugin:agy-claude-style");
+                    if (log != null) log("已移除旧版 agy-claude-style 插件目录（plugin_data 数据已保留）");
+                }
+                catch (Exception ex)
+                {
+                    if (log != null) log("[!] 清理旧版插件目录受限: " + ex.Message);
+                }
+            }
+
+            // 4. Clean legacy Startup shortcuts (never touch unrelated user items)
+            string startupDir = GetStartupDir();
+            for (int i = 0; i < LegacyStartupLnkNames.Length; i++)
+            {
+                string lnk = Path.Combine(startupDir, LegacyStartupLnkNames[i]);
+                if (File.Exists(lnk))
+                {
+                    try
+                    {
+                        File.Delete(lnk);
+                        result.CleanedLegacyItems.Add("legacy-startup:" + LegacyStartupLnkNames[i]);
+                        if (log != null) log("已移除旧版开机自启快捷方式: " + LegacyStartupLnkNames[i]);
+                    }
+                    catch { }
+                }
+            }
+
+            // 5. Clean legacy Claude Style Desktop / StartMenu shortcuts (NEVER touch user's Gemini.lnk!)
+            string[] shortcutDirs = new string[] { GetStartMenuDir(), GetDesktopDir() };
+            for (int d = 0; d < shortcutDirs.Length; d++)
+            {
+                if (string.IsNullOrEmpty(shortcutDirs[d])) continue;
+                for (int i = 0; i < LegacyLauncherLnkNames.Length; i++)
+                {
+                    string lnk = Path.Combine(shortcutDirs[d], LegacyLauncherLnkNames[i]);
+                    if (File.Exists(lnk))
+                    {
+                        try
+                        {
+                            File.Delete(lnk);
+                            result.CleanedLegacyItems.Add("legacy-shortcut:" + LegacyLauncherLnkNames[i]);
+                            if (log != null) log("已清理旧版快捷方式: " + lnk);
+                        }
+                        catch { }
+                    }
+                }
+            }
+
+            // 6. Clean legacy HKCU Uninstall\AGYClaudeStyle registry entry
+            if (string.IsNullOrEmpty(GetTestSystemRoot()))
+            {
+                try
+                {
+                    using (RegistryKey existing = Registry.CurrentUser.OpenSubKey(LegacyStyleUninstallRegSubKey))
+                    {
+                        if (existing != null)
+                        {
+                            Registry.CurrentUser.DeleteSubKeyTree(LegacyStyleUninstallRegSubKey, false);
+                            result.CleanedLegacyItems.Add("legacy-registry:AGYClaudeStyle");
+                            if (log != null) log("已清理旧版 Claude Style 卸载注册表项");
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        public static bool SetHostPluginEnabled(bool enabled, bool disableLegacyStyle, Action<string> log)
+        {
+            string cfgPath = GetHostConfigPath();
+            try
+            {
+                Dictionary<string, object> root;
+                if (File.Exists(cfgPath))
+                {
+                    string raw = File.ReadAllText(cfgPath, Encoding.UTF8);
+                    if (string.IsNullOrWhiteSpace(raw))
+                    {
+                        root = new Dictionary<string, object>(StringComparer.Ordinal);
+                    }
+                    else
+                    {
+                        root = MiniJson.ParseObject(raw);
+                    }
+                }
+                else
+                {
+                    if (!enabled) return false;
+                    root = new Dictionary<string, object>(StringComparer.Ordinal);
+                }
+
+                Dictionary<string, object> plugins = null;
+                if (root.ContainsKey("plugins") && root["plugins"] is Dictionary<string, object>)
+                {
+                    plugins = (Dictionary<string, object>)root["plugins"];
+                }
+                else
+                {
+                    if (!enabled) return false;
+                    plugins = new Dictionary<string, object>(StringComparer.Ordinal);
+                    root["plugins"] = plugins;
+                }
+
+                Dictionary<string, object> studioEntry = null;
+                if (plugins.ContainsKey("agy-claude-studio") && plugins["agy-claude-studio"] is Dictionary<string, object>)
+                {
+                    studioEntry = (Dictionary<string, object>)plugins["agy-claude-studio"];
+                }
+                else
+                {
+                    studioEntry = new Dictionary<string, object>(StringComparer.Ordinal);
+                    plugins["agy-claude-studio"] = studioEntry;
+                }
+                studioEntry["enabled"] = enabled;
+
+                if (disableLegacyStyle && plugins.ContainsKey("agy-claude-style") && plugins["agy-claude-style"] is Dictionary<string, object>)
+                {
+                    Dictionary<string, object> legacyEntry = (Dictionary<string, object>)plugins["agy-claude-style"];
+                    legacyEntry["enabled"] = false;
+                }
+
+                string parent = Path.GetDirectoryName(cfgPath);
+                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                string serialized = MiniJson.Stringify(root, true) + "\n";
+                string tmpPath = cfgPath + ".tmp." + Process.GetCurrentProcess().Id;
+                File.WriteAllText(tmpPath, serialized, new UTF8Encoding(false));
+                if (File.Exists(cfgPath))
+                {
+                    try
+                    {
+                        File.Replace(tmpPath, cfgPath, null, true);
+                    }
+                    catch
+                    {
+                        File.Copy(tmpPath, cfgPath, true);
+                        try { File.Delete(tmpPath); } catch { }
+                    }
+                }
+                else
+                {
+                    File.Move(tmpPath, cfgPath);
+                }
+
+                if (log != null)
+                {
+                    log(enabled
+                        ? "已在 Antigravity 宿主配置中启用原生插件 (plugins.agy-claude-studio.enabled = true)"
+                        : "已在 Antigravity 宿主配置中禁用原生插件 (plugins.agy-claude-studio.enabled = false)");
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (log != null) log("[!] 无法自动更新宿主 config.json（已保留原文件未修改）: " + ex.Message);
+                return false;
+            }
+        }
+
+        public static void RegisterUninstallEntry(string installDir, string uninstallerExePath, string iconPath, string version)
         {
             if (!string.IsNullOrEmpty(GetTestSystemRoot())) return;
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallRegSubKey))
             {
                 if (key == null) return;
-                string exePath = Path.Combine(installDir, SelfInstalledExeName);
-                key.SetValue("DisplayName", "Claude Studio (Antigravity 界面增强补丁)", RegistryValueKind.String);
-                key.SetValue("DisplayVersion", version ?? "2.1.0", RegistryValueKind.String);
+                string displayIcon = (!string.IsNullOrEmpty(iconPath) && File.Exists(iconPath))
+                    ? iconPath
+                    : uninstallerExePath;
+                key.SetValue("DisplayName", "Claude Studio (Antigravity 原生插件)", RegistryValueKind.String);
+                key.SetValue("DisplayVersion", version ?? FallbackVersion, RegistryValueKind.String);
                 key.SetValue("Publisher", "Claude Studio", RegistryValueKind.String);
                 key.SetValue("InstallLocation", installDir, RegistryValueKind.String);
-                key.SetValue("DisplayIcon", exePath + ",0", RegistryValueKind.String);
-                key.SetValue("UninstallString", "\"" + exePath + "\" --uninstall", RegistryValueKind.String);
+                key.SetValue("DisplayIcon", displayIcon + ",0", RegistryValueKind.String);
+                key.SetValue("UninstallString", "\"" + uninstallerExePath + "\" --uninstall --install-dir \"" + installDir + "\"", RegistryValueKind.String);
                 key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             }
+        }
+
+        // Same normalized release hashes as src/lifecycle.js (v2.2.3 through v2.0.0).
+        private static readonly Dictionary<string, string[]> LegacyFlatRootSha256 = new Dictionary<string, string[]>
+        {
+            { "cdp.js", new string[] {
+                "55d44228254c444b2f79bbdc92056ab0bdf44ea575365b53dcb90ff1e51e5361",
+                "c43c3d586918da728e236d45578f95d85b6798f14777a2e83a7d956b9583118d",
+                "c95311695fe341831d359cb0420c66b0a767134e479d19ad7a0be9fcf835d039",
+                "2125024bbfd80d9e055ebbc8b278f71dc8f071ab2826de30587f704f5b8a1048",
+                "56a794856db790bf131d41c5e755084bbc9c4f9aca1d98b7e3884e2057947a2a",
+            } },
+            { "crab-assets.js", new string[] {
+                "af9616788f6345712db88569b152bbd839854e0fc30bea89ee33366bb2a9a440",
+            } },
+            { "effort-core.js", new string[] {
+                "f273b23473601c0579492bafccc4285784d2107578eeb610520f85128186e6a0",
+                "d3a23e1f458e52dc2e48fed79e72d348b91427a659f7da6a554dd33266eda337",
+            } },
+            { "i18n-core.js", new string[] {
+                "5b0403f2c02bf6db6b3f079ca1fc86a9fdf0dc4234323ad69b1b715e8e11c5e4",
+                "81cf48105b9a15a8bb979d7257cf37d79a848f7caa7986c270b143074b9ce8d7",
+                "5851f0f8287e69b4abd3218a16a58bf12e304fb94e142cddd14926ce7bf7214b",
+                "c70408a80951494be44b04d6cc17872de58768b9214176092de339efc461da0b",
+            } },
+            { "i18n-locales.js", new string[] {
+                "8b9df3e10b3591ad1fee8b4c0b2dcd1d580325c6e8be570a7dc1f11316146e07",
+                "ae49fdbe3ab5e3820fe33f0d6a67bc97d7bfe413b9eea4ee13743c7a9f50c17e",
+                "dde1f400a0c92660d20f53eef1765f65ac4dd82460951fb030791583f60b4b9d",
+                "b5fc841430170e4829e7c3153d1ae5a99a6f17456862f45b6c801ace8458b03c",
+                "6f9524dbedb341dcfea6455c518d9e6599ffac8de23084b23374efc5c5f4e1ca",
+            } },
+            { "i18n-sync.js", new string[] {
+                "99d46e76c2a4ea7aaf5b34e49bf5a71359f03115d9265050027f9e422159e6a9",
+            } },
+            { "inject.js", new string[] {
+                "d06fbd729e8fed55f0083b4bd743731c35228ade94a914bacd306d03ffa45a1a",
+                "9d299f43d52033f501615622365b0e27bddf2490aa9a9fd8d9a659ecd6e6fbe2",
+                "97383e33448fa6b37d23251c7221ec4e1c0eefaa1c383552e8f81ef851f26c31",
+            } },
+            { "lifecycle.js", new string[] {
+                "3e9370e5b42003948fa659fb78cc337a3625b24b9aa9042311cd01a1e175e43a",
+            } },
+            { "mascot-core.js", new string[] {
+                "c1a335ce9ba0380be2e8ec2296ae98d9c6820f49eccbf865e2642f52d61e12d2",
+            } },
+            { "notify-core.js", new string[] {
+                "6f9924c70ec9cf5c8561635b91013ad4c081fe016866c32ad24e4a5ac88eb70b",
+                "99880ee5117868baeb09d713e71784227a41884a7f00971f2685e4dca6193c55",
+            } },
+            { "periodic-core.js", new string[] {
+                "45dcc806364cf40920c68d4b23b0ea6c873fd071cdceef818959541a64f48daf",
+            } },
+            { "periodic-sync.js", new string[] {
+                "cac2e35fe6835be367cef9b78af01f0b8382ad471abc612aa5784aef4df62c60",
+            } },
+            { "remove.js", new string[] {
+                "d1362b32848be402c9da2e9c292b1caff4c3323c07367ec839b326f692811424",
+                "13663565b14aa427c2e67e9c7ecfc4b17a56517c3f22920fdbf84a14a2926c00",
+            } },
+            { "ripple-core.js", new string[] {
+                "eb7e73e3862dfe620e6934d78ba12a8a60467013dd1a95b5cf69be442d3486d5",
+            } },
+            { "scripts-core.js", new string[] {
+                "0b5bff4d88fb054f91aae8ee1269ebcbcb8357144b5e87ba956bd68383646916",
+                "9a3850ed06554b27ef4eddbe6b587cb4aeb41e816d19bf77b4c2dc57ada5459e",
+            } },
+            { "sidecar-core.js", new string[] {
+                "03101ba96310c83d35658b2e67071d47068d1ba785ac23ddc03c6a20b598e95d",
+                "c1a8993489e67c756d80c8194e8b04d7589d0b14e348aeda3786065b1c9c9211",
+            } },
+            { "style.css", new string[] {
+                "74a392b143e22d4da58cdb1f330b39feae992444f65b399349648401df813401",
+                "0bd46743be52c6cf189e073a09ce520186bfd942763ec96d86bc2ab1b1391f02",
+                "c9946af5b102ef55b9e1af9571958f19261ba508ef3a348b8da345fe75400b37",
+                "6b06fbd56589a7707ca471c4bed38ad8518546f24222197c25333c85652239ad",
+            } },
+            { "ui-runtime.js", new string[] {
+                "58265dcb0d555ccdd605d7ff10575664264ac865765a950829c3de0eac7e03c6",
+                "2ba4bc37c271f606e5e7275878626de2f614d06c85edc4c65e05104408e14805",
+                "dd115d9572e2553aa3c07b260b186bc8bd4a630ab2572e8df72c48b33cc8c769",
+                "5b20474d0d03d2e3732f2d16a8d6e565fb4cb3329a775de16ca64587ff8d4020",
+                "1cc657ae0c77adb1fb1edc21742847e50e7aa054fef80b3b42241f310a34b595",
+            } },
+            { "usage-core.js", new string[] {
+                "6b4925c7ca64762ba4d0fa417f11505e877350947e5a45631816f6a54da99cca",
+                "bbbac7c7c46b29b819f49e067fdfbd9ce55a67afb8014b07f44f531bc14eebf9",
+                "264a9cd9d472b1a3f86dd574d3f794b36e9ffebb317e861c42bcc6e7c0168c73",
+            } },
+            { "watcher-core.js", new string[] {
+                "9ebba5c200cb8a0406717323e980e93cff2a52de82d7851451542d2c72f0375f",
+                "a3428a7665e00cfea9cf2ed694482718c6b401b0ab6681b39c3e7016e3b49a44",
+            } },
+            { "autostart-off.bat", new string[] {
+                "b450fe8f100d61bcfdea82406c27210a5da058f95f32080f579833a14ff94eed",
+                "ffdb804b74ccaff5f3e2b2ba495b653ebdbd32eddec29f9e6dd9f9f4ba075404",
+            } },
+            { "autostart-on.bat", new string[] {
+                "d50d1a59a481dc2b6514975921e514096c8ac2f5f7d40ccecea1451354b1a8ff",
+                "fa53b4b1c824a86e70307fdae1b01221e6e4146a76ddfc24e5fae38554aff29d",
+            } },
+            { "inject.bat", new string[] {
+                "4e66d1a6c94266fb1fbd1b327bc4255d51c3c4ddafc67c13c21546aac00690d0",
+                "b1a067ff1a4f210124bc994779c5137bc462970992ebaef9ea17cde29724de3f",
+            } },
+            { "inject.sh", new string[] {
+                "efaacd076ef489f40bffac10a807376c1f0fde4a88c49e38e66e6d8d712661eb",
+                "e732958f56a05c91aa3621e3cc7b308e43f3c59d961d2dd6f225d6345861cb00",
+            } },
+            { "launch.bat", new string[] {
+                "63e579f0223b11ee40a81a44b04b001756d4b51eaec0b6c6835fc19f8f1400c1",
+                "7a5ad4498940a99c6c03ae08d3e843376fdc441b32bb45035dc507cdd59881a6",
+            } },
+            { "launch.sh", new string[] {
+                "0938761c83f1c721be7a18693f71d325d84d15f9d790cae46a2c71bb1340a757",
+                "2d27b4390a92bf098df5bda0946ab5d0ca494938424b456f049f7cd282dfae56",
+            } },
+            { "remove.bat", new string[] {
+                "be3995502f039c658f0b6e29941180796423e218af1c17da5e30b6df24c98f82",
+                "f3cb26e3f2e336e484536d5ec3f04f0ca3ebe5dee38c663b61a45296da4fbdf0",
+            } },
+            { "remove.sh", new string[] {
+                "097d7568536ced43af3abbd723339800d9a2316bc5f3f14e58f8654d0d4e1e88",
+                "b38a7d10320acaaf30de17d44f0d2a69d27ded431f15d2bc23746e2fcac9be7e",
+            } },
+            { "watch-hidden.vbs", new string[] {
+                "01cb6b19cc2605c8e75e9c80c0ce6708d87ab61592d80f9557084ba5389538a1",
+            } },
+            { "watch.bat", new string[] {
+                "f710616e081f18cb930c2ef5e2cf692cdba39734f885633d437fd44561050f4a",
+                "7ae8a862b54ef75db73f64d90586870f8a5db106a0972f60c2766da1554d261d",
+            } },
+            { "watch.sh", new string[] {
+                "b9892acf8ecf4bb4e37e7589bdfe99b944b98335237f91007bea41bdc3264bf0",
+                "214f69c33c368e650b38b48845179250832356cf63064d78e104f56d83a40b9b",
+            } },
+        };
+
+        private static void CleanupLegacyFlatRootFiles(string installDir)
+        {
+            string src = Path.Combine(installDir, "src");
+            string git = Path.Combine(installDir, ".git");
+            try
+            {
+                try
+                {
+                    File.GetAttributes(git);
+                    return;
+                }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+
+                if (!Directory.Exists(src) ||
+                    (File.GetAttributes(installDir) & FileAttributes.ReparsePoint) != 0 ||
+                    (File.GetAttributes(src) & FileAttributes.ReparsePoint) != 0) return;
+                foreach (string name in new string[] { "cdp.js", "ui-runtime.js", "style.css", "inject.js", "lifecycle.js" })
+                {
+                    string core = Path.Combine(src, name);
+                    if (!File.Exists(core) || (File.GetAttributes(core) & FileAttributes.ReparsePoint) != 0) return;
+                }
+            }
+            catch (IOException) { return; }
+            catch (UnauthorizedAccessException) { return; }
+
+            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+            {
+                foreach (KeyValuePair<string, string[]> entry in LegacyFlatRootSha256)
+                {
+                    string file = Path.Combine(installDir, entry.Key);
+                    try
+                    {
+                        FileInfo info = new FileInfo(file);
+                        if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.Length > 4 * 1024 * 1024) continue;
+                        byte[] bytes = File.ReadAllBytes(file);
+                        int length = 0;
+                        for (int i = 0; i < bytes.Length; i++)
+                        {
+                            if (bytes[i] == 13 && i + 1 < bytes.Length && bytes[i + 1] == 10) continue;
+                            bytes[length++] = bytes[i];
+                        }
+                        string hash = BitConverter.ToString(sha.ComputeHash(bytes, 0, length)).Replace("-", "").ToLowerInvariant();
+                        if (Array.IndexOf(entry.Value, hash) >= 0) File.Delete(file);
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+        }
+
+        private static bool IsProtectedUserScriptPath(string normalizedRelPath)
+        {
+            return normalizedRelPath.StartsWith("scripts\\ops\\", StringComparison.OrdinalIgnoreCase);
         }
 
         public static OperationResult RunInstall(InstallerOptions opts, Action<int, string> progress)
@@ -647,39 +1061,47 @@ namespace AgyClaudeStudio.Installer
             result.Mode = "install";
             string installDir = Path.GetFullPath(string.IsNullOrEmpty(opts.InstallDir) ? GetDefaultInstallDir() : opts.InstallDir).TrimEnd('\\', '/');
             result.InstallDir = installDir;
-            string runMode = ResolveRunMode(opts, installDir);
-            result.RunMode = runMode;
 
             Action<int, string> report = (pct, msg) =>
             {
                 if (progress != null) progress(pct, msg);
             };
 
-            report(8, "当前安装模式: " + (runMode == "daemon" ? "开机自启 · 后台常驻监听 (daemon)" : "免后台常驻 · 随 Antigravity 启动并自动退出 (managed)"));
-            report(12, "正在检测本机 Antigravity Desktop 环境...");
-            AntigravityDetectResult ag = DetectAntigravityDesktop();
+            report(6, "准备安装 Claude Studio Antigravity 原生插件...");
+            AntigravityDetectResult ag = DetectAntigravityDesktop(opts.AntigravityExe);
             result.AntigravityExe = ag.ExePath;
             result.AntigravityVersion = ag.Version;
+            result.AntigravityRunning = ag.IsRunning;
+
             if (!string.IsNullOrEmpty(ag.ExePath))
             {
-                report(18, "已发现 Antigravity Desktop" + (string.IsNullOrEmpty(ag.Version) ? "" : " (" + ag.Version + ")") + ": " + ag.ExePath);
+                report(14, "已定位 Antigravity Desktop" + (string.IsNullOrEmpty(ag.Version) ? "" : " (" + ag.Version + ")") + ": " + ag.ExePath);
             }
             else
             {
-                report(18, "未在默认目录检测到 Antigravity.exe，仍将安装并启用无损 CDP 注入");
+                report(14, "[!] 未自动检测到 Antigravity.exe，将继续安装原生插件（建议稍后手动指定路径以创建启动快捷方式）");
             }
 
-            report(28, "正在停止旧版守护进程（如存在）...");
-            StopWatcherInDir(installDir, (m) => report(32, m));
+            // Safeguard 1A: Preserve or migrate user configuration BEFORE deleting any legacy directory!
+            report(22, "正在检查并保护 / 迁移用户配置 (plugin_data)...");
+            PreserveOrMigrateUserConfig(installDir, result, (m) => report(26, m));
+
+            // Safeguard 1B: Targeted uninstall & cleanup of legacy 2.1.0 / 2.2.0 / 2.2.1 standalone & old plugin installs.
             if (!opts.NoKillLegacy)
             {
-                StopLegacyNodeWatchers((m) => report(35, m));
+                report(32, "正在排查并清理旧版 2.1.0 / 2.2.0 / 2.2.1 独立守护与遗留插件...");
+                CleanupLegacyInstallations(installDir, result, (m) => report(38, m));
+            }
+            else
+            {
+                report(35, "已按参数跳过旧版清理 (--no-kill-legacy)");
             }
 
-            report(45, "正在部署独立运行环境与插件资源至: " + installDir);
+            // Safeguard 2A: Extract complete Native Plugin payload into ~/.gemini/config/plugins/agy-claude-studio
+            report(48, "正在释放完整原生插件文件至: " + installDir);
             Directory.CreateDirectory(installDir);
+            string installDirWithSep = installDir + "\\";
 
-            bool preservedConfig = false;
             using (Stream resStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("AGY_PAYLOAD.zip"))
             {
                 if (resStream == null) throw new InvalidOperationException("安装包内嵌资源 AGY_PAYLOAD.zip 缺失");
@@ -688,15 +1110,19 @@ namespace AgyClaudeStudio.Installer
                     foreach (ZipArchiveEntry entry in archive.Entries)
                     {
                         if (string.IsNullOrEmpty(entry.Name)) continue;
-                        string destPath = Path.Combine(installDir, entry.FullName.Replace('/', '\\'));
+                        string relPath = entry.FullName.Replace('/', '\\').TrimStart('\\');
+                        string destPath = Path.GetFullPath(Path.Combine(installDir, relPath));
+                        if (!destPath.StartsWith(installDirWithSep, StringComparison.OrdinalIgnoreCase))
+                        {
+                            throw new InvalidOperationException("检测到非法压缩包路径: " + entry.FullName);
+                        }
+                        if (IsProtectedUserScriptPath(relPath) && File.Exists(destPath))
+                        {
+                            continue;
+                        }
                         string parent = Path.GetDirectoryName(destPath);
                         if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
 
-                        if (string.Equals(entry.Name, "config.json", StringComparison.OrdinalIgnoreCase) && File.Exists(destPath))
-                        {
-                            preservedConfig = true;
-                            continue;
-                        }
                         using (Stream inStream = entry.Open())
                         using (FileStream outStream = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
                         {
@@ -705,81 +1131,98 @@ namespace AgyClaudeStudio.Installer
                     }
                 }
             }
-            result.PreservedExistingConfig = preservedConfig;
-            report(60, preservedConfig ? "已保留本机现有 config.json 用户配置" : "已写入内置默认配置 config.json");
+            CleanupLegacyFlatRootFiles(installDir);
+            report(64, "原生插件核心、三栏控制面板、手机推送提醒与内置技能已部署完成");
 
+            // Ensure plugin_data/config.json exists with defaults if user had no prior config
+            string targetCfg = Path.Combine(result.PluginDataDir, "config.json");
+            if (!File.Exists(targetCfg))
+            {
+                string exampleCfg = Path.Combine(installDir, "config.example.json");
+                if (File.Exists(exampleCfg))
+                {
+                    try { File.Copy(exampleCfg, targetCfg, false); } catch { }
+                }
+            }
+
+            // Copy uninstaller executable outside plugin dir so 1-click self-update never wipes it
+            string uninstallerDir = GetUninstallerDir();
+            string uninstallerExe = Path.Combine(uninstallerDir, SelfInstalledExeName);
             try
             {
+                Directory.CreateDirectory(uninstallerDir);
                 string selfSrc = Assembly.GetExecutingAssembly().Location;
-                string selfDest = Path.Combine(installDir, SelfInstalledExeName);
                 if (!string.IsNullOrEmpty(selfSrc) && File.Exists(selfSrc) &&
-                    !string.Equals(Path.GetFullPath(selfSrc), Path.GetFullPath(selfDest), StringComparison.OrdinalIgnoreCase))
+                    !PathsEqual(selfSrc, uninstallerExe))
                 {
-                    File.Copy(selfSrc, selfDest, true);
+                    File.Copy(selfSrc, uninstallerExe, true);
                 }
             }
             catch { }
+            result.UninstallerExePath = File.Exists(uninstallerExe) ? uninstallerExe : Assembly.GetExecutingAssembly().Location;
 
-            WriteInstalledMode(installDir, runMode);
+            // Safeguard 2B: Enable native plugin in Antigravity host config.json
+            report(74, "正在启用 Antigravity 原生插件配置...");
+            result.HostPluginEnabled = SetHostPluginEnabled(true, true, (m) => report(76, m));
 
             PluginManifest manifest = PluginManifest.Load(installDir);
-            Dictionary<string, object> activeCfg = CdpHelper.ReadConfig(installDir, manifest);
+            Dictionary<string, object> activeCfg = CdpHelper.ReadConfig(result.PluginDataDir, manifest);
             result.ConfigSummary = string.Format(
                 "语言={0} | 配色={1} | 圆环={2} | 思考滑块={3}",
                 activeCfg.ContainsKey("language") ? activeCfg["language"] : "zh-CN",
-                activeCfg.ContainsKey("palette") ? activeCfg["palette"] : "obsidian",
+                activeCfg.ContainsKey("palette") ? activeCfg["palette"] : "claude",
                 activeCfg.ContainsKey("ringMode") ? activeCfg["ringMode"] : "context",
                 activeCfg.ContainsKey("effortSliderStyle") ? activeCfg["effortSliderStyle"] : "claude"
             );
 
-            string localLauncherLnk = Path.Combine(installDir, LauncherLnkName);
-            CreateManagedLauncherShortcut(localLauncherLnk, installDir, ag.ExePath);
-            result.LauncherShortcutPath = File.Exists(localLauncherLnk) ? localLauncherLnk : null;
+            // Safeguard 3: Gemini-girl icon + 100% verified direct Antigravity.exe shortcut
+            string iconPath = ResolveShortcutIconPath(installDir, ag.ExePath);
+            result.ShortcutIconPath = iconPath;
 
             if (!opts.NoAutostart)
             {
-                report(70, "正在配置启动快捷方式与卸载入口...");
+                report(84, "正在配置 Gemini × Clawd 图标启动快捷方式与卸载入口...");
                 string startMenuLnk = GetStartMenuLauncherShortcutPath();
-                CreateManagedLauncherShortcut(startMenuLnk, installDir, ag.ExePath);
-                if (opts.DesktopShortcut && !opts.NoDesktopShortcut)
-                {
-                    string desktopLnk = GetDesktopLauncherShortcutPath();
-                    CreateManagedLauncherShortcut(desktopLnk, installDir, ag.ExePath);
-                    if (File.Exists(desktopLnk)) result.DesktopShortcutPath = desktopLnk;
-                }
-                RegisterUninstallEntry(installDir, manifest.Version);
+                string desktopLnk = GetDesktopLauncherShortcutPath();
 
-                if (runMode == "daemon")
+                if (!string.IsNullOrEmpty(ag.ExePath) && File.Exists(ag.ExePath))
                 {
-                    CreateStartupShortcut(installDir);
-                    report(76, "已注册 Windows 开机自启快捷方式 (daemon)");
+                    if (CreateDirectAntigravityShortcut(startMenuLnk, ag.ExePath, iconPath))
+                    {
+                        result.LauncherShortcutPath = startMenuLnk;
+                        report(87, "已创建开始菜单快捷方式: " + startMenuLnk);
+                    }
+                    if (opts.DesktopShortcut && !opts.NoDesktopShortcut)
+                    {
+                        if (CreateDirectAntigravityShortcut(desktopLnk, ag.ExePath, iconPath))
+                        {
+                            result.DesktopShortcutPath = desktopLnk;
+                            report(89, "已创建桌面快捷方式（Gemini × Clawd 图标）: " + desktopLnk);
+                        }
+                    }
                 }
                 else
                 {
-                    string startupLnk = GetStartupShortcutPath();
-                    if (File.Exists(startupLnk))
+                    // Clean up stale broken v2.2.0 watcher shortcuts so user never hits "找不到 Antigravity Desktop".
+                    if (IsBrokenLegacyWatcherShortcut(startMenuLnk))
                     {
-                        try
-                        {
-                            File.Delete(startupLnk);
-                            report(76, "已清理旧版开机自启快捷方式（当前为免后台常驻模式）");
-                        }
-                        catch { }
+                        try { File.Delete(startMenuLnk); } catch { }
                     }
-                    else
+                    if (IsBrokenLegacyWatcherShortcut(desktopLnk))
                     {
-                        report(76, "免后台常驻模式：不注册开机自启，平时 0 进程常驻");
+                        try { File.Delete(desktopLnk); } catch { }
                     }
+                    report(88, "[!] 因未找到 Antigravity.exe，已跳过创建快捷方式（不会生成失效链接）");
                 }
+
+                RegisterUninstallEntry(installDir, result.UninstallerExePath, iconPath, manifest.Version);
             }
             else
             {
-                report(72, "已按参数跳过系统快捷方式与开机自启注册");
+                report(85, "已按参数跳过快捷方式与系统卸载入口注册");
             }
-            result.StartupShortcutActive = File.Exists(GetStartupShortcutPath());
 
-            bool isExplicitPort = opts.CdpPort.HasValue || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AG_CDP_PORT"));
-            bool effectiveAgRunning = isExplicitPort ? false : ag.IsRunning;
+            // Probe CDP status purely for helpful user guidance (never force-kill running Antigravity)
             int? port = CdpHelper.ReadPort(opts.CdpPort);
             bool cdpReachable = false;
             if (port.HasValue)
@@ -794,157 +1237,28 @@ namespace AgyClaudeStudio.Installer
                     cdpReachable = false;
                 }
             }
-
-            bool hasCdpFlag = !cdpReachable && effectiveAgRunning && CdpHelper.HasAntigravityCdpFlag();
-            bool shouldStartWatcher = (runMode == "daemon") || cdpReachable || hasCdpFlag;
-
-            if (shouldStartWatcher)
-            {
-                report(82, runMode == "daemon" ? "正在启动后台常驻守护进程..." : "检测到 Antigravity 已开启 CDP，正在按需附加托管监听...");
-                string watcherExe = Path.Combine(installDir, WatcherExeName);
-                string watcherArgs = (runMode == "daemon" ? "--watch --dir \"" : "--watch --exit-on-host-close --dir \"") + installDir + "\"";
-                if (opts.CdpPort.HasValue && opts.CdpPort.Value > 0)
-                {
-                    watcherArgs += " --cdp-port " + opts.CdpPort.Value;
-                }
-                ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = watcherExe;
-                psi.Arguments = watcherArgs;
-                psi.WorkingDirectory = installDir;
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                psi.WindowStyle = ProcessWindowStyle.Hidden;
-                Process.Start(psi);
-                result.WatcherStarted = true;
-
-                string pidWaitPath = Path.Combine(installDir, ".watch.pid");
-                for (int w = 0; w < 20 && !File.Exists(pidWaitPath); w++)
-                {
-                    Thread.Sleep(50);
-                }
-
-                report(90, "正在检查 Antigravity Desktop 实时注入状态...");
-                string watchLogPath = Path.Combine(installDir, "watch.log");
-                if (port.HasValue && (cdpReachable || !isExplicitPort))
-                {
-                    List<CdpPageInfo> pages = null;
-                    for (int attempt = 0; attempt < 15; attempt++)
-                    {
-                        try
-                        {
-                            pages = CdpHelper.ListPagesAsync(port.Value).GetAwaiter().GetResult();
-                            cdpReachable = true;
-                            string logContent = "";
-                            if (File.Exists(watchLogPath))
-                            {
-                                using (FileStream fs = new FileStream(watchLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                                using (StreamReader sr = new StreamReader(fs, Encoding.UTF8))
-                                {
-                                    logContent = sr.ReadToEnd();
-                                }
-                            }
-                            bool watcherInjected =
-                                logContent.IndexOf("[✓]", StringComparison.Ordinal) >= 0 ||
-                                logContent.IndexOf("[↻]", StringComparison.Ordinal) >= 0 ||
-                                (File.Exists(Path.Combine(installDir, ".watch.pid")) && attempt >= 2);
-                            if (pages != null && pages.Count > 0 && watcherInjected)
-                            {
-                                bool allReady = true;
-                                List<string> titles = new List<string>();
-                                for (int p = 0; p < pages.Count; p++)
-                                {
-                                    titles.Add(CdpHelper.ShortTitle(pages[p]));
-                                    using (CdpSession s = CdpSession.ConnectAsync(pages[p].WebSocketDebuggerUrl, 2000).GetAwaiter().GetResult())
-                                    {
-                                        object okVal = s.EvaluateAsync("Boolean(window.__agClaudeStudio)", false).GetAwaiter().GetResult();
-                                        if (!(okVal is bool) || !((bool)okVal))
-                                        {
-                                            allReady = false;
-                                        }
-                                    }
-                                }
-                                if (allReady)
-                                {
-                                    result.InjectedPages = titles;
-                                    break;
-                                }
-                            }
-                        }
-                        catch
-                        {
-                            pages = null;
-                            if (!effectiveAgRunning && attempt >= 1)
-                            {
-                                break;
-                            }
-                        }
-                        Thread.Sleep(350);
-                    }
-                }
-            }
-            else
-            {
-                result.WatcherStarted = false;
-                report(88, "免后台常驻模式：当前未检测到运行中的 CDP 会话，不常驻后台进程");
-            }
             result.CdpPort = cdpReachable ? port : null;
-
-            bool autoRelaunchEnabled = true;
-            if (activeCfg.ContainsKey("autoRelaunchWithCdp") && activeCfg["autoRelaunchWithCdp"] is bool)
-            {
-                autoRelaunchEnabled = (bool)activeCfg["autoRelaunchWithCdp"];
-            }
+            bool isExplicitPort = opts.CdpPort.HasValue || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AG_CDP_PORT"));
+            bool effectiveAgRunning = isExplicitPort ? false : ag.IsRunning;
+            result.AntigravityRunningWithoutCdp = effectiveAgRunning && !cdpReachable;
 
             result.Ok = true;
-            if (result.InjectedPages.Count > 0)
+            if (effectiveAgRunning)
             {
-                result.Headline = string.Format("修补成功！已实时注入 {0} 个 Antigravity 窗口", result.InjectedPages.Count);
-                result.Detail = runMode == "managed"
-                    ? "当前为「免后台常驻」托管模式：已按需附加监听，Antigravity 关闭后自动退出。后续请通过桌面或开始菜单「Antigravity (Claude Studio)」快捷方式启动。"
-                    : "当前为「开机自启 · 常驻守护」模式：后台无损守护已运行并已配置开机自启，后续打开新窗口或更新 Antigravity 后也会自动注入。";
-                for (int i = 0; i < result.InjectedPages.Count; i++)
-                {
-                    report(98, "已注入窗口: " + result.InjectedPages[i]);
-                }
+                result.Headline = "原生插件安装完成！重启 Antigravity 即可生效";
+                result.Detail = result.AntigravityRunningWithoutCdp
+                    ? "已部署完整原生插件（含右侧 3-Tab 控制面板、手机推送与 4 项技能）并已启用。请完全退出当前 Antigravity，再双击桌面「Antigravity (Claude Studio)」启动即可。"
+                    : "已部署完整原生插件并已启用，且保留全部本地配置。请重启 Antigravity 让宿主重新加载侧边栏与全部技能。";
             }
-            else if (cdpReachable && port.HasValue)
+            else if (!string.IsNullOrEmpty(ag.ExePath))
             {
-                result.Headline = runMode == "managed"
-                    ? "已安装并按需附加托管监听！等待窗口就绪"
-                    : "已安装并启动常驻守护！等待 Antigravity 窗口就绪";
-                result.Detail = runMode == "managed"
-                    ? "当前为「免后台常驻」模式：检测到调试端口 " + port.Value + "，窗口就绪后将自动注入并在 Antigravity 关闭后退出。"
-                    : "当前为「开机自启 · 常驻守护」模式：已配置开机自启，检测到调试端口 " + port.Value + "，窗口就绪后将自动完成注入。";
-            }
-            else if (effectiveAgRunning)
-            {
-                result.AntigravityRunningWithoutCdp = true;
-                if (runMode == "managed")
-                {
-                    result.Headline = "安装完成（免后台常驻模式）！当前 Antigravity 未开启 CDP";
-                    result.Detail = "平时后台 0 进程常驻。请点击下方「以 CDP 模式重启」立即生效，或关闭后使用桌面/开始菜单「Antigravity (Claude Studio)」启动。";
-                }
-                else
-                {
-                    result.Headline = "已安装并启动常驻守护！但当前 Antigravity 未开启 CDP 端口";
-                    result.Detail = autoRelaunchEnabled
-                        ? "当前为「开机自启 · 常驻守护」模式。后台守护已启用自动接管，将在数秒内尝试温和重启；也可点击下方「以 CDP 模式重启」立即生效。"
-                        : "当前为「开机自启 · 常驻守护」模式。请点击下方「以 CDP 模式重启」，或通过「Antigravity (Claude Studio)」快捷方式启动。";
-                }
-                report(95, "[!] 检测到 Antigravity 正在运行但未开启 CDP（2.33.0+ 需带参 --remote-debugging-port=0 启动）");
+                result.Headline = "Claude Studio 原生插件安装成功！";
+                result.Detail = "已部署完整原生插件并自动启用，已生成带 Gemini × Clawd 图标的「Antigravity (Claude Studio)」快捷方式，点击下方按钮或桌面图标即可启动！";
             }
             else
             {
-                if (runMode == "managed")
-                {
-                    result.Headline = "安装成功！（免后台常驻 · 托管模式已就绪）";
-                    result.Detail = "后台 0 进程常驻。请通过桌面或开始菜单「Antigravity (Claude Studio)」快捷方式（或下方按钮）启动 Antigravity，关闭后监听自动退出。";
-                }
-                else
-                {
-                    result.Headline = "安装成功！开机自启与后台常驻守护已就绪";
-                    result.Detail = "当前为「开机自启 · 常驻守护」模式：守护进程已在后台待命并已写入 Startup 自启。也可使用「Antigravity (Claude Studio)」快捷方式启动。";
-                }
+                result.Headline = "原生插件已部署完成（待定位 Antigravity.exe）";
+                result.Detail = "完整原生插件已安装到插件目录并启用。如 Antigravity 安装在自定义路径，请点击上方「浏览...」选择 Antigravity.exe 后再点一次安装以生成启动快捷方式。";
             }
             report(100, result.Headline);
             return result;
@@ -956,17 +1270,22 @@ namespace AgyClaudeStudio.Installer
             result.Mode = "uninstall";
             string installDir = Path.GetFullPath(string.IsNullOrEmpty(opts.InstallDir) ? GetDefaultInstallDir() : opts.InstallDir).TrimEnd('\\', '/');
             result.InstallDir = installDir;
-            result.RunMode = ReadInstalledMode(installDir) ?? "managed";
+            result.PluginDataDir = GetPluginDataDir();
 
             Action<int, string> report = (pct, msg) =>
             {
                 if (progress != null) progress(pct, msg);
             };
 
-            report(15, "正在停止后台守护进程...");
-            StopWatcherInDir(installDir, (m) => report(25, m));
+            report(15, "正在停止 Claude Studio 相关进程...");
+            StopProcessesInDirectory(installDir, (m) => report(22, m));
+            if (!opts.NoKillLegacy)
+            {
+                StopProcessesInDirectory(GetLegacyStudioStandaloneDir(), (m) => report(26, m));
+                StopProcessesInDirectory(GetLegacyStyleStandaloneDir(), (m) => report(28, m));
+            }
 
-            report(40, "正在通过 CDP 清理运行中的 Antigravity Desktop 界面...");
+            report(38, "正在通过 CDP 恢复运行中的 Antigravity 原生界面...");
             int? port = CdpHelper.ReadPort(opts.CdpPort);
             result.CdpPort = port;
             string removeExpr = null;
@@ -1009,7 +1328,7 @@ namespace AgyClaudeStudio.Installer
                                 s.EvaluateAsync(removeExpr, false).GetAwaiter().GetResult();
                                 string title = CdpHelper.ShortTitle(pages[i]);
                                 result.InjectedPages.Add(title);
-                                report(55, "已恢复原生界面: " + title);
+                                report(52, "已恢复原生界面: " + title);
                             }
                         }
                         catch { }
@@ -1018,76 +1337,68 @@ namespace AgyClaudeStudio.Installer
                 catch { }
             }
 
+            report(62, "正在更新 Antigravity 插件配置...");
+            SetHostPluginEnabled(false, false, (m) => report(66, m));
+            result.HostPluginEnabled = false;
+
             if (!opts.NoAutostart)
             {
-                report(70, "正在移除快捷方式、开机自启与卸载注册表项...");
-                try
+                report(72, "正在移除安装器创建的快捷方式与卸载入口...");
+                string startMenuLnk = GetStartMenuLauncherShortcutPath();
+                string desktopLnk = GetDesktopLauncherShortcutPath();
+                try { if (File.Exists(startMenuLnk)) File.Delete(startMenuLnk); } catch { }
+                try { if (File.Exists(desktopLnk)) File.Delete(desktopLnk); } catch { }
+
+                string startupDir = GetStartupDir();
+                for (int i = 0; i < LegacyStartupLnkNames.Length; i++)
                 {
-                    string lnk = GetStartupShortcutPath();
-                    if (File.Exists(lnk)) File.Delete(lnk);
+                    string lnk = Path.Combine(startupDir, LegacyStartupLnkNames[i]);
+                    try { if (File.Exists(lnk)) File.Delete(lnk); } catch { }
                 }
-                catch { }
-                try
-                {
-                    string launcherLnk = GetStartMenuLauncherShortcutPath();
-                    if (File.Exists(launcherLnk)) File.Delete(launcherLnk);
-                }
-                catch { }
-                try
-                {
-                    string desktopLnk = GetDesktopLauncherShortcutPath();
-                    if (File.Exists(desktopLnk)) File.Delete(desktopLnk);
-                }
-                catch { }
+
                 if (string.IsNullOrEmpty(GetTestSystemRoot()))
                 {
-                    try
-                    {
-                        Registry.CurrentUser.DeleteSubKeyTree(UninstallRegSubKey, false);
-                    }
-                    catch { }
+                    try { Registry.CurrentUser.DeleteSubKeyTree(UninstallRegSubKey, false); } catch { }
+                    try { Registry.CurrentUser.DeleteSubKeyTree(LegacyStyleUninstallRegSubKey, false); } catch { }
                 }
             }
-            result.StartupShortcutActive = File.Exists(GetStartupShortcutPath());
 
-            report(85, "正在清理安装目录: " + installDir);
-            string selfExe = Assembly.GetExecutingAssembly().Location;
-            bool runningInsideInstallDir = !string.IsNullOrEmpty(selfExe) &&
-                Path.GetFullPath(selfExe).ToLowerInvariant().StartsWith(installDir.ToLowerInvariant() + "\\", StringComparison.Ordinal);
-
+            report(84, "正在移除插件目录（已保留 plugin_data 用户配置）: " + installDir);
             if (Directory.Exists(installDir))
             {
-                if (!runningInsideInstallDir)
+                try { Directory.Delete(installDir, true); } catch { }
+            }
+
+            string uninstallerDir = GetUninstallerDir();
+            string selfExe = Assembly.GetExecutingAssembly().Location;
+            bool runningInsideUninstallerDir = IsExecutableInsideDir(selfExe, uninstallerDir);
+            if (Directory.Exists(uninstallerDir))
+            {
+                if (!runningInsideUninstallerDir)
                 {
-                    try { Directory.Delete(installDir, true); } catch { }
+                    try { Directory.Delete(uninstallerDir, true); } catch { }
                 }
                 else
                 {
-                    string[] files = Directory.GetFiles(installDir, "*", SearchOption.AllDirectories);
-                    for (int i = 0; i < files.Length; i++)
-                    {
-                        if (string.Equals(Path.GetFullPath(files[i]), Path.GetFullPath(selfExe), StringComparison.OrdinalIgnoreCase)) continue;
-                        try { File.Delete(files[i]); } catch { }
-                    }
                     result.SelfDeleteScheduled = true;
                 }
             }
 
             result.Ok = true;
-            result.Headline = "已卸载并恢复 Antigravity Desktop 原生界面";
+            result.Headline = "已卸载 Claude Studio 原生插件";
             result.Detail = result.InjectedPages.Count > 0
-                ? string.Format("已停止守护、移除自启，并立即还原了 {0} 个打开的窗口。", result.InjectedPages.Count)
-                : "已停止守护、移除开机自启并清理安装文件。";
+                ? string.Format("已移除插件、快捷方式并立即还原了 {0} 个窗口；个人配置保留在 plugin_data 目录中。", result.InjectedPages.Count)
+                : "已移除原生插件、快捷方式与卸载入口；个人配置与推送密钥已保留在 plugin_data 目录中。";
             report(100, result.Headline);
             return result;
         }
 
-        public static void ScheduleSelfDeleteIfNeeded(string installDir)
+        public static void ScheduleSelfDeleteIfNeeded(string dirToDelete)
         {
             string selfExe = Assembly.GetExecutingAssembly().Location;
-            if (string.IsNullOrEmpty(selfExe)) return;
+            if (string.IsNullOrEmpty(selfExe) || string.IsNullOrEmpty(dirToDelete)) return;
             string escapedExe = selfExe.Replace("'", "''");
-            string escapedDir = installDir.Replace("'", "''");
+            string escapedDir = dirToDelete.Replace("'", "''");
             string psScript = string.Format(
                 "$e='{0}';$d='{1}';for($i=0;$i -lt 12;$i++){{Start-Sleep -Milliseconds 350;if(Test-Path -LiteralPath $e){{Remove-Item -LiteralPath $e -Force -ErrorAction SilentlyContinue}};if(Test-Path -LiteralPath $d){{Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue}};if(-not (Test-Path -LiteralPath $d)){{exit 0}}}}",
                 escapedExe,
@@ -1103,209 +1414,644 @@ namespace AgyClaudeStudio.Installer
         }
     }
 
+    internal static class UiDraw
+    {
+        public static GraphicsPath CreateRoundedRect(RectangleF bounds, float radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            float r = Math.Max(0f, Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2f));
+            if (r <= 0.5f)
+            {
+                path.AddRectangle(bounds);
+                return path;
+            }
+            float d = r * 2f;
+            path.AddArc(bounds.X, bounds.Y, d, d, 180f, 90f);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270f, 90f);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0f, 90f);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90f, 90f);
+            path.CloseFigure();
+            return path;
+        }
+    }
+
+    internal class RoundedPanel : Panel
+    {
+        public int CornerRadius = 12;
+        public Color FillColor = Color.White;
+        public Color BorderColor = Color.FromArgb(230, 226, 216);
+        public float BorderWidth = 1f;
+
+        public RoundedPanel()
+        {
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw |
+                ControlStyles.UserPaint,
+                true
+            );
+            BackColor = Color.Transparent;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            RectangleF rect = new RectangleF(0.5f, 0.5f, Math.Max(1f, Width - 1.5f), Math.Max(1f, Height - 1.5f));
+            using (GraphicsPath path = UiDraw.CreateRoundedRect(rect, CornerRadius))
+            using (SolidBrush brush = new SolidBrush(FillColor))
+            {
+                e.Graphics.FillPath(brush, path);
+                if (BorderWidth > 0f && BorderColor.A > 0)
+                {
+                    using (Pen pen = new Pen(BorderColor, BorderWidth))
+                    {
+                        e.Graphics.DrawPath(pen, path);
+                    }
+                }
+            }
+        }
+    }
+
+    internal class RoundedButton : Control
+    {
+        public int CornerRadius = 9;
+        public Color NormalFill = Color.White;
+        public Color HoverFill = Color.FromArgb(245, 242, 235);
+        public Color PressedFill = Color.FromArgb(236, 232, 222);
+        public Color DisabledFill = Color.FromArgb(245, 243, 238);
+        public Color NormalBorder = Color.FromArgb(221, 215, 202);
+        public Color HoverBorder = Color.FromArgb(201, 193, 177);
+        public Color DisabledBorder = Color.FromArgb(232, 228, 220);
+        public Color NormalText = Color.FromArgb(35, 32, 29);
+        public Color DisabledText = Color.FromArgb(168, 162, 152);
+
+        private bool _hover;
+        private bool _pressed;
+
+        public RoundedButton()
+        {
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw |
+                ControlStyles.UserPaint |
+                ControlStyles.SupportsTransparentBackColor,
+                true
+            );
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+            Font = new Font("Microsoft YaHei UI", 9.2f, FontStyle.Regular);
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            _hover = true;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hover = false;
+            _pressed = false;
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && Enabled)
+            {
+                _pressed = true;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (_pressed)
+            {
+                _pressed = false;
+                Invalidate();
+            }
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+
+        protected override void OnTextChanged(EventArgs e)
+        {
+            base.OnTextChanged(e);
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Color fill = !Enabled ? DisabledFill : (_pressed ? PressedFill : (_hover ? HoverFill : NormalFill));
+            Color border = !Enabled ? DisabledBorder : (_hover ? HoverBorder : NormalBorder);
+            Color fg = !Enabled ? DisabledText : NormalText;
+
+            RectangleF rect = new RectangleF(0.5f, 0.5f, Math.Max(1f, Width - 1.5f), Math.Max(1f, Height - 1.5f));
+            using (GraphicsPath path = UiDraw.CreateRoundedRect(rect, CornerRadius))
+            using (SolidBrush brush = new SolidBrush(fill))
+            {
+                e.Graphics.FillPath(brush, path);
+                if (border.A > 0)
+                {
+                    using (Pen pen = new Pen(border, 1f))
+                    {
+                        e.Graphics.DrawPath(pen, path);
+                    }
+                }
+            }
+
+            TextRenderer.DrawText(
+                e.Graphics,
+                Text,
+                Font,
+                ClientRectangle,
+                fg,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
+            );
+        }
+    }
+
+    internal class RoundedProgressBar : Control
+    {
+        private int _value;
+        public Color TrackColor = Color.FromArgb(234, 230, 220);
+        public Color FillColor = Color.FromArgb(217, 119, 87);
+        public Color CompleteColor = Color.FromArgb(34, 134, 78);
+
+        public int Value
+        {
+            get { return _value; }
+            set
+            {
+                int next = Math.Max(0, Math.Min(100, value));
+                if (next != _value)
+                {
+                    _value = next;
+                    Invalidate();
+                }
+            }
+        }
+
+        public RoundedProgressBar()
+        {
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw |
+                ControlStyles.UserPaint |
+                ControlStyles.SupportsTransparentBackColor,
+                true
+            );
+            BackColor = Color.Transparent;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            float radius = Height / 2f;
+            RectangleF track = new RectangleF(0f, 0f, Math.Max(1f, Width - 1f), Math.Max(1f, Height - 1f));
+            using (GraphicsPath trackPath = UiDraw.CreateRoundedRect(track, radius))
+            using (SolidBrush trackBrush = new SolidBrush(TrackColor))
+            {
+                e.Graphics.FillPath(trackBrush, trackPath);
+            }
+            if (_value > 0)
+            {
+                float fillW = Math.Max(Height, (Width - 1f) * (_value / 100f));
+                if (fillW > Width - 1f) fillW = Width - 1f;
+                RectangleF fillRect = new RectangleF(0f, 0f, fillW, Math.Max(1f, Height - 1f));
+                using (GraphicsPath fillPath = UiDraw.CreateRoundedRect(fillRect, radius))
+                using (SolidBrush fillBrush = new SolidBrush(_value >= 100 ? CompleteColor : FillColor))
+                {
+                    e.Graphics.FillPath(fillBrush, fillPath);
+                }
+            }
+        }
+    }
+
     internal class InstallerForm : Form
     {
         private readonly InstallerOptions _opts;
         private readonly Label _titleLabel;
         private readonly Label _subtitleLabel;
-        private readonly RadioButton _managedRadio;
-        private readonly RadioButton _daemonRadio;
+        private readonly TextBox _agPathBox;
+        private readonly RoundedButton _browseAgBtn;
+        private readonly RoundedPanel _legacyBanner;
+        private readonly Label _legacyInfoLabel;
         private readonly CheckBox _desktopShortcutCheck;
+        private readonly Panel _statusDot;
+        private Color _statusDotColor;
         private readonly Label _statusHeadline;
         private readonly Label _statusDetail;
         private readonly Label _metaLabel;
-        private readonly ProgressBar _progressBar;
+        private readonly RoundedProgressBar _progressBar;
         private readonly TextBox _logBox;
-        private readonly Button _actionBtn;
-        private readonly Button _uninstallBtn;
-        private readonly Button _openDirBtn;
-        private readonly Button _launchAgBtn;
-        private readonly Button _closeBtn;
+        private readonly RoundedButton _actionBtn;
+        private readonly RoundedButton _uninstallBtn;
+        private readonly RoundedButton _openDirBtn;
+        private readonly RoundedButton _launchAgBtn;
+        private readonly RoundedButton _closeBtn;
 
         private string _activeInstallDir;
         private string _antigravityExe;
-        private bool _needsCdpRelaunch;
         private bool _selfDeleteOnClose;
         private bool _busy;
+
+        private static string ReadEmbeddedVersion()
+        {
+            try
+            {
+                using (Stream zipStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("AGY_PAYLOAD.zip"))
+                {
+                    if (zipStream == null) return InstallerCore.FallbackVersion;
+                    using (ZipArchive archive = new ZipArchive(zipStream, ZipArchiveMode.Read))
+                    {
+                        ZipArchiveEntry entry = archive.GetEntry("manifest.json");
+                        if (entry != null)
+                        {
+                            using (StreamReader sr = new StreamReader(entry.Open(), Encoding.UTF8))
+                            {
+                                Dictionary<string, object> raw = MiniJson.ParseObject(sr.ReadToEnd());
+                                if (raw != null && raw.ContainsKey("version") && raw["version"] != null)
+                                {
+                                    string v = Convert.ToString(raw["version"]).Trim();
+                                    if (!string.IsNullOrEmpty(v)) return v;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return InstallerCore.FallbackVersion;
+        }
+
+        private static RoundedButton CreatePrimaryButton(string text, Point loc, Size size)
+        {
+            RoundedButton b = new RoundedButton();
+            b.Text = text;
+            b.Location = loc;
+            b.Size = size;
+            b.CornerRadius = 9;
+            b.Font = new Font("Microsoft YaHei UI", 9.3f, FontStyle.Bold);
+            b.NormalFill = Color.FromArgb(217, 119, 87);
+            b.HoverFill = Color.FromArgb(199, 102, 70);
+            b.PressedFill = Color.FromArgb(179, 87, 57);
+            b.DisabledFill = Color.FromArgb(232, 200, 189);
+            b.NormalBorder = Color.FromArgb(204, 106, 74);
+            b.HoverBorder = Color.FromArgb(186, 91, 61);
+            b.DisabledBorder = Color.FromArgb(224, 194, 183);
+            b.NormalText = Color.White;
+            b.DisabledText = Color.FromArgb(250, 245, 242);
+            return b;
+        }
+
+        private static RoundedButton CreateSecondaryButton(string text, Point loc, Size size)
+        {
+            RoundedButton b = new RoundedButton();
+            b.Text = text;
+            b.Location = loc;
+            b.Size = size;
+            b.CornerRadius = 9;
+            b.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular);
+            return b;
+        }
+
+        private static RoundedButton CreateAccentOutlineButton(string text, Point loc, Size size)
+        {
+            RoundedButton b = new RoundedButton();
+            b.Text = text;
+            b.Location = loc;
+            b.Size = size;
+            b.CornerRadius = 9;
+            b.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+            b.NormalFill = Color.FromArgb(31, 29, 26);
+            b.HoverFill = Color.FromArgb(52, 48, 43);
+            b.PressedFill = Color.FromArgb(20, 19, 17);
+            b.NormalBorder = Color.FromArgb(31, 29, 26);
+            b.HoverBorder = Color.FromArgb(52, 48, 43);
+            b.NormalText = Color.FromArgb(250, 249, 245);
+            return b;
+        }
 
         public InstallerForm(InstallerOptions opts)
         {
             _opts = opts;
             _activeInstallDir = Path.GetFullPath(string.IsNullOrEmpty(opts.InstallDir) ? InstallerCore.GetDefaultInstallDir() : opts.InstallDir).TrimEnd('\\', '/');
-            bool isInstalled = Directory.Exists(_activeInstallDir) && File.Exists(Path.Combine(_activeInstallDir, "agy-claude-studio-watcher.exe"));
-            string initialMode = InstallerCore.ResolveRunMode(opts, _activeInstallDir);
+            bool isInstalled = InstallerCore.IsNativePluginInstalled(_activeInstallDir);
+            LegacyDetectSummary legacy = InstallerCore.DetectLegacyInstalls(_activeInstallDir);
+            string appVer = ReadEmbeddedVersion();
 
-            Text = "Claude Studio 安装与模式管理";
+            Color bgIvory = Color.FromArgb(250, 249, 245);
+            Color inkPrimary = Color.FromArgb(31, 29, 26);
+            Color inkSecondary = Color.FromArgb(107, 101, 94);
+            Color inkMuted = Color.FromArgb(150, 143, 134);
+
+            Text = "Claude Studio 安装程序";
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             AutoScaleMode = AutoScaleMode.Font;
-            Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
-            ClientSize = new Size(620, 560);
-            BackColor = Color.FromArgb(248, 246, 243);
-            try { Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); } catch { }
+            Font = new Font("Microsoft YaHei UI", 9.2f, FontStyle.Regular);
+            ClientSize = new Size(640, 594);
+            BackColor = bgIvory;
+            DoubleBuffered = true;
 
+            Icon appIcon = null;
+            try
+            {
+                appIcon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
+                if (appIcon != null) Icon = appIcon;
+            }
+            catch { }
+
+            // ── Warm Header Bar ──
             Panel header = new Panel();
             header.Dock = DockStyle.Top;
-            header.Height = 76;
-            header.BackColor = Color.FromArgb(26, 25, 24);
-            header.Padding = new Padding(20, 12, 20, 10);
+            header.Height = 84;
+            header.BackColor = bgIvory;
+            header.Paint += (s, e) =>
+            {
+                using (Pen line = new Pen(Color.FromArgb(234, 230, 221), 1f))
+                {
+                    e.Graphics.DrawLine(line, 0, header.Height - 1, header.Width, header.Height - 1);
+                }
+            };
+
+            RoundedPanel iconBadge = new RoundedPanel();
+            iconBadge.Location = new Point(22, 19);
+            iconBadge.Size = new Size(46, 46);
+            iconBadge.CornerRadius = 11;
+            iconBadge.FillColor = Color.White;
+            iconBadge.BorderColor = Color.FromArgb(230, 225, 215);
+            if (appIcon != null)
+            {
+                PictureBox pic = new PictureBox();
+                pic.Location = new Point(7, 7);
+                pic.Size = new Size(32, 32);
+                pic.SizeMode = PictureBoxSizeMode.Zoom;
+                pic.BackColor = Color.Transparent;
+                try { pic.Image = appIcon.ToBitmap(); } catch { }
+                iconBadge.Controls.Add(pic);
+            }
+            header.Controls.Add(iconBadge);
 
             _titleLabel = new Label();
-            _titleLabel.Text = "Claude Studio · 无损界面增强安装器";
-            _titleLabel.ForeColor = Color.FromArgb(250, 248, 245);
-            _titleLabel.Font = new Font("Microsoft YaHei UI", 13.5f, FontStyle.Bold);
+            _titleLabel.Text = "Claude Studio";
+            _titleLabel.ForeColor = inkPrimary;
+            _titleLabel.Font = new Font("Microsoft YaHei UI", 14.5f, FontStyle.Bold);
             _titleLabel.AutoSize = true;
-            _titleLabel.Location = new Point(20, 12);
+            _titleLabel.Location = new Point(80, 16);
+            header.Controls.Add(_titleLabel);
+
+            RoundedPanel verPill = new RoundedPanel();
+            verPill.Location = new Point(236, 20);
+            verPill.Size = new Size(62, 22);
+            verPill.CornerRadius = 11;
+            verPill.FillColor = Color.FromArgb(253, 241, 236);
+            verPill.BorderColor = Color.FromArgb(241, 206, 193);
+            Label verLbl = new Label();
+            verLbl.Text = "v" + appVer;
+            verLbl.ForeColor = Color.FromArgb(184, 90, 58);
+            verLbl.Font = new Font("Consolas", 8.6f, FontStyle.Bold);
+            verLbl.Dock = DockStyle.Fill;
+            verLbl.TextAlign = ContentAlignment.MiddleCenter;
+            verLbl.BackColor = Color.Transparent;
+            verPill.Controls.Add(verLbl);
+            header.Controls.Add(verPill);
 
             _subtitleLabel = new Label();
-            _subtitleLabel.Text = "Antigravity Desktop 实时样式增强、思考滑块与 Token HUD";
-            _subtitleLabel.ForeColor = Color.FromArgb(217, 119, 87);
-            _subtitleLabel.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular);
+            _subtitleLabel.Text = "Antigravity 原生界面插件 · 自动清理旧版守护并保留个人配置";
+            _subtitleLabel.ForeColor = inkSecondary;
+            _subtitleLabel.Font = new Font("Microsoft YaHei UI", 8.9f, FontStyle.Regular);
             _subtitleLabel.AutoSize = true;
-            _subtitleLabel.Location = new Point(21, 44);
-
-            header.Controls.Add(_titleLabel);
+            _subtitleLabel.Location = new Point(81, 48);
             header.Controls.Add(_subtitleLabel);
+
             Controls.Add(header);
 
-            Panel modePanel = new Panel();
-            modePanel.Location = new Point(20, 88);
-            modePanel.Size = new Size(580, 114);
-            modePanel.BackColor = Color.White;
-            modePanel.BorderStyle = BorderStyle.FixedSingle;
+            // ── Environment & Target Card ──
+            RoundedPanel envPanel = new RoundedPanel();
+            envPanel.Location = new Point(22, 98);
+            envPanel.Size = new Size(596, 148);
+            envPanel.CornerRadius = 12;
+            envPanel.FillColor = Color.White;
+            envPanel.BorderColor = Color.FromArgb(230, 226, 216);
 
-            Label modeTitle = new Label();
-            modeTitle.Text = "运行模式选择";
-            modeTitle.ForeColor = Color.FromArgb(28, 25, 23);
-            modeTitle.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
-            modeTitle.Location = new Point(14, 10);
-            modeTitle.Size = new Size(550, 20);
+            Label agLabel = new Label();
+            agLabel.Text = "Antigravity 客户端路径";
+            agLabel.ForeColor = inkPrimary;
+            agLabel.Font = new Font("Microsoft YaHei UI", 9.2f, FontStyle.Bold);
+            agLabel.AutoSize = true;
+            agLabel.Location = new Point(16, 14);
 
-            _managedRadio = new RadioButton();
-            _managedRadio.Text = "免后台常驻 · 随 Antigravity 启动并自动退出（推荐）";
-            _managedRadio.ForeColor = Color.FromArgb(41, 37, 36);
-            _managedRadio.Location = new Point(14, 34);
-            _managedRadio.Size = new Size(550, 22);
-            _managedRadio.Checked = (initialMode == "managed");
+            Label agHint = new Label();
+            agHint.Text = "用于创建带调试参数的定制启动图标";
+            agHint.ForeColor = inkMuted;
+            agHint.Font = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Regular);
+            agHint.AutoSize = true;
+            agHint.Location = new Point(166, 16);
 
-            _daemonRadio = new RadioButton();
-            _daemonRadio.Text = "开机自启 · 后台常驻监听";
-            _daemonRadio.ForeColor = Color.FromArgb(41, 37, 36);
-            _daemonRadio.Location = new Point(14, 60);
-            _daemonRadio.Size = new Size(550, 22);
-            _daemonRadio.Checked = (initialMode == "daemon");
+            RoundedPanel pathWrap = new RoundedPanel();
+            pathWrap.Location = new Point(16, 39);
+            pathWrap.Size = new Size(478, 30);
+            pathWrap.CornerRadius = 8;
+            pathWrap.FillColor = Color.FromArgb(247, 245, 240);
+            pathWrap.BorderColor = Color.FromArgb(224, 219, 208);
+
+            _agPathBox = new TextBox();
+            _agPathBox.BorderStyle = BorderStyle.None;
+            _agPathBox.Location = new Point(10, 7);
+            _agPathBox.Size = new Size(458, 18);
+            _agPathBox.ReadOnly = true;
+            _agPathBox.TabStop = false;
+            _agPathBox.BackColor = Color.FromArgb(247, 245, 240);
+            _agPathBox.ForeColor = inkPrimary;
+            _agPathBox.Font = new Font("Microsoft YaHei UI", 8.9f, FontStyle.Regular);
+            _agPathBox.Text = "正在自动定位本机 Antigravity Desktop...";
+            pathWrap.Controls.Add(_agPathBox);
+
+            _browseAgBtn = CreateSecondaryButton("浏览...", new Point(502, 39), new Size(78, 30));
+            _browseAgBtn.CornerRadius = 8;
+            _browseAgBtn.Click += (s, e) => BrowseForAntigravityExe();
+
+            _legacyBanner = new RoundedPanel();
+            _legacyBanner.Location = new Point(16, 78);
+            _legacyBanner.Size = new Size(564, 30);
+            _legacyBanner.CornerRadius = 8;
+
+            _legacyInfoLabel = new Label();
+            _legacyInfoLabel.Location = new Point(11, 6);
+            _legacyInfoLabel.Size = new Size(542, 19);
+            _legacyInfoLabel.AutoEllipsis = true;
+            _legacyInfoLabel.BackColor = Color.Transparent;
+            _legacyInfoLabel.Font = new Font("Microsoft YaHei UI", 8.4f, FontStyle.Regular);
+            if (legacy.Items.Count > 0)
+            {
+                SetLegacyBannerStyle(
+                    Color.FromArgb(254, 246, 232),
+                    Color.FromArgb(244, 215, 166),
+                    Color.FromArgb(154, 83, 17),
+                    "检测到 " + legacy.Items.Count + " 处旧版遗留安装，点击安装后将自动卸载并迁移配置"
+                );
+            }
+            else
+            {
+                SetLegacyBannerStyle(
+                    Color.FromArgb(238, 247, 241),
+                    Color.FromArgb(199, 230, 210),
+                    Color.FromArgb(28, 107, 62),
+                    "环境整洁 · 未发现旧版守护冲突，个人配置与自定义脚本将完整保留"
+                );
+            }
+            _legacyBanner.Controls.Add(_legacyInfoLabel);
 
             _desktopShortcutCheck = new CheckBox();
-            _desktopShortcutCheck.Text = "在桌面创建「Antigravity (Claude Studio)」启动快捷方式";
-            _desktopShortcutCheck.ForeColor = Color.FromArgb(87, 83, 78);
-            _desktopShortcutCheck.Location = new Point(14, 86);
-            _desktopShortcutCheck.Size = new Size(550, 22);
+            _desktopShortcutCheck.Text = "在桌面创建「Antigravity (Claude Studio)」启动图标（Gemini × Clawd）";
+            _desktopShortcutCheck.ForeColor = Color.FromArgb(58, 53, 48);
+            _desktopShortcutCheck.Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Regular);
+            _desktopShortcutCheck.BackColor = Color.White;
+            _desktopShortcutCheck.Location = new Point(17, 116);
+            _desktopShortcutCheck.Size = new Size(560, 22);
             _desktopShortcutCheck.Checked = opts.DesktopShortcut && !opts.NoDesktopShortcut;
 
-            EventHandler onOptionChanged = (s, e) =>
+            envPanel.Controls.Add(agLabel);
+            envPanel.Controls.Add(agHint);
+            envPanel.Controls.Add(pathWrap);
+            envPanel.Controls.Add(_browseAgBtn);
+            envPanel.Controls.Add(_legacyBanner);
+            envPanel.Controls.Add(_desktopShortcutCheck);
+            Controls.Add(envPanel);
+
+            // ── Status & Deployment Card ──
+            RoundedPanel card = new RoundedPanel();
+            card.Location = new Point(22, 258);
+            card.Size = new Size(596, 112);
+            card.CornerRadius = 12;
+            card.FillColor = Color.White;
+            card.BorderColor = Color.FromArgb(230, 226, 216);
+
+            _statusDotColor = opts.Uninstall
+                ? Color.FromArgb(184, 90, 58)
+                : (isInstalled ? Color.FromArgb(34, 134, 78) : Color.FromArgb(217, 119, 87));
+            _statusDot = new Panel();
+            _statusDot.Location = new Point(17, 20);
+            _statusDot.Size = new Size(10, 10);
+            _statusDot.BackColor = Color.Transparent;
+            _statusDot.Paint += (s, e) =>
             {
-                if (!_busy) _actionBtn.Enabled = true;
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (SolidBrush b = new SolidBrush(_statusDotColor))
+                {
+                    e.Graphics.FillEllipse(b, 0, 0, 9, 9);
+                }
             };
-            _managedRadio.CheckedChanged += onOptionChanged;
-            _daemonRadio.CheckedChanged += onOptionChanged;
-            _desktopShortcutCheck.CheckedChanged += onOptionChanged;
-
-            modePanel.Controls.Add(modeTitle);
-            modePanel.Controls.Add(_managedRadio);
-            modePanel.Controls.Add(_daemonRadio);
-            modePanel.Controls.Add(_desktopShortcutCheck);
-            Controls.Add(modePanel);
-
-            Panel card = new Panel();
-            card.Location = new Point(20, 212);
-            card.Size = new Size(580, 112);
-            card.BackColor = Color.White;
-            card.BorderStyle = BorderStyle.FixedSingle;
 
             _statusHeadline = new Label();
             if (opts.Uninstall)
             {
-                _statusHeadline.Text = "准备卸载并恢复原版界面...";
+                _statusHeadline.Text = "准备卸载 Claude Studio 原生插件";
             }
             else if (isInstalled)
             {
-                _statusHeadline.Text = string.Format("当前已安装（{0}）", initialMode == "daemon" ? "开机自启 · 常驻守护" : "免后台常驻 · 托管模式");
+                _statusHeadline.Text = "已检测到 Claude Studio 原生插件，可一键原地升级";
             }
             else
             {
-                _statusHeadline.Text = "请选择运行模式后点击「开始安装」";
+                _statusHeadline.Text = "准备就绪，点击「一键安装原生插件」开始部署";
             }
-            _statusHeadline.ForeColor = Color.FromArgb(28, 25, 23);
-            _statusHeadline.Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
-            _statusHeadline.Location = new Point(14, 10);
-            _statusHeadline.Size = new Size(552, 26);
+            _statusHeadline.ForeColor = inkPrimary;
+            _statusHeadline.Font = new Font("Microsoft YaHei UI", 10.4f, FontStyle.Bold);
+            _statusHeadline.Location = new Point(34, 14);
+            _statusHeadline.Size = new Size(546, 24);
+            _statusHeadline.AutoEllipsis = true;
 
             _statusDetail = new Label();
             _statusDetail.Text = opts.Uninstall
-                ? "确认后将停止守护、清理快捷方式并恢复原版界面。"
-                : "托管模式不注册开机自启，平时 0 进程常驻；常驻模式适合习惯直接点击原版图标的用户。";
-            _statusDetail.ForeColor = Color.FromArgb(87, 83, 78);
-            _statusDetail.Location = new Point(14, 40);
-            _statusDetail.Size = new Size(552, 42);
+                ? "确认后将移除原生插件、快捷方式与卸载入口，同时完整保留您的个人配置、推送凭据与自定义脚本。"
+                : "安装到 Antigravity 原生插件目录，提供三栏控制面板、手机推送提醒、本地脚本与在线升级，无需独立后台守护进程。";
+            _statusDetail.ForeColor = inkSecondary;
+            _statusDetail.Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Regular);
+            _statusDetail.Location = new Point(16, 42);
+            _statusDetail.Size = new Size(564, 38);
 
             _metaLabel = new Label();
-            _metaLabel.Text = "安装路径: " + _activeInstallDir;
-            _metaLabel.ForeColor = Color.FromArgb(120, 113, 108);
-            _metaLabel.Font = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Regular);
-            _metaLabel.Location = new Point(14, 86);
-            _metaLabel.Size = new Size(552, 20);
+            _metaLabel.Text = "插件目录: " + _activeInstallDir;
+            _metaLabel.ForeColor = inkMuted;
+            _metaLabel.Font = new Font("Consolas", 8.2f, FontStyle.Regular);
+            _metaLabel.Location = new Point(16, 84);
+            _metaLabel.Size = new Size(564, 18);
+            _metaLabel.AutoEllipsis = true;
 
+            card.Controls.Add(_statusDot);
             card.Controls.Add(_statusHeadline);
             card.Controls.Add(_statusDetail);
             card.Controls.Add(_metaLabel);
             Controls.Add(card);
 
-            _progressBar = new ProgressBar();
-            _progressBar.Location = new Point(20, 334);
-            _progressBar.Size = new Size(580, 14);
-            _progressBar.Minimum = 0;
-            _progressBar.Maximum = 100;
+            // ── Custom Rounded Terracotta Progress Bar ──
+            _progressBar = new RoundedProgressBar();
+            _progressBar.Location = new Point(22, 382);
+            _progressBar.Size = new Size(596, 8);
             _progressBar.Value = 0;
             Controls.Add(_progressBar);
 
+            // ── Soft Rounded Log Area ──
+            RoundedPanel logCard = new RoundedPanel();
+            logCard.Location = new Point(22, 400);
+            logCard.Size = new Size(596, 122);
+            logCard.CornerRadius = 10;
+            logCard.FillColor = Color.FromArgb(244, 242, 235);
+            logCard.BorderColor = Color.FromArgb(229, 224, 214);
+
             _logBox = new TextBox();
-            _logBox.Location = new Point(20, 358);
-            _logBox.Size = new Size(580, 134);
+            _logBox.BorderStyle = BorderStyle.None;
+            _logBox.Location = new Point(12, 10);
+            _logBox.Size = new Size(572, 102);
             _logBox.Multiline = true;
             _logBox.ReadOnly = true;
+            _logBox.TabStop = false;
             _logBox.ScrollBars = ScrollBars.Vertical;
-            _logBox.BackColor = Color.FromArgb(252, 251, 249);
-            _logBox.ForeColor = Color.FromArgb(41, 37, 36);
-            _logBox.Font = new Font("Consolas", 8.8f, FontStyle.Regular);
-            Controls.Add(_logBox);
+            _logBox.BackColor = Color.FromArgb(244, 242, 235);
+            _logBox.ForeColor = Color.FromArgb(74, 69, 62);
+            _logBox.Font = new Font("Consolas", 8.6f, FontStyle.Regular);
+            logCard.Controls.Add(_logBox);
+            Controls.Add(logCard);
 
-            _actionBtn = new Button();
-            _actionBtn.Text = isInstalled ? "应用模式 / 升级" : "开始安装";
-            _actionBtn.Location = new Point(20, 506);
-            _actionBtn.Size = new Size(124, 36);
+            // ── Bottom Action Bar ──
+            _actionBtn = CreatePrimaryButton(
+                isInstalled ? "一键升级 / 修复" : "一键安装原生插件",
+                new Point(22, 536),
+                new Size(156, 38)
+            );
             _actionBtn.Enabled = !opts.Uninstall;
-            _actionBtn.FlatStyle = FlatStyle.System;
             _actionBtn.Click += async (s, e) =>
             {
                 SyncOptionsFromUi();
                 await ExecuteInstallAsync();
             };
 
-            _uninstallBtn = new Button();
-            _uninstallBtn.Text = "卸载并恢复";
-            _uninstallBtn.Location = new Point(152, 506);
-            _uninstallBtn.Size = new Size(98, 36);
+            _uninstallBtn = CreateSecondaryButton("卸载插件", new Point(186, 536), new Size(88, 38));
             _uninstallBtn.Enabled = isInstalled && !opts.Uninstall;
-            _uninstallBtn.FlatStyle = FlatStyle.System;
+            _uninstallBtn.HoverFill = Color.FromArgb(254, 241, 239);
+            _uninstallBtn.HoverBorder = Color.FromArgb(241, 198, 191);
             _uninstallBtn.Click += async (s, e) => await HandleUninstallClickAsync();
 
-            _openDirBtn = new Button();
-            _openDirBtn.Text = "配置目录";
-            _openDirBtn.Location = new Point(258, 506);
-            _openDirBtn.Size = new Size(92, 36);
+            _openDirBtn = CreateSecondaryButton("打开目录", new Point(282, 536), new Size(88, 38));
             _openDirBtn.Enabled = Directory.Exists(_activeInstallDir);
-            _openDirBtn.FlatStyle = FlatStyle.System;
             _openDirBtn.Click += (s, e) =>
             {
                 try
@@ -1315,20 +2061,12 @@ namespace AgyClaudeStudio.Installer
                 catch { }
             };
 
-            _launchAgBtn = new Button();
-            _launchAgBtn.Text = "启动 Antigravity";
-            _launchAgBtn.Location = new Point(358, 506);
-            _launchAgBtn.Size = new Size(140, 36);
+            _launchAgBtn = CreateAccentOutlineButton("启动 Antigravity", new Point(378, 536), new Size(138, 38));
             _launchAgBtn.Visible = false;
-            _launchAgBtn.FlatStyle = FlatStyle.System;
-            _launchAgBtn.Click += (s, e) => LaunchManagedAntigravity();
+            _launchAgBtn.Click += (s, e) => LaunchAntigravityDirect();
 
-            _closeBtn = new Button();
-            _closeBtn.Text = "关闭";
-            _closeBtn.Location = new Point(506, 506);
-            _closeBtn.Size = new Size(94, 36);
+            _closeBtn = CreateSecondaryButton("关闭", new Point(524, 536), new Size(94, 38));
             _closeBtn.Enabled = true;
-            _closeBtn.FlatStyle = FlatStyle.System;
             _closeBtn.Click += (s, e) => Close();
 
             Controls.Add(_actionBtn);
@@ -1336,6 +2074,14 @@ namespace AgyClaudeStudio.Installer
             Controls.Add(_openDirBtn);
             Controls.Add(_launchAgBtn);
             Controls.Add(_closeBtn);
+
+            if (legacy.Items.Count > 0)
+            {
+                for (int i = 0; i < legacy.Items.Count; i++)
+                {
+                    AppendLog("[!] 检测到旧版遗留: " + legacy.Items[i]);
+                }
+            }
 
             Shown += async (s, e) => await StartInitialActionAsync();
             FormClosing += (s, e) =>
@@ -1347,44 +2093,78 @@ namespace AgyClaudeStudio.Installer
                 }
                 if (_selfDeleteOnClose)
                 {
-                    InstallerCore.ScheduleSelfDeleteIfNeeded(_activeInstallDir);
+                    InstallerCore.ScheduleSelfDeleteIfNeeded(InstallerCore.GetUninstallerDir());
                 }
             };
         }
 
-        private void SyncOptionsFromUi()
+        private void SetLegacyBannerStyle(Color bg, Color border, Color fg, string text)
         {
-            _opts.RunMode = _daemonRadio.Checked ? "daemon" : "managed";
-            _opts.ModeExplicit = true;
-            _opts.DesktopShortcut = _desktopShortcutCheck.Checked;
-            _opts.NoDesktopShortcut = !_desktopShortcutCheck.Checked;
+            _legacyBanner.FillColor = bg;
+            _legacyBanner.BorderColor = border;
+            _legacyInfoLabel.ForeColor = fg;
+            _legacyInfoLabel.Text = text;
+            _legacyBanner.Invalidate();
         }
 
-        private void LaunchManagedAntigravity()
+        private void SetStatusDot(Color c)
         {
-            string cleanDir = Path.GetFullPath(_activeInstallDir).TrimEnd('\\', '/');
-            string watcherExe = Path.Combine(cleanDir, "agy-claude-studio-watcher.exe");
-            if (!File.Exists(watcherExe))
+            _statusDotColor = c;
+            _statusDot.Invalidate();
+        }
+
+        private void BrowseForAntigravityExe()
+        {
+            using (OpenFileDialog dlg = new OpenFileDialog())
             {
-                AppendLog("[!] 未找到托管启动器: " + watcherExe);
+                dlg.Title = "选择本机 Antigravity.exe";
+                dlg.Filter = "Antigravity (Antigravity.exe)|Antigravity.exe|可执行文件 (*.exe)|*.exe";
+                dlg.CheckFileExists = true;
+                if (!string.IsNullOrEmpty(_antigravityExe) && File.Exists(_antigravityExe))
+                {
+                    dlg.InitialDirectory = Path.GetDirectoryName(_antigravityExe);
+                    dlg.FileName = Path.GetFileName(_antigravityExe);
+                }
+                if (dlg.ShowDialog(this) == DialogResult.OK && File.Exists(dlg.FileName))
+                {
+                    _antigravityExe = dlg.FileName;
+                    _opts.AntigravityExe = dlg.FileName;
+                    _agPathBox.Text = dlg.FileName;
+                    _agPathBox.ForeColor = Color.FromArgb(31, 29, 26);
+                    AppendLog("[✓] 已手动指定 Antigravity.exe: " + dlg.FileName);
+                }
+            }
+        }
+
+        private void SyncOptionsFromUi()
+        {
+            _opts.DesktopShortcut = _desktopShortcutCheck.Checked;
+            _opts.NoDesktopShortcut = !_desktopShortcutCheck.Checked;
+            if (!string.IsNullOrEmpty(_antigravityExe) && File.Exists(_antigravityExe))
+            {
+                _opts.AntigravityExe = _antigravityExe;
+            }
+        }
+
+        private void LaunchAntigravityDirect()
+        {
+            if (string.IsNullOrEmpty(_antigravityExe) || !File.Exists(_antigravityExe))
+            {
+                AppendLog("[!] 未找到 Antigravity.exe，请先点击「浏览...」指定路径");
                 return;
             }
-            string launchArgs = "--launch" + (_needsCdpRelaunch ? " --relaunch" : "") + " --exit-on-host-close --dir \"" + cleanDir + "\"";
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = watcherExe;
-                psi.Arguments = launchArgs;
-                psi.WorkingDirectory = cleanDir;
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                psi.FileName = _antigravityExe;
+                psi.Arguments = "--remote-debugging-port=0";
+                psi.WorkingDirectory = Path.GetDirectoryName(_antigravityExe) ?? "";
+                psi.UseShellExecute = true;
                 Process.Start(psi);
-                _needsCdpRelaunch = false;
-                _statusHeadline.Text = "已通过托管启动器拉起 Antigravity";
-                _statusHeadline.ForeColor = Color.FromArgb(21, 128, 61);
-                _statusDetail.Text = "已附带 --remote-debugging-port=0 启动并拉起按需监听，关闭 Antigravity 后将自动退出。";
-                AppendLog("[✓] 已启动托管启动器: " + watcherExe + " " + launchArgs);
+                SetStatusDot(Color.FromArgb(34, 134, 78));
+                _statusHeadline.Text = "已启动 Antigravity Desktop (--remote-debugging-port=0)";
+                _statusHeadline.ForeColor = Color.FromArgb(28, 107, 62);
+                AppendLog("[✓] 已直接拉起: \"" + _antigravityExe + "\" --remote-debugging-port=0");
             }
             catch (Exception ex)
             {
@@ -1421,7 +2201,7 @@ namespace AgyClaudeStudio.Installer
             {
                 DialogResult dr = MessageBox.Show(
                     this,
-                    "确认要卸载 Claude Studio 并恢复 Antigravity Desktop 原生界面吗？",
+                    "确认要卸载 Claude Studio 原生插件并恢复 Antigravity 原生界面吗？（个人配置会保留在 plugin_data 中）",
                     "卸载确认",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question
@@ -1435,34 +2215,29 @@ namespace AgyClaudeStudio.Installer
                 return;
             }
 
-            bool isInstalled = Directory.Exists(_activeInstallDir) && File.Exists(Path.Combine(_activeInstallDir, "agy-claude-studio-watcher.exe"));
-            if (isInstalled)
+            try
             {
-                try
+                AntigravityDetectResult ag = await Task.Run(() => InstallerCore.DetectAntigravityDesktop(_opts.AntigravityExe));
+                if (!_busy)
                 {
-                    AntigravityDetectResult ag = await Task.Run(() => InstallerCore.DetectAntigravityDesktop());
-                    int? port = CdpHelper.ReadPort(_opts.CdpPort);
-                    bool cdpReachable = false;
-                    if (port.HasValue)
+                    _antigravityExe = ag.ExePath;
+                    if (!string.IsNullOrEmpty(ag.ExePath))
                     {
-                        try
-                        {
-                            List<CdpPageInfo> pages = await CdpHelper.ListPagesAsync(port.Value);
-                            cdpReachable = (pages != null && pages.Count > 0);
-                        }
-                        catch { }
+                        _agPathBox.Text = ag.ExePath;
+                        _agPathBox.ForeColor = Color.FromArgb(31, 29, 26);
+                        AppendLog("[✓] 自动识别 Antigravity Desktop: " + ag.ExePath + (string.IsNullOrEmpty(ag.Version) ? "" : " (v" + ag.Version + ")"));
                     }
-                    if (!_busy)
+                    else
                     {
-                        _antigravityExe = ag.ExePath;
-                        _needsCdpRelaunch = ag.IsRunning && !cdpReachable;
-                        _launchAgBtn.Text = _needsCdpRelaunch ? "以 CDP 模式重启" : "以 CDP 模式启动";
-                        _launchAgBtn.Visible = !string.IsNullOrEmpty(_antigravityExe) && !cdpReachable;
-                        _launchAgBtn.Enabled = _launchAgBtn.Visible;
+                        _agPathBox.Text = "未自动检测到 Antigravity.exe（请点击右侧「浏览...」手动选择）";
+                        _agPathBox.ForeColor = Color.FromArgb(154, 83, 17);
+                        AppendLog("[!] 未自动检测到 Antigravity.exe，如安装在自定义目录请点击「浏览...」选择");
                     }
+                    _launchAgBtn.Visible = InstallerCore.IsNativePluginInstalled(_activeInstallDir) && !string.IsNullOrEmpty(_antigravityExe);
+                    _launchAgBtn.Enabled = _launchAgBtn.Visible;
                 }
-                catch { }
             }
+            catch { }
         }
 
         private async Task ExecuteInstallAsync()
@@ -1474,31 +2249,43 @@ namespace AgyClaudeStudio.Installer
                 OperationResult res = await Task.Run(() => InstallerCore.RunInstall(_opts, UpdateProgress));
                 _activeInstallDir = res.InstallDir;
                 _antigravityExe = res.AntigravityExe;
-                _needsCdpRelaunch = res.AntigravityRunningWithoutCdp;
+                if (!string.IsNullOrEmpty(_antigravityExe))
+                {
+                    _agPathBox.Text = _antigravityExe;
+                    _agPathBox.ForeColor = Color.FromArgb(31, 29, 26);
+                }
+                SetStatusDot(res.AntigravityRunning ? Color.FromArgb(196, 114, 24) : Color.FromArgb(34, 134, 78));
                 _statusHeadline.Text = res.Headline;
-                _statusHeadline.ForeColor = res.AntigravityRunningWithoutCdp ? Color.FromArgb(180, 83, 9) : Color.FromArgb(21, 128, 61);
+                _statusHeadline.ForeColor = res.AntigravityRunning ? Color.FromArgb(154, 83, 17) : Color.FromArgb(28, 107, 62);
                 _statusDetail.Text = res.Detail;
                 _metaLabel.Text = "配置: " + res.ConfigSummary;
-                _actionBtn.Text = "应用模式 / 升级";
+                SetLegacyBannerStyle(
+                    Color.FromArgb(238, 247, 241),
+                    Color.FromArgb(199, 230, 210),
+                    Color.FromArgb(28, 107, 62),
+                    res.CleanedLegacyItems.Count > 0
+                        ? "已完成旧版清理 (" + res.CleanedLegacyItems.Count + " 项) 并保留全部个人配置"
+                        : "原生插件已部署并启用，全部个人配置安全保留"
+                );
+                _actionBtn.Text = "重新安装 / 更新";
                 _openDirBtn.Enabled = Directory.Exists(_activeInstallDir);
                 _uninstallBtn.Enabled = true;
-                _launchAgBtn.Text = res.AntigravityRunningWithoutCdp ? "以 CDP 模式重启" : "以 CDP 模式启动";
-                _launchAgBtn.Visible = (!string.IsNullOrEmpty(_antigravityExe) && res.InjectedPages.Count == 0);
+                _launchAgBtn.Visible = !string.IsNullOrEmpty(_antigravityExe) && File.Exists(_antigravityExe);
                 _launchAgBtn.Enabled = _launchAgBtn.Visible;
-                _closeBtn.Text = "完成并关闭";
+                _closeBtn.Text = "完成";
             }
             catch (Exception ex)
             {
-                _statusHeadline.Text = "修补失败";
-                _statusHeadline.ForeColor = Color.FromArgb(185, 28, 28);
+                SetStatusDot(Color.FromArgb(180, 35, 24));
+                _statusHeadline.Text = "安装失败";
+                _statusHeadline.ForeColor = Color.FromArgb(180, 35, 24);
                 _statusDetail.Text = ex.Message;
                 AppendLog("[✗] 错误: " + ex);
             }
             finally
             {
                 _busy = false;
-                _managedRadio.Enabled = true;
-                _daemonRadio.Enabled = true;
+                _browseAgBtn.Enabled = true;
                 _desktopShortcutCheck.Enabled = true;
                 _actionBtn.Enabled = true;
                 _closeBtn.Enabled = true;
@@ -1509,8 +2296,8 @@ namespace AgyClaudeStudio.Installer
         {
             DialogResult dr = MessageBox.Show(
                 this,
-                "确认卸载 Claude Studio、停止后台守护并立即恢复 Antigravity 原生界面？",
-                "卸载并恢复原版",
+                "确认卸载 Claude Studio 原生插件并恢复 Antigravity 原生界面？（您的个人配置与推送密钥将保留在 plugin_data 目录中）",
+                "卸载插件",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question
             );
@@ -1526,27 +2313,28 @@ namespace AgyClaudeStudio.Installer
             {
                 OperationResult res = await Task.Run(() => InstallerCore.RunUninstall(_opts, UpdateProgress));
                 _selfDeleteOnClose = res.SelfDeleteScheduled;
+                SetStatusDot(Color.FromArgb(14, 116, 144));
                 _statusHeadline.Text = res.Headline;
-                _statusHeadline.ForeColor = Color.FromArgb(3, 105, 161);
+                _statusHeadline.ForeColor = Color.FromArgb(14, 116, 144);
                 _statusDetail.Text = res.Detail;
-                _metaLabel.Text = "已清理目录: " + res.InstallDir;
-                _actionBtn.Text = "开始安装";
+                _metaLabel.Text = "已清理插件目录: " + res.InstallDir;
+                _actionBtn.Text = "一键安装原生插件";
                 _openDirBtn.Enabled = false;
                 _uninstallBtn.Enabled = false;
                 _launchAgBtn.Visible = false;
             }
             catch (Exception ex)
             {
+                SetStatusDot(Color.FromArgb(180, 35, 24));
                 _statusHeadline.Text = "卸载失败";
-                _statusHeadline.ForeColor = Color.FromArgb(185, 28, 28);
+                _statusHeadline.ForeColor = Color.FromArgb(180, 35, 24);
                 _statusDetail.Text = ex.Message;
                 AppendLog("[✗] 错误: " + ex);
             }
             finally
             {
                 _busy = false;
-                _managedRadio.Enabled = true;
-                _daemonRadio.Enabled = true;
+                _browseAgBtn.Enabled = true;
                 _desktopShortcutCheck.Enabled = true;
                 _actionBtn.Enabled = true;
                 _closeBtn.Enabled = true;
@@ -1555,8 +2343,7 @@ namespace AgyClaudeStudio.Installer
 
         private void SetControlsEnabled(bool enabled)
         {
-            _managedRadio.Enabled = enabled;
-            _daemonRadio.Enabled = enabled;
+            _browseAgBtn.Enabled = enabled;
             _desktopShortcutCheck.Enabled = enabled;
             _actionBtn.Enabled = enabled;
             _uninstallBtn.Enabled = enabled;
@@ -1581,24 +2368,21 @@ namespace AgyClaudeStudio.Installer
             if (opts.StatusOnly)
             {
                 string dir = Path.GetFullPath(string.IsNullOrEmpty(opts.InstallDir) ? InstallerCore.GetDefaultInstallDir() : opts.InstallDir).TrimEnd('\\', '/');
-                AntigravityDetectResult ag = InstallerCore.DetectAntigravityDesktop();
+                AntigravityDetectResult ag = InstallerCore.DetectAntigravityDesktop(opts.AntigravityExe);
+                LegacyDetectSummary legacy = InstallerCore.DetectLegacyInstalls(dir);
                 int? port = CdpHelper.ReadPort(opts.CdpPort);
-                string installedMode = InstallerCore.ReadInstalledMode(dir);
-                string runMode = InstallerCore.ResolveRunMode(opts, dir);
                 Dictionary<string, object> st = new Dictionary<string, object>(StringComparer.Ordinal);
-                st["installed"] = Directory.Exists(dir) && File.Exists(Path.Combine(dir, "agy-claude-studio-watcher.exe"));
+                st["installed"] = InstallerCore.IsNativePluginInstalled(dir);
+                st["installType"] = "native-plugin";
                 st["installDir"] = dir;
-                st["installedMode"] = installedMode;
-                st["runMode"] = runMode;
-                st["watcherStarted"] = InstallerCore.IsWatcherRunningInDir(dir);
-                st["startupShortcut"] = File.Exists(InstallerCore.GetStartupShortcutPath());
+                st["pluginDataDir"] = InstallerCore.GetPluginDataDir();
                 st["startMenuShortcut"] = File.Exists(InstallerCore.GetStartMenuLauncherShortcutPath());
                 st["desktopShortcut"] = File.Exists(InstallerCore.GetDesktopLauncherShortcutPath());
-                st["launcherShortcut"] = File.Exists(Path.Combine(dir, "Antigravity (Claude Studio).lnk"));
                 st["antigravityExe"] = ag.ExePath;
                 st["antigravityVersion"] = ag.Version;
                 st["antigravityRunning"] = ag.IsRunning;
                 st["cdpPort"] = port.HasValue ? (object)port.Value : null;
+                st["legacyInstalls"] = legacy.Items;
                 string json = MiniJson.Stringify(st, true);
                 if (!string.IsNullOrEmpty(opts.OutFile)) File.WriteAllText(opts.OutFile, json, new UTF8Encoding(false));
                 else Console.WriteLine(json);
@@ -1619,7 +2403,7 @@ namespace AgyClaudeStudio.Installer
                     }
                     if (res.SelfDeleteScheduled)
                     {
-                        InstallerCore.ScheduleSelfDeleteIfNeeded(res.InstallDir);
+                        InstallerCore.ScheduleSelfDeleteIfNeeded(InstallerCore.GetUninstallerDir());
                     }
                     return res.Ok ? 0 : 1;
                 }
@@ -1658,34 +2442,6 @@ namespace AgyClaudeStudio.Installer
                 else if (a == "--status") opts.StatusOnly = true;
                 else if (a == "--no-autostart") opts.NoAutostart = true;
                 else if (a == "--no-kill-legacy") opts.NoKillLegacy = true;
-                else if (a == "--managed")
-                {
-                    opts.RunMode = "managed";
-                    opts.ModeExplicit = true;
-                }
-                else if (a == "--daemon")
-                {
-                    opts.RunMode = "daemon";
-                    opts.ModeExplicit = true;
-                }
-                else if (a == "--mode" && i + 1 < args.Length)
-                {
-                    string m = InstallerCore.NormalizeRunMode(args[++i]);
-                    if (m != null)
-                    {
-                        opts.RunMode = m;
-                        opts.ModeExplicit = true;
-                    }
-                }
-                else if (a.StartsWith("--mode=", StringComparison.OrdinalIgnoreCase))
-                {
-                    string m = InstallerCore.NormalizeRunMode(a.Substring("--mode=".Length));
-                    if (m != null)
-                    {
-                        opts.RunMode = m;
-                        opts.ModeExplicit = true;
-                    }
-                }
                 else if (a == "--desktop-shortcut")
                 {
                     opts.DesktopShortcut = true;
@@ -1697,6 +2453,11 @@ namespace AgyClaudeStudio.Installer
                     opts.NoDesktopShortcut = true;
                 }
                 else if (a == "--install-dir" && i + 1 < args.Length) opts.InstallDir = args[++i];
+                else if (a == "--antigravity-exe" && i + 1 < args.Length) opts.AntigravityExe = args[++i];
+                else if (a.StartsWith("--antigravity-exe=", StringComparison.OrdinalIgnoreCase))
+                {
+                    opts.AntigravityExe = a.Substring("--antigravity-exe=".Length);
+                }
                 else if (a == "--cdp-port" && i + 1 < args.Length)
                 {
                     int p;
@@ -1713,20 +2474,25 @@ namespace AgyClaudeStudio.Installer
             Dictionary<string, object> d = new Dictionary<string, object>(StringComparer.Ordinal);
             d["ok"] = res.Ok;
             d["mode"] = res.Mode;
-            d["runMode"] = res.RunMode;
-            d["watcherStarted"] = res.WatcherStarted;
+            d["installType"] = res.InstallType;
             d["launcherShortcut"] = res.LauncherShortcutPath;
             d["desktopShortcut"] = res.DesktopShortcutPath;
-            d["startupShortcut"] = res.StartupShortcutActive;
+            d["shortcutIcon"] = res.ShortcutIconPath;
             d["headline"] = res.Headline;
             d["detail"] = res.Detail;
             d["installDir"] = res.InstallDir;
+            d["pluginDataDir"] = res.PluginDataDir;
+            d["uninstallerExe"] = res.UninstallerExePath;
             d["antigravityExe"] = res.AntigravityExe;
             d["antigravityVersion"] = res.AntigravityVersion;
+            d["antigravityRunning"] = res.AntigravityRunning;
             d["antigravityRunningWithoutCdp"] = res.AntigravityRunningWithoutCdp;
+            d["hostPluginEnabled"] = res.HostPluginEnabled;
             d["cdpPort"] = res.CdpPort.HasValue ? (object)res.CdpPort.Value : null;
             d["injectedPages"] = res.InjectedPages;
+            d["cleanedLegacyItems"] = res.CleanedLegacyItems;
             d["preservedExistingConfig"] = res.PreservedExistingConfig;
+            d["migratedConfigFrom"] = res.MigratedConfigFrom;
             d["selfDeleteScheduled"] = res.SelfDeleteScheduled;
             File.WriteAllText(outFile, MiniJson.Stringify(d, true), new UTF8Encoding(false));
         }

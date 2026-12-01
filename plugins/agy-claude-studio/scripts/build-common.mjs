@@ -1,4 +1,4 @@
-// Shared build helpers for Claude Studio (agy-claude-studio) Windows and macOS installers.
+// Shared build helpers for Claude Studio (agy-claude-studio) Windows installer and cross-platform plugin ZIP.
 // Zero external npm dependencies: uses built-in Node zlib only.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
-const cdp = require(path.join(ROOT_DIR, 'cdp.js'));
+const cdp = require(path.join(ROOT_DIR, 'src', 'cdp.js'));
 
 // Single source of truth imported from cdp.js so installer manifests & inject.js stay aligned.
 const VALIDATORS = cdp.CONFIG_VALIDATORS;
@@ -25,8 +25,7 @@ function getArtifactNames(version = cdp.PLUGIN_VERSION) {
   return {
     version: cleanVersion,
     windowsInstaller: `Claude-Studio-v${cleanVersion}-Windows-x64.exe`,
-    macosDmg: `Claude-Studio-v${cleanVersion}-macOS-universal.dmg`,
-    macosApp: 'Claude Studio.app',
+    pluginZip: `Claude-Studio-v${cleanVersion}-plugin.zip`,
   };
 }
 
@@ -48,7 +47,7 @@ function resolveActiveConfigFile(configPath) {
   return fs.existsSync(localCfg) ? localCfg : path.join(ROOT_DIR, 'config.example.json');
 }
 
-// --- Pure Node PNG + Multi-Size ICO + Apple ICNS generator (Pixel Crab on Obsidian Badge) ---
+// --- Pure Node PNG + Multi-Size ICO generator (Pixel Crab on Obsidian Badge) ---
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -201,41 +200,6 @@ function buildMultiResIco(sizes = [16, 32, 48, 256]) {
   return Buffer.concat([header, ...dirEntries, ...pngs.map((p) => p.data)]);
 }
 
-function buildIcns() {
-  const cache = new Map();
-  const pngFor = (size) => {
-    if (!cache.has(size)) cache.set(size, renderCrabIconPng(size));
-    return cache.get(size);
-  };
-  const specs = [
-    ['icp4', 16],
-    ['ic11', 32],
-    ['icp5', 32],
-    ['ic12', 64],
-    ['icp6', 64],
-    ['ic07', 128],
-    ['ic13', 256],
-    ['ic08', 256],
-    ['ic14', 512],
-    ['ic09', 512],
-    ['ic10', 1024],
-  ];
-  const chunks = [];
-  let totalLen = 8;
-  for (const [osType, size] of specs) {
-    const png = pngFor(size);
-    const hdr = Buffer.alloc(8);
-    hdr.write(osType, 0, 4, 'ascii');
-    hdr.writeUInt32BE(8 + png.length, 4);
-    chunks.push(hdr, png);
-    totalLen += 8 + png.length;
-  }
-  const fileHdr = Buffer.alloc(8);
-  fileHdr.write('icns', 0, 4, 'ascii');
-  fileHdr.writeUInt32BE(totalLen, 4);
-  return Buffer.concat([fileHdr, ...chunks]);
-}
-
 // --- Pure Node ZIP builder (PKZIP Deflate, UTF-8 names) ---
 function buildZip(entries) {
   const localParts = [];
@@ -310,6 +274,5 @@ export {
   resolveActiveConfigFile,
   renderCrabIconPng,
   buildMultiResIco,
-  buildIcns,
   buildZip,
 };
