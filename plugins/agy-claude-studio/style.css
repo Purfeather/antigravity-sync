@@ -1020,6 +1020,7 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\.agentSidePanelInp
 /* Surface composer card becomes transparent wrapper separating input box & bottom row */
 html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card {
   position: relative !important;
+  anchor-scope: --ag-cs-composer-tier1;
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
@@ -1032,6 +1033,7 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card {
 /* Tier 1: Rounded input box */
 html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card > div.relative.w-full {
   position: relative !important;
+  anchor-name: --ag-cs-composer-tier1;
   background: var(--ag-cs-composer-bg) !important;
   border: 1px solid var(--ag-cs-border-2) !important;
   border-radius: 14px !important;
@@ -1101,6 +1103,27 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card [data-te
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
+}
+
+/* Fallback offset when bottom HUD bar is present */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card:has(> .ag-cs-hud-bottom-bar) [data-testid="send-button"],
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card:has(> .ag-cs-hud-bottom-bar) [data-testid="input-cancel-button"] {
+  bottom: 76px !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"][data-ag-cs-hud-compact="on"] .surface-composer-card:has(> .ag-cs-hud-bottom-bar) [data-testid="send-button"],
+html[data-ag-cs-style][data-ag-cs-composer="on"][data-ag-cs-hud-compact="on"] .surface-composer-card:has(> .ag-cs-hud-bottom-bar) [data-testid="input-cancel-button"] {
+  bottom: 69px !important;
+}
+
+/* Exact anchor to Tier 1 input box bottom-right regardless of bottom HUD bar height or wrapping */
+@supports (anchor-name: --a) and (anchor-scope: --a) {
+  html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card [data-testid="send-button"],
+  html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card [data-testid="input-cancel-button"] {
+    position-anchor: --ag-cs-composer-tier1 !important;
+    top: auto !important;
+    bottom: calc(anchor(bottom) + 9px) !important;
+    right: calc(anchor(right) + 8px) !important;
+  }
 }
 
 html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card [data-testid="send-button"]:disabled {
