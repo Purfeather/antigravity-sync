@@ -1,0 +1,13 @@
+{
+  "name": "usage-monitor-panel",
+  "version": "1.5.8",
+  "private": true,
+  "type": "module",
+  "description": "Sidecar backend and web UI for Antigravity Usage & Speed Monitor.",
+  "scripts": {
+    "build": "node scripts/build-bundle.mjs",
+    "pack:release": "node scripts/pack-release-zip.mjs",
+    "standalone": "node standalone.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

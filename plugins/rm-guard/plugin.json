@@ -1,0 +1,11 @@
+{
+  "name": "rm-guard",
+  "displayName": "RM Guard (破坏性命令防护)",
+  "version": "1.1.0",
+  "description": "轻量本地破坏性命令防护插件（借鉴 dcg 核心规则库）：仅在终端执行递归删除、robocopy 覆盖、磁盘/注册表/WSL 销毁、破坏性 Git 或远程脚本管道执行时强制弹窗确认，默认 0 弹窗、零误报、零网络依赖，支持在插件页一键开关。",
+  "suggestedPrompts": [
+    "测试 RM Guard 规则库是否生效",
+    "查看 rm-guard 当前拦截规则列表",
+    "给 rm-guard 增加或调整一条拦截规则"
+  ]
+}

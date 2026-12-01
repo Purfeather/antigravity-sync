@@ -1,0 +1,383 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 220" width="880" height="220" role="img" aria-label="Claude Studio — Antigravity UI Aesthetics Banner">
+  <defs>
+    <linearGradient id="cardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#13161d"/>
+      <stop offset="55%" stop-color="#151923"/>
+      <stop offset="100%" stop-color="#10131a"/>
+    </linearGradient>
+    <radialGradient id="crabGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#d97757" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#d97757" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blueGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#4d6bfe" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#4d6bfe" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#d97757"/>
+      <stop offset="50%" stop-color="#8fa4ff"/>
+      <stop offset="100%" stop-color="#4d6bfe"/>
+    </linearGradient>
+    <style>
+      .clawd-bob {
+        animation: clawdBob 2.6s ease-in-out infinite;
+        transform-origin: 134px 158px;
+      }
+      .star-twinkle-1 {
+        animation: twinkle 2.2s ease-in-out infinite;
+      }
+      .star-twinkle-2 {
+        animation: twinkle 2.8s ease-in-out 0.9s infinite;
+      }
+      .bubble-float {
+        animation: bubbleFloat 3.2s ease-in-out infinite;
+      }
+      @keyframes clawdBob {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-4px); }
+      }
+      @keyframes twinkle {
+        0%, 100% { opacity: 0.95; transform: scale(1); }
+        50% { opacity: 0.35; transform: scale(0.82); }
+      }
+      @keyframes bubbleFloat {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-2.5px); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .clawd-bob, .star-twinkle-1, .star-twinkle-2, .bubble-float { animation: none; }
+      }
+    </style>
+  </defs>
+
+  <!-- Outer Obsidian Card -->
+  <rect x="4" y="4" width="872" height="212" rx="20" fill="url(#cardBg)" stroke="#2c3038" stroke-width="1.5"/>
+  <rect x="12" y="12" width="856" height="196" rx="14" fill="none" stroke="#23262e" stroke-width="1" stroke-dasharray="4 6" opacity="0.65"/>
+
+  <!-- Ambient Glows -->
+  <circle cx="136" cy="126" r="105" fill="url(#crabGlow)"/>
+  <circle cx="775" cy="108" r="120" fill="url(#blueGlow)"/>
+
+  <!-- Subtle Home ASCII Ripple Field -->
+  <g aria-hidden="true">
+    <text x="26" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="60" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="94" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="128" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="162" y="28" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="196" y="28" fill="#7fa6ff" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="230" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="264" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="298" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="332" y="28" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="366" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="400" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="434" y="28" fill="#7fa6ff" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="468" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="502" y="28" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="536" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="570" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="604" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="638" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="672" y="28" fill="#7fa6ff" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="706" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="740" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="774" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="808" y="28" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="842" y="28" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="26" y="52" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="60" y="52" fill="#7fa6ff" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="94" y="52" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="128" y="52" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="162" y="52" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="196" y="52" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="230" y="52" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="264" y="52" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="298" y="52" fill="#7fa6ff" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="332" y="52" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="366" y="52" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="400" y="52" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="434" y="52" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="468" y="52" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="502" y="52" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="536" y="52" fill="#7fa6ff" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="570" y="52" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="604" y="52" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="638" y="52" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="672" y="52" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="706" y="52" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="740" y="52" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="774" y="52" fill="#7fa6ff" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="808" y="52" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="842" y="52" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="26" y="76" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="60" y="76" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="94" y="76" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="128" y="76" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="162" y="76" fill="#7fa6ff" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="196" y="76" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="230" y="76" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="264" y="76" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="298" y="76" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="332" y="76" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="366" y="76" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="400" y="76" fill="#7fa6ff" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="434" y="76" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="468" y="76" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="502" y="76" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="536" y="76" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="570" y="76" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="604" y="76" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="638" y="76" fill="#7fa6ff" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="672" y="76" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="706" y="76" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="740" y="76" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="774" y="76" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="808" y="76" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="842" y="76" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="26" y="100" fill="#7fa6ff" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="60" y="100" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="94" y="100" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="128" y="100" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="162" y="100" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="196" y="100" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="230" y="100" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="264" y="100" fill="#7fa6ff" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="298" y="100" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="332" y="100" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="366" y="100" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="400" y="100" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="434" y="100" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="468" y="100" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="502" y="100" fill="#7fa6ff" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="536" y="100" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="570" y="100" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="604" y="100" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="638" y="100" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="672" y="100" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="706" y="100" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="740" y="100" fill="#7fa6ff" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="774" y="100" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="808" y="100" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="842" y="100" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="26" y="124" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="60" y="124" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="94" y="124" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="128" y="124" fill="#7fa6ff" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="162" y="124" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="196" y="124" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="230" y="124" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="264" y="124" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="298" y="124" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="332" y="124" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="366" y="124" fill="#7fa6ff" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="400" y="124" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="434" y="124" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="468" y="124" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="502" y="124" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="536" y="124" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="570" y="124" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="604" y="124" fill="#7fa6ff" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="638" y="124" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="672" y="124" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="706" y="124" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="740" y="124" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="774" y="124" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="808" y="124" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="842" y="124" fill="#7fa6ff" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="26" y="148" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="60" y="148" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="94" y="148" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="128" y="148" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="162" y="148" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="196" y="148" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="230" y="148" fill="#7fa6ff" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="264" y="148" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="298" y="148" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="332" y="148" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="366" y="148" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="400" y="148" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="434" y="148" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="468" y="148" fill="#7fa6ff" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="502" y="148" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="536" y="148" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="570" y="148" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="604" y="148" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="638" y="148" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="672" y="148" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="706" y="148" fill="#7fa6ff" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="740" y="148" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="774" y="148" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="808" y="148" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="842" y="148" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="26" y="172" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="60" y="172" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="94" y="172" fill="#7fa6ff" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="128" y="172" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="162" y="172" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="196" y="172" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="230" y="172" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="264" y="172" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="298" y="172" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="332" y="172" fill="#7fa6ff" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="366" y="172" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="400" y="172" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="434" y="172" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="468" y="172" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="502" y="172" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="536" y="172" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="570" y="172" fill="#7fa6ff" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="604" y="172" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="638" y="172" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="672" y="172" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="706" y="172" fill="#88929f" fill-opacity="0.06" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="740" y="172" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="774" y="172" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="808" y="172" fill="#7fa6ff" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="842" y="172" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="26" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="60" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="94" y="196" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="128" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="162" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="196" y="196" fill="#7fa6ff" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="230" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="264" y="196" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="298" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="332" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="366" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="400" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="434" y="196" fill="#7fa6ff" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="468" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="502" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+    <text x="536" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="570" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">:</text>
+    <text x="604" y="196" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="638" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~</text>
+    <text x="672" y="196" fill="#7fa6ff" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">+</text>
+    <text x="706" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">.</text>
+    <text x="740" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∘</text>
+    <text x="774" y="196" fill="#88929f" fill-opacity="0.20" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">*</text>
+    <text x="808" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">·</text>
+    <text x="842" y="196" fill="#88929f" fill-opacity="0.11" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">∙</text>
+  </g>
+
+  <!-- Left Stage: Mini Composer Shelf & Pixel Clawd -->
+  <g>
+    <!-- Mini Composer Pill -->
+    <rect x="56" y="158" width="158" height="30" rx="11" fill="#0e1117" stroke="#2c3038" stroke-width="1.2"/>
+    <text x="70" y="177" fill="#656e79" font-size="11" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Ask Clawd anything…</text>
+    <circle cx="198" cy="173" r="7.5" fill="#4d6bfe"/>
+    <path d="M198 169.5 L198 176.5 M195 172.5 L198 169.5 L201 172.5" stroke="#f2f7ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+
+    <!-- Speech Bubble with crisp vector star -->
+    <g class="bubble-float">
+      <rect x="56" y="34" width="164" height="28" rx="14" fill="#1b1e26" stroke="#d97757" stroke-opacity="0.7" stroke-width="1.2"/>
+      <polygon points="130,62 138,62 134,69" fill="#1b1e26" stroke="#d97757" stroke-opacity="0.7" stroke-width="1"/>
+      <rect x="129" y="60.5" width="10" height="2.5" fill="#1b1e26"/>
+      <text x="130" y="52" text-anchor="middle" fill="#f4f9ff" font-size="11.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Hi! Ready to code?</text>
+      <path d="M204 43 L205.4 46.6 L209 48 L205.4 49.4 L204 53 L202.6 49.4 L199 48 L202.6 46.6 Z" fill="#e2a45f"/>
+    </g>
+
+    <!-- Twinkling Pixel Sparkles -->
+    <g class="star-twinkle-1" style="transform-origin: 65px 86px;">
+      <rect x="63" y="80" width="4" height="12" rx="1" fill="#e2a45f"/>
+      <rect x="59" y="84" width="12" height="4" rx="1" fill="#e2a45f"/>
+    </g>
+    <g class="star-twinkle-2" style="transform-origin: 212px 92px;">
+      <rect x="210" y="87" width="3.5" height="10" rx="1" fill="#8fa4ff"/>
+      <rect x="207" y="90.5" width="10" height="3.5" rx="1" fill="#8fa4ff"/>
+    </g>
+
+    <!-- Crisp Pixel Clawd (idle-wave) -->
+    <g class="clawd-bob" shape-rendering="crispEdges">
+      <rect x="162.0" y="84.5" width="14.0" height="3.5" fill="#D97757"/>
+      <rect x="162.0" y="88.0" width="14.0" height="3.5" fill="#D97757"/>
+      <rect x="162.0" y="91.5" width="14.0" height="3.5" fill="#D97757"/>
+      <rect x="162.0" y="95.0" width="14.0" height="3.5" fill="#D97757"/>
+      <rect x="162.0" y="98.5" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="106.0" y="102.0" width="63.0" height="3.5" fill="#D97757"/>
+      <rect x="106.0" y="105.5" width="63.0" height="3.5" fill="#D97757"/>
+      <rect x="106.0" y="109.0" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="113.0" y="109.0" width="7.0" height="3.5" fill="#141413"/>
+      <rect x="120.0" y="109.0" width="28.0" height="3.5" fill="#D97757"/>
+      <rect x="148.0" y="109.0" width="7.0" height="3.5" fill="#141413"/>
+      <rect x="155.0" y="109.0" width="14.0" height="3.5" fill="#D97757"/>
+      <rect x="106.0" y="112.5" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="113.0" y="112.5" width="7.0" height="3.5" fill="#141413"/>
+      <rect x="120.0" y="112.5" width="28.0" height="3.5" fill="#D97757"/>
+      <rect x="148.0" y="112.5" width="7.0" height="3.5" fill="#141413"/>
+      <rect x="155.0" y="112.5" width="14.0" height="3.5" fill="#D97757"/>
+      <rect x="92.0" y="116.0" width="70.0" height="3.5" fill="#D97757"/>
+      <rect x="92.0" y="119.5" width="70.0" height="3.5" fill="#D97757"/>
+      <rect x="92.0" y="123.0" width="70.0" height="3.5" fill="#D97757"/>
+      <rect x="92.0" y="126.5" width="70.0" height="3.5" fill="#D97757"/>
+      <rect x="106.0" y="130.0" width="56.0" height="3.5" fill="#D97757"/>
+      <rect x="106.0" y="133.5" width="56.0" height="3.5" fill="#D97757"/>
+      <rect x="106.0" y="137.0" width="56.0" height="3.5" fill="#D97757"/>
+      <rect x="106.0" y="140.5" width="56.0" height="3.5" fill="#D97757"/>
+      <rect x="106.0" y="144.0" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="120.0" y="144.0" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="141.0" y="144.0" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="155.0" y="144.0" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="106.0" y="147.5" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="120.0" y="147.5" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="141.0" y="147.5" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="155.0" y="147.5" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="106.0" y="151.0" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="120.0" y="151.0" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="141.0" y="151.0" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="155.0" y="151.0" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="106.0" y="154.5" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="120.0" y="154.5" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="141.0" y="154.5" width="7.0" height="3.5" fill="#D97757"/>
+      <rect x="155.0" y="154.5" width="7.0" height="3.5" fill="#D97757"/>
+    </g>
+  </g>
+
+  <!-- Center Title & Cozy Tagline -->
+  <g>
+    <!-- Studio Pill -->
+    <rect x="356" y="36" width="276" height="24" rx="12" fill="#1b1e26" stroke="#2c3038" stroke-width="1"/>
+    <circle cx="372" cy="48" r="4" fill="#d97757"/>
+    <text x="502" y="52" text-anchor="middle" fill="#acb5c0" font-size="11.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Google Antigravity · Native UI Plugin</text>
+
+    <!-- Title -->
+    <text x="494" y="102" text-anchor="middle" fill="#f4f9ff" font-size="36" font-weight="800" letter-spacing="-0.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Claude Studio</text>
+    <rect x="414" y="112" width="160" height="3" rx="1.5" fill="url(#accentGrad)" opacity="0.88"/>
+
+    <!-- Subtitle -->
+    <text x="494" y="138" text-anchor="middle" fill="#acb5c0" font-size="13.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Claude 暖灰与黑曜石配色 · 元素周期表 · 毛玻璃质感 · Clawd</text>
+
+    <!-- Feature Chips (pure crisp vector dots + clean labels, zero missing emoji!) -->
+    <g font-size="11" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+      <rect x="268" y="158" width="104" height="24" rx="8" fill="#1b1e26" stroke="#2c3038"/>
+      <circle cx="282" cy="170" r="3" fill="#8fa4ff"/>
+      <text x="326" y="174" text-anchor="middle" fill="#8fa4ff">元素周期表</text>
+
+      <rect x="382" y="158" width="104" height="24" rx="8" fill="#1b1e26" stroke="#2c3038"/>
+      <circle cx="396" cy="170" r="3" fill="#63c59a"/>
+      <text x="440" y="174" text-anchor="middle" fill="#63c59a">CDP 无损注入</text>
+
+      <rect x="496" y="158" width="100" height="24" rx="8" fill="#1b1e26" stroke="#2c3038"/>
+      <circle cx="510" cy="170" r="3" fill="#e2a45f"/>
+      <text x="551" y="174" text-anchor="middle" fill="#e2a45f">五语言切换</text>
+
+      <rect x="606" y="158" width="104" height="24" rx="8" fill="#1b1e26" stroke="#2c3038"/>
+      <circle cx="620" cy="170" r="3" fill="#d97757"/>
+      <text x="663" y="174" text-anchor="middle" fill="#d97757">原生控制室</text>
+    </g>
+  </g>
+
+  <!-- Right Stage: Mini Context Ring Widget -->
+  <g>
+    <rect x="742" y="42" width="100" height="136" rx="16" fill="#1b1e26" fill-opacity="0.88" stroke="#2c3038" stroke-width="1.2"/>
+    <text x="792" y="64" text-anchor="middle" fill="#88929f" font-size="10.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">CONTEXT</text>
+    <circle cx="792" cy="106" r="28" fill="none" stroke="#23262e" stroke-width="6"/>
+    <circle cx="792" cy="106" r="28" fill="none" stroke="#4d6bfe" stroke-width="6" stroke-linecap="round" stroke-dasharray="151 176" transform="rotate(-90 792 106)"/>
+    <text x="792" y="110" text-anchor="middle" fill="#f4f9ff" font-size="14" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">86%</text>
+    <rect x="758" y="146" width="68" height="18" rx="9" fill="#13161d" stroke="#63c59a" stroke-opacity="0.5"/>
+    <circle cx="770" cy="155" r="3" fill="#63c59a"/>
+    <text x="798" y="158.5" text-anchor="middle" fill="#63c59a" font-size="10" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">STUDIO</text>
+  </g>
+</svg>

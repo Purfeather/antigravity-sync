@@ -1,0 +1,27 @@
+# Runtime PID & log files
+.watch.pid
+watch.log
+
+# Local user configuration (use config.example.json as template)
+config.json
+
+# Compiled Windows binaries (rebuild with `npm run build:installer`)
+installer.exe
+*.exe
+
+# Compiled macOS bundles & disk images (rebuild with `npm run build:macos`)
+*.app/
+*.dmg
+dist/
+
+# Dependencies & OS metadata
+node_modules/
+.DS_Store
+Thumbs.db
+
+# Release archives & local scratch assets
+releases/
+.local-assets/
+installer.exe
+.watch.lock.json
+.mcp-hosts/

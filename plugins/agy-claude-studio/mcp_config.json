@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "agy-claude-studio-host": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/plugin/mcp-host.js"
+      ],
+      "env": {
+        "AGY_CLAUDE_STUDIO_PLUGIN_DATA": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}
