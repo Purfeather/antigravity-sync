@@ -8,8 +8,8 @@ import { formatWindowLabel } from './codex-rpc.mjs';
 const execFileAsync = promisify(execFile);
 
 const ACTIVE_SESSION_WINDOW_MS = 35_000;
-const TAIL_BYTES = 48 * 1024;
-const HEAD_BYTES = 16 * 1024;
+const TAIL_BYTES = 64 * 1024;
+const HEAD_BYTES = 64 * 1024;
 
 /**
  * Inspect active `codex.exe` processes on Windows using PowerShell CIM query.
@@ -201,7 +201,24 @@ export function parseSessionFile(filePath, mtimeMs, now = Date.now()) {
           break;
         }
       } catch {
-        // skip truncated line
+        // Fallback: extract key fields if base_instructions made line 1 exceed HEAD_BYTES
+        if (line.includes('"session_meta"')) {
+          const cwdMatch = line.match(/"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+          const origMatch = line.match(/"originator"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+          const idMatch = line.match(/"id"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+          if (cwdMatch || origMatch) {
+            try {
+              meta = {
+                id: idMatch ? JSON.parse(`"${idMatch[1]}"`) : null,
+                cwd: cwdMatch ? JSON.parse(`"${cwdMatch[1]}"`) : null,
+                originator: origMatch ? JSON.parse(`"${origMatch[1]}"`) : null,
+              };
+              break;
+            } catch {
+              // ignore unescape error
+            }
+          }
+        }
       }
     }
 

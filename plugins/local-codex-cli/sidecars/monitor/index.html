@@ -7,25 +7,26 @@
   <script src="/preload.js"></script>
   <style>
     :root {
-      --bg: var(--background, #0f1115);
-      --fg: var(--foreground, #eef1f6);
-      --muted: var(--muted-foreground, #8e96a4);
-      --surface: var(--card, rgba(255, 255, 255, 0.04));
-      --surface-hover: rgba(255, 255, 255, 0.07);
-      --line: var(--border, rgba(255, 255, 255, 0.1));
-      --accent: #38bdf8;
-      --good: #34d399;
-      --warn: #fbbf24;
-      --danger: #f87171;
-      --radius: 12px;
+      color-scheme: light dark;
+      --cm-bg: var(--background, #0f1115);
+      --cm-fg: var(--foreground, #eef1f6);
+      --cm-muted-fg: var(--muted-foreground, #9aa3b2);
+      --cm-surface: var(--card, rgba(255, 255, 255, 0.04));
+      --cm-surface-hover: rgba(128, 128, 128, 0.12);
+      --cm-line: var(--border, rgba(255, 255, 255, 0.1));
+      --cm-accent: #38bdf8;
+      --cm-good: #34d399;
+      --cm-warn: #fbbf24;
+      --cm-danger: #f87171;
+      --cm-radius: 12px;
     }
 
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
       padding: 0;
-      background: var(--bg);
-      color: var(--fg);
+      background: var(--cm-bg);
+      color: var(--cm-fg);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
       font-size: 13px;
       line-height: 1.45;
@@ -69,30 +70,30 @@
       border-radius: 999px;
       font-size: 11px;
       font-weight: 500;
-      border: 1px solid var(--line);
-      background: var(--surface);
-      color: var(--muted);
+      border: 1px solid var(--cm-line);
+      background: var(--cm-surface);
+      color: var(--cm-muted-fg);
       white-space: nowrap;
     }
 
     .badge.plan {
       text-transform: uppercase;
       letter-spacing: 0.04em;
-      color: var(--accent);
-      border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-      background: color-mix(in srgb, var(--accent) 12%, transparent);
+      color: var(--cm-accent);
+      border-color: color-mix(in srgb, var(--cm-accent) 35%, transparent);
+      background: color-mix(in srgb, var(--cm-accent) 12%, transparent);
     }
 
     .badge.state-working {
-      color: var(--good);
-      border-color: color-mix(in srgb, var(--good) 40%, transparent);
-      background: color-mix(in srgb, var(--good) 12%, transparent);
+      color: var(--cm-good);
+      border-color: color-mix(in srgb, var(--cm-good) 40%, transparent);
+      background: color-mix(in srgb, var(--cm-good) 12%, transparent);
     }
 
     .badge.state-logged_out {
-      color: var(--danger);
-      border-color: color-mix(in srgb, var(--danger) 40%, transparent);
-      background: color-mix(in srgb, var(--danger) 12%, transparent);
+      color: var(--cm-danger);
+      border-color: color-mix(in srgb, var(--cm-danger) 40%, transparent);
+      background: color-mix(in srgb, var(--cm-danger) 12%, transparent);
     }
 
     .dot {
@@ -120,9 +121,9 @@
       height: 28px;
       padding: 0 10px;
       border-radius: 8px;
-      border: 1px solid var(--line);
-      background: var(--surface);
-      color: var(--fg);
+      border: 1px solid var(--cm-line);
+      background: var(--cm-surface);
+      color: var(--cm-fg);
       font-size: 12px;
       font-weight: 500;
       cursor: pointer;
@@ -130,8 +131,8 @@
     }
 
     .btn:hover:not(:disabled) {
-      background: var(--surface-hover);
-      border-color: color-mix(in srgb, var(--fg) 24%, transparent);
+      background: var(--cm-surface-hover);
+      border-color: color-mix(in srgb, var(--cm-fg) 24%, transparent);
     }
 
     .btn:disabled {
@@ -140,25 +141,25 @@
     }
 
     .btn-primary {
-      background: color-mix(in srgb, var(--accent) 18%, transparent);
-      border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-      color: var(--accent);
+      background: color-mix(in srgb, var(--cm-accent) 18%, transparent);
+      border-color: color-mix(in srgb, var(--cm-accent) 45%, transparent);
+      color: var(--cm-accent);
     }
 
     .btn-primary:hover:not(:disabled) {
-      background: color-mix(in srgb, var(--accent) 26%, transparent);
+      background: color-mix(in srgb, var(--cm-accent) 26%, transparent);
     }
 
     .btn-danger {
-      background: color-mix(in srgb, var(--danger) 16%, transparent);
-      border-color: color-mix(in srgb, var(--danger) 45%, transparent);
-      color: var(--danger);
+      background: color-mix(in srgb, var(--cm-danger) 16%, transparent);
+      border-color: color-mix(in srgb, var(--cm-danger) 45%, transparent);
+      color: var(--cm-danger);
     }
 
     .card {
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: var(--radius);
+      background: var(--cm-surface);
+      border: 1px solid var(--cm-line);
+      border-radius: var(--cm-radius);
       padding: 13px 14px;
       display: flex;
       flex-direction: column;
@@ -175,7 +176,7 @@
     .card-title {
       font-size: 12px;
       font-weight: 600;
-      color: var(--muted);
+      color: var(--cm-muted-fg);
       letter-spacing: 0.02em;
     }
 
@@ -200,7 +201,7 @@
 
     .ring-track {
       fill: none;
-      stroke: var(--line);
+      stroke: var(--cm-line);
       stroke-width: 6.5;
     }
 
@@ -229,7 +230,7 @@
 
     .ring-sub {
       font-size: 10px;
-      color: var(--muted);
+      color: var(--cm-muted-fg);
     }
 
     .quota-meta {
@@ -248,14 +249,14 @@
       font-variant-numeric: tabular-nums;
     }
 
-    .muted { color: var(--muted); }
+    .muted { color: var(--cm-muted-fg); }
     .mono { font-variant-numeric: tabular-nums; }
 
     .bar-track {
       width: 100%;
       height: 6px;
       border-radius: 999px;
-      background: var(--line);
+      background: var(--cm-line);
       overflow: hidden;
     }
 
@@ -267,7 +268,7 @@
 
     .secondary-box {
       padding-top: 8px;
-      border-top: 1px solid var(--line);
+      border-top: 1px solid var(--cm-line);
       display: flex;
       flex-direction: column;
       gap: 5px;
@@ -286,8 +287,8 @@
       gap: 10px;
       padding: 9px 10px;
       border-radius: 9px;
-      border: 1px solid var(--line);
-      background: rgba(255, 255, 255, 0.02);
+      border: 1px solid var(--cm-line);
+      background: rgba(128, 128, 128, 0.04);
     }
 
     .reset-info {
@@ -304,7 +305,7 @@
 
     .reset-sub {
       font-size: 11px;
-      color: var(--muted);
+      color: var(--cm-muted-fg);
     }
 
     .job-list, .session-list {
@@ -320,8 +321,8 @@
       gap: 8px;
       padding: 7px 9px;
       border-radius: 8px;
-      border: 1px solid var(--line);
-      background: rgba(255, 255, 255, 0.02);
+      border: 1px solid var(--cm-line);
+      background: rgba(128, 128, 128, 0.04);
     }
 
     .row-main {
@@ -341,7 +342,7 @@
 
     .row-sub {
       font-size: 11px;
-      color: var(--muted);
+      color: var(--cm-muted-fg);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -350,7 +351,7 @@
     .row-right {
       text-align: right;
       font-size: 11px;
-      color: var(--muted);
+      color: var(--cm-muted-fg);
       white-space: nowrap;
       font-variant-numeric: tabular-nums;
     }
@@ -359,27 +360,27 @@
       padding: 8px 10px;
       border-radius: 8px;
       font-size: 12px;
-      border: 1px solid var(--line);
+      border: 1px solid var(--cm-line);
     }
     .banner.info {
-      background: color-mix(in srgb, var(--accent) 12%, transparent);
-      border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-      color: var(--fg);
+      background: color-mix(in srgb, var(--cm-accent) 12%, transparent);
+      border-color: color-mix(in srgb, var(--cm-accent) 35%, transparent);
+      color: var(--cm-fg);
     }
     .banner.good {
-      background: color-mix(in srgb, var(--good) 12%, transparent);
-      border-color: color-mix(in srgb, var(--good) 35%, transparent);
-      color: var(--good);
+      background: color-mix(in srgb, var(--cm-good) 12%, transparent);
+      border-color: color-mix(in srgb, var(--cm-good) 35%, transparent);
+      color: var(--cm-good);
     }
     .banner.warn {
-      background: color-mix(in srgb, var(--warn) 12%, transparent);
-      border-color: color-mix(in srgb, var(--warn) 35%, transparent);
-      color: var(--warn);
+      background: color-mix(in srgb, var(--cm-warn) 12%, transparent);
+      border-color: color-mix(in srgb, var(--cm-warn) 35%, transparent);
+      color: var(--cm-warn);
     }
     .banner.danger {
-      background: color-mix(in srgb, var(--danger) 12%, transparent);
-      border-color: color-mix(in srgb, var(--danger) 35%, transparent);
-      color: var(--danger);
+      background: color-mix(in srgb, var(--cm-danger) 12%, transparent);
+      border-color: color-mix(in srgb, var(--cm-danger) 35%, transparent);
+      color: var(--cm-danger);
     }
 
     .footer-line {
@@ -387,7 +388,7 @@
       align-items: center;
       justify-content: space-between;
       font-size: 11px;
-      color: var(--muted);
+      color: var(--cm-muted-fg);
       padding: 0 2px;
     }
 
@@ -409,8 +410,8 @@
     .modal {
       width: 100%;
       max-width: 360px;
-      background: var(--bg);
-      border: 1px solid var(--line);
+      background: var(--cm-bg);
+      border: 1px solid var(--cm-line);
       border-radius: 14px;
       padding: 16px;
       display: flex;
@@ -432,7 +433,7 @@
     }
 
     .empty {
-      color: var(--muted);
+      color: var(--cm-muted-fg);
       font-size: 12px;
       padding: 4px 0;
     }
@@ -505,7 +506,7 @@
   <div id="confirmModal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal">
       <div class="modal-title">确认使用重置卡？</div>
-      <div id="modalDesc" style="font-size:12.5px; color:var(--fg);"></div>
+      <div id="modalDesc" style="font-size:12.5px; color:var(--cm-fg);"></div>
       <div id="modalWarn" class="banner warn" style="display:none"></div>
       <div class="modal-actions">
         <button id="modalCancel" class="btn" type="button">取消</button>
@@ -535,10 +536,10 @@
     }
 
     function toneColor(remPct) {
-      if (remPct <= 10) return 'var(--danger)';
-      if (remPct <= 25) return 'var(--warn)';
-      if (remPct <= 60) return 'var(--accent)';
-      return 'var(--good)';
+      if (remPct <= 10) return 'var(--cm-danger)';
+      if (remPct <= 25) return 'var(--cm-warn)';
+      if (remPct <= 60) return 'var(--cm-accent)';
+      return 'var(--cm-good)';
     }
 
     function fmtCountdown(tsMs) {
@@ -779,7 +780,7 @@
                 <div class="row-title">${esc(modeText)} · PID ${j.pid}</div>
                 <div class="row-sub">${esc(detailParts.join(' · ') || '本地进程运行中')}</div>
               </div>
-              <div class="row-right" style="color:var(--good)">${esc(fmtElapsed(j.elapsedSec))}</div>
+              <div class="row-right" style="color:var(--cm-good)">${esc(fmtElapsed(j.elapsedSec))}</div>
             </div>
           `);
         }
@@ -790,7 +791,7 @@
                 <div class="row-title">${esc(s.projectName)}</div>
                 <div class="row-sub">${esc(s.originator)}${s.model ? ' · ' + esc(s.model) : ''} · ${esc(s.lastEventKind)}</div>
               </div>
-              <div class="row-right" style="color:var(--good)">活跃中</div>
+              <div class="row-right" style="color:var(--cm-good)">活跃中</div>
             </div>
           `);
         }
