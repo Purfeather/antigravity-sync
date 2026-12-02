@@ -1,0 +1,7 @@
+{
+  "name": "local-codex-cli-monitor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency Antigravity sidecar monitor for local OpenAI Codex quota, reset cards, and working status."
+}

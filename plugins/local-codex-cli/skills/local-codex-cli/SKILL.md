@@ -1,15 +1,17 @@
 ---
 name: local-codex-cli
 description: >-
-  Use this skill whenever the user asks to invoke local Codex CLI on Windows
-  (e.g., "让 Codex CLI 审查", "用 codex review", "call codex exec", "让 codex 检查代码/方案/合规性").
+  Use this skill whenever the user asks to invoke local Codex CLI on Windows,
+  check Codex quota/reset cards/working status, or redeem a Codex reset card
+  (e.g., "让 Codex CLI 审查", "用 codex review", "call codex exec", "查看 Codex 额度/重置卡/工作状态").
   Solves PATH discovery for Codex Desktop / MSIX installs, UTF-8 prompt piping in PowerShell,
-  read-only review vs workspace-write flags, and clean output capture.
+  read-only review vs workspace-write flags, live app-server rate-limit & reset-credit queries,
+  and clean output capture.
 ---
 
-# Local Codex CLI (Windows)
+# Local Codex CLI & Monitor (Windows)
 
-On Windows machines with OpenAI Codex Desktop installed, bare `codex` is often **not** on `PATH` and running `codex` interactively hangs in agent terminals. Follow this runbook to locate and invoke `codex.exe` reliably in non-interactive `exec` mode.
+On Windows machines with OpenAI Codex Desktop installed, bare `codex` is often **not** on `PATH` and running `codex` interactively hangs in agent terminals. Follow this runbook to locate and invoke `codex.exe` reliably in non-interactive `exec` mode, or query live quota, reset cards, and working status.
 
 ## 1. Locate `codex.exe`
 
@@ -19,13 +21,12 @@ Always resolve the executable dynamically using [scripts/find-codex.ps1](./scrip
 2. Newest `$env:LOCALAPPDATA\OpenAI\Codex\bin\*\codex.exe` (Codex Desktop bundled CLI)
 3. Newest `C:\Program Files\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe` (MSIX / Store bundle fallback)
 
-Quick check (version + login status):
+Quick check (version + login status + live quota + reset cards + working status):
 ```powershell
-$codex = & "C:\Users\Administrator\.gemini\config\skills\local-codex-cli\scripts\find-codex.ps1"
-& $codex --version
-& $codex login status
+node "C:\Users\Administrator\.gemini\config\plugins\local-codex-cli\skills\local-codex-cli\scripts\codex-status.mjs"
+# Append --json for structured output
 ```
-If `login status` is not signed in, stop and ask the user to sign in via Codex Desktop or `codex login` (never bypass authentication).
+If `loggedIn` is `false`, stop and ask the user to sign in via Codex Desktop or `codex login` (never bypass authentication).
 
 ## 2. Standard Invocation Patterns
 
@@ -36,7 +37,7 @@ Use `codex exec -s read-only --ephemeral` and **pipe the prompt via UTF-8 stdin 
 ```powershell
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$codex = & "C:\Users\Administrator\.gemini\config\skills\local-codex-cli\scripts\find-codex.ps1"
+$codex = & "C:\Users\Administrator\.gemini\config\plugins\local-codex-cli\skills\local-codex-cli\scripts\find-codex.ps1"
 $outFile = Join-Path $env:TEMP "codex-review-$(Get-Date -Format 'yyyyMMdd-HHmmss').md"
 
 $prompt = @'
@@ -55,7 +56,7 @@ For a fast review of uncommitted changes, a branch diff, or a commit:
 ```powershell
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$codex = & "C:\Users\Administrator\.gemini\config\skills\local-codex-cli\scripts\find-codex.ps1"
+$codex = & "C:\Users\Administrator\.gemini\config\plugins\local-codex-cli\skills\local-codex-cli\scripts\find-codex.ps1"
 $outFile = Join-Path $env:TEMP "codex-diff-review.md"
 
 Set-Location "D:\path\to\repo"
@@ -77,7 +78,13 @@ Set-Location "D:\path\to\repo"
 - Use `-s workspace-write` (never `--dangerously-bypass-approvals-and-sandbox` unless explicitly requested in an externally sandboxed environment).
 - Inspect `git diff` and run tests yourself after Codex exits.
 
-## 3. Critical Pitfalls & Operational Rules
+## 3. Quota, Reset Cards & Sidecar Panel
+
+- **Sidecar UI**: This plugin bundles the **Codex Monitor** Aux Pane sidecar (`sidecars/monitor`), which displays live subscription quota rings, reset countdowns, banked reset card counts/expiration dates, safe two-step reset card redemption, and active CLI/Desktop working status.
+- **CLI Status Query**: Run `codex-status.mjs` (or with `--json`) to read live `account/rateLimits/read` data and active working state.
+- **Redeeming a Reset Card**: **NEVER** redeem a reset card automatically without explicit user confirmation. Always show the current used/remaining percentage and card expiry first, and only run `--redeem --confirm` (or let the user click confirm in the Codex Monitor panel) after they explicitly confirm.
+
+## 4. Critical Pitfalls & Operational Rules
 
 1. **Always set UTF-8 encoding before piping Chinese prompts**: PowerShell 5.1/7 piping without `[Console]::InputEncoding = [System.Text.Encoding]::UTF8` can corrupt CJK text under GBK/CP936.
 2. **Never run bare `codex` without `exec`**: Bare `codex` launches an interactive TUI and will hang until killed.

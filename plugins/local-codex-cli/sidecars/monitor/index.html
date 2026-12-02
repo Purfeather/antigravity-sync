@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Codex Monitor</title>
+  <script src="/preload.js"></script>
+  <style>
+    :root {
+      --bg: var(--background, #0f1115);
+      --fg: var(--foreground, #eef1f6);
+      --muted: var(--muted-foreground, #8e96a4);
+      --surface: var(--card, rgba(255, 255, 255, 0.04));
+      --surface-hover: rgba(255, 255, 255, 0.07);
+      --line: var(--border, rgba(255, 255, 255, 0.1));
+      --accent: #38bdf8;
+      --good: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --radius: 12px;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .wrap {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-width: 680px;
+      margin: 0 auto;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .brand-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .badge.plan {
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+      border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+      background: color-mix(in srgb, var(--accent) 12%, transparent);
+    }
+
+    .badge.state-working {
+      color: var(--good);
+      border-color: color-mix(in srgb, var(--good) 40%, transparent);
+      background: color-mix(in srgb, var(--good) 12%, transparent);
+    }
+
+    .badge.state-logged_out {
+      color: var(--danger);
+      border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+      background: color-mix(in srgb, var(--danger) 12%, transparent);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+
+    .state-working .dot {
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.82); }
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--fg);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--surface-hover);
+      border-color: color-mix(in srgb, var(--fg) 24%, transparent);
+    }
+
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: color-mix(in srgb, var(--accent) 18%, transparent);
+      border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+      color: var(--accent);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--accent) 26%, transparent);
+    }
+
+    .btn-danger {
+      background: color-mix(in srgb, var(--danger) 16%, transparent);
+      border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+      color: var(--danger);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      letter-spacing: 0.02em;
+    }
+
+    .quota-hero {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .ring-box {
+      position: relative;
+      width: 78px;
+      height: 78px;
+      flex-shrink: 0;
+    }
+
+    .ring-box svg {
+      width: 78px;
+      height: 78px;
+      transform: rotate(-90deg);
+    }
+
+    .ring-track {
+      fill: none;
+      stroke: var(--line);
+      stroke-width: 6.5;
+    }
+
+    .ring-fill {
+      fill: none;
+      stroke-width: 6.5;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 350ms ease, stroke 200ms ease;
+    }
+
+    .ring-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ring-pct {
+      font-size: 18px;
+      font-weight: 700;
+      line-height: 1.1;
+    }
+
+    .ring-sub {
+      font-size: 10px;
+      color: var(--muted);
+    }
+
+    .quota-meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .quota-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .muted { color: var(--muted); }
+    .mono { font-variant-numeric: tabular-nums; }
+
+    .bar-track {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--line);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 300ms ease;
+    }
+
+    .secondary-box {
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .reset-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .reset-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    .reset-info {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .reset-name {
+      font-weight: 600;
+      font-size: 12.5px;
+    }
+
+    .reset-sub {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .job-list, .session-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .list-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    .row-main {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .row-title {
+      font-weight: 500;
+      font-size: 12.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .row-sub {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .row-right {
+      text-align: right;
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .banner {
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      border: 1px solid var(--line);
+    }
+    .banner.info {
+      background: color-mix(in srgb, var(--accent) 12%, transparent);
+      border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+      color: var(--fg);
+    }
+    .banner.good {
+      background: color-mix(in srgb, var(--good) 12%, transparent);
+      border-color: color-mix(in srgb, var(--good) 35%, transparent);
+      color: var(--good);
+    }
+    .banner.warn {
+      background: color-mix(in srgb, var(--warn) 12%, transparent);
+      border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+      color: var(--warn);
+    }
+    .banner.danger {
+      background: color-mix(in srgb, var(--danger) 12%, transparent);
+      border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+      color: var(--danger);
+    }
+
+    .footer-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+      padding: 0 2px;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.58);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 360px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+    }
+
+    .modal-title {
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .empty {
+      color: var(--muted);
+      font-size: 12px;
+      padding: 4px 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="brand">
+        <span class="brand-title">Codex Monitor</span>
+        <span id="stateBadge" class="badge"><span class="dot"></span><span id="stateLabel">检测中…</span></span>
+        <span id="planBadge" class="badge plan" style="display:none"></span>
+      </div>
+      <button id="refreshBtn" class="btn" type="button">刷新</button>
+    </div>
+
+    <div id="toastBanner" class="banner" style="display:none"></div>
+
+    <!-- Quota Card -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">订阅配额</span>
+        <span id="quotaSource" class="muted" style="font-size:11px">—</span>
+      </div>
+      <div id="quotaBody">
+        <div class="empty">正在读取 Codex 配额…</div>
+      </div>
+    </div>
+
+    <!-- Reset Cards -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">重置卡（Banked Reset）</span>
+        <span id="resetCountBadge" class="badge">0 张可用</span>
+      </div>
+      <div id="resetBody">
+        <div class="empty">正在读取重置卡…</div>
+      </div>
+    </div>
+
+    <!-- Working Status -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">工作状态</span>
+        <span id="workSummary" class="muted" style="font-size:11px">—</span>
+      </div>
+      <div id="jobsBody">
+        <div class="empty">正在检测本机 Codex 进程与会话…</div>
+      </div>
+    </div>
+
+    <!-- Recent Sessions -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">最近会话</span>
+        <span id="cliVersion" class="muted" style="font-size:11px">—</span>
+      </div>
+      <div id="sessionsBody">
+        <div class="empty">暂无记录</div>
+      </div>
+    </div>
+
+    <div class="footer-line">
+      <span id="lastUpdated">上次更新：—</span>
+      <span>自动刷新：6s（配额缓存 60s）</span>
+    </div>
+  </div>
+
+  <!-- Confirmation Modal for Redeeming Reset Card -->
+  <div id="confirmModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-title">确认使用重置卡？</div>
+      <div id="modalDesc" style="font-size:12.5px; color:var(--fg);"></div>
+      <div id="modalWarn" class="banner warn" style="display:none"></div>
+      <div class="modal-actions">
+        <button id="modalCancel" class="btn" type="button">取消</button>
+        <button id="modalConfirm" class="btn btn-danger" type="button">确认兑换 1 张</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const apiFetch = (url, opts) =>
+      window.sidecar && typeof window.sidecar.fetch === 'function'
+        ? window.sidecar.fetch(url, opts)
+        : fetch(url, opts);
+
+    let latestData = null;
+    let pendingCredit = null;
+    let busy = false;
+
+    const $ = (id) => document.getElementById(id);
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function toneColor(remPct) {
+      if (remPct <= 10) return 'var(--danger)';
+      if (remPct <= 25) return 'var(--warn)';
+      if (remPct <= 60) return 'var(--accent)';
+      return 'var(--good)';
+    }
+
+    function fmtCountdown(tsMs) {
+      if (!tsMs) return '未知';
+      const diff = tsMs - Date.now();
+      if (diff <= 0) return '即将重置';
+      const mins = Math.floor(diff / 60000);
+      const days = Math.floor(mins / 1440);
+      const hours = Math.floor((mins % 1440) / 60);
+      const remMins = mins % 60;
+      if (days > 0) return `${days}天 ${hours}小时`;
+      if (hours > 0) return `${hours}小时 ${remMins}分`;
+      return `${remMins}分钟`;
+    }
+
+    function fmtDateTime(tsMs) {
+      if (!tsMs) return '—';
+      const d = new Date(tsMs);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function fmtDateOnly(tsMs) {
+      if (!tsMs) return '—';
+      const d = new Date(tsMs);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function fmtRelative(tsMs) {
+      if (!tsMs) return '—';
+      const sec = Math.max(0, Math.floor((Date.now() - tsMs) / 1000));
+      if (sec < 10) return '刚刚';
+      if (sec < 60) return `${sec}秒前`;
+      const min = Math.floor(sec / 60);
+      if (min < 60) return `${min}分钟前`;
+      const hr = Math.floor(min / 60);
+      if (hr < 24) return `${hr}小时前`;
+      return `${Math.floor(hr / 24)}天前`;
+    }
+
+    function fmtTokens(n) {
+      if (n == null || !Number.isFinite(Number(n))) return '';
+      const v = Number(n);
+      if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M tok`;
+      if (v >= 1_000) return `${(v / 1_000).toFixed(1)}K tok`;
+      return `${v} tok`;
+    }
+
+    function fmtElapsed(sec) {
+      if (sec == null) return '';
+      if (sec < 60) return `${sec}s`;
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${m}m ${s}s`;
+    }
+
+    function showToast(text, kind = 'info') {
+      const el = $('toastBanner');
+      el.className = `banner ${kind}`;
+      el.textContent = text;
+      el.style.display = 'block';
+    }
+
+    function render(data) {
+      latestData = data;
+
+      // Top bar state & plan
+      const ws = data.workState || { state: 'idle', label: '空闲', detail: '' };
+      const stateBadge = $('stateBadge');
+      stateBadge.className = `badge state-${ws.state}`;
+      $('stateLabel').textContent = ws.label;
+      $('workSummary').textContent = ws.detail || '—';
+
+      const rl = data.rateLimits;
+      const planBadge = $('planBadge');
+      if (rl?.planType) {
+        planBadge.textContent = rl.planType;
+        planBadge.style.display = 'inline-flex';
+      } else {
+        planBadge.style.display = 'none';
+      }
+
+      $('cliVersion').textContent = data.codex?.version || (data.codex?.installed ? '已安装' : '未找到');
+      $('lastUpdated').textContent = `上次更新：${fmtDateTime(data.fetchedAt)}`;
+
+      // Quota card
+      const quotaSource = $('quotaSource');
+      if (!data.codex?.installed) {
+        quotaSource.textContent = '未检测到 CLI';
+        $('quotaBody').innerHTML = '<div class="banner danger">未找到本机 codex.exe，请先安装 OpenAI Codex Desktop 或 @openai/codex。</div>';
+      } else if (!data.codex?.loggedIn) {
+        quotaSource.textContent = '未登录';
+        $('quotaBody').innerHTML = `<div class="banner warn">Codex 当前未登录：${esc(data.codex.loginText)}</div>`;
+      } else if (!rl || !rl.primary) {
+        quotaSource.textContent = data.rpcError ? '读取失败' : '暂无数据';
+        $('quotaBody').innerHTML = data.rpcError
+          ? `<div class="banner warn">实时配额读取失败：${esc(data.rpcError)}</div>`
+          : '<div class="empty">暂无配额数据，点击右上角刷新重试。</div>';
+      } else {
+        quotaSource.textContent = rl.source === 'app-server'
+          ? `app-server 实时 · ${fmtRelative(data.rpcUpdatedAt || rl.fetchedAt)}`
+          : `本地会话缓存 · ${fmtRelative(rl.fetchedAt)}`;
+
+        const p = rl.primary;
+        const r = 31;
+        const circ = 2 * Math.PI * r;
+        const offset = circ * (1 - p.remainingPercent / 100);
+        const color = toneColor(p.remainingPercent);
+
+        let html = `
+          <div class="quota-hero">
+            <div class="ring-box">
+              <svg viewBox="0 0 78 78">
+                <circle class="ring-track" cx="39" cy="39" r="${r}"></circle>
+                <circle class="ring-fill" cx="39" cy="39" r="${r}"
+                  stroke="${color}"
+                  stroke-dasharray="${circ.toFixed(2)}"
+                  stroke-dashoffset="${offset.toFixed(2)}"></circle>
+              </svg>
+              <div class="ring-center">
+                <span class="ring-pct" style="color:${color}">${p.remainingPercent}%</span>
+                <span class="ring-sub">剩余</span>
+              </div>
+            </div>
+            <div class="quota-meta">
+              <div class="quota-row">
+                <strong>${esc(p.windowLabel)}</strong>
+                <span class="muted">已用 ${p.usedPercent}%</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" style="width:${p.usedPercent}%; background:${color}"></div>
+              </div>
+              <div class="quota-row" style="font-size:11.5px;">
+                <span class="muted">距离重置：${esc(fmtCountdown(p.resetsAt))}</span>
+                <span class="muted">${esc(fmtDateTime(p.resetsAt))}</span>
+              </div>
+            </div>
+          </div>
+        `;
+
+        if (rl.secondary) {
+          const s = rl.secondary;
+          const sColor = toneColor(s.remainingPercent);
+          html += `
+            <div class="secondary-box">
+              <div class="quota-row" style="font-size:12px;">
+                <span>${esc(s.windowLabel)}</span>
+                <span class="muted">剩余 ${s.remainingPercent}%（重置：${esc(fmtCountdown(s.resetsAt))}）</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" style="width:${s.usedPercent}%; background:${sColor}"></div>
+              </div>
+            </div>
+          `;
+        }
+
+        if (rl.credits?.hasCredits || rl.credits?.unlimited) {
+          html += `
+            <div class="secondary-box">
+              <div class="quota-row" style="font-size:12px;">
+                <span class="muted">附加点数余额</span>
+                <strong>${rl.credits.unlimited ? '无限制' : esc(rl.credits.balance)}</strong>
+              </div>
+            </div>
+          `;
+        }
+
+        if (data.rpcError) {
+          html += `<div class="banner warn" style="margin-top:6px;">实时拉取异常（已回退缓存）：${esc(data.rpcError)}</div>`;
+        }
+
+        $('quotaBody').innerHTML = html;
+      }
+
+      // Reset Cards
+      const rc = rl?.resetCredits;
+      const availableCount = rc?.availableCount ?? 0;
+      const resetBadge = $('resetCountBadge');
+      resetBadge.textContent = rc ? `${availableCount} 张可用` : '等待实时读取';
+      resetBadge.className = availableCount > 0 ? 'badge state-working' : 'badge';
+
+      if (!rc) {
+        $('resetBody').innerHTML = '<div class="empty">需要通过 app-server 实时查询重置卡信息，点击刷新获取。</div>';
+      } else if (availableCount === 0 || !rc.credits?.length) {
+        $('resetBody').innerHTML = '<div class="empty">当前没有可用的重置卡。</div>';
+      } else {
+        const listHtml = rc.credits.map((card, idx) => {
+          const isAvail = card.status === 'available';
+          const daysLeft = card.expiresAt
+            ? Math.max(0, Math.ceil((card.expiresAt - Date.now()) / 86400000))
+            : null;
+          return `
+            <div class="reset-item">
+              <div class="reset-info">
+                <div class="reset-name">#${idx + 1} ${esc(card.title || 'Full reset')}</div>
+                <div class="reset-sub">
+                  发放：${esc(fmtDateOnly(card.grantedAt))} · 到期：${esc(fmtDateOnly(card.expiresAt))}${daysLeft != null ? `（剩 ${daysLeft} 天）` : ''}
+                </div>
+              </div>
+              <button
+                class="btn btn-primary"
+                type="button"
+                data-credit-id="${esc(card.id)}"
+                data-credit-idx="${idx}"
+                ${!isAvail || busy ? 'disabled' : ''}>
+                ${isAvail ? '使用此卡' : esc(card.status)}
+              </button>
+            </div>
+          `;
+        }).join('');
+        $('resetBody').innerHTML = `<div class="reset-list">${listHtml}</div>`;
+        $('resetBody').querySelectorAll('button[data-credit-id]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const idx = Number(btn.getAttribute('data-credit-idx'));
+            openConfirmModal(rc.credits[idx]);
+          });
+        });
+      }
+
+      // Working status & active jobs
+      const jobs = data.processes?.activeCliJobs || [];
+      const activeSessions = (data.sessions || []).filter((s) => s.isActive);
+      let jobsHtml = '';
+      if (jobs.length === 0 && activeSessions.length === 0) {
+        jobsHtml = `<div class="empty">${data.processes?.desktopRunning ? 'Codex 后台服务在线，当前无正在执行的任务。' : '当前无活跃 Codex 任务。'}</div>`;
+      } else {
+        const items = [];
+        for (const j of jobs) {
+          const modeText = j.mode === 'review' ? '代码审查' : j.mode === 'exec' ? 'CLI 执行' : '交互会话';
+          const detailParts = [
+            j.cwd ? j.cwd : null,
+            j.sandbox ? `sandbox: ${j.sandbox}` : null,
+            j.model ? `model: ${j.model}` : null,
+          ].filter(Boolean);
+          items.push(`
+            <div class="list-row">
+              <div class="row-main">
+                <div class="row-title">${esc(modeText)} · PID ${j.pid}</div>
+                <div class="row-sub">${esc(detailParts.join(' · ') || '本地进程运行中')}</div>
+              </div>
+              <div class="row-right" style="color:var(--good)">${esc(fmtElapsed(j.elapsedSec))}</div>
+            </div>
+          `);
+        }
+        for (const s of activeSessions) {
+          items.push(`
+            <div class="list-row">
+              <div class="row-main">
+                <div class="row-title">${esc(s.projectName)}</div>
+                <div class="row-sub">${esc(s.originator)}${s.model ? ' · ' + esc(s.model) : ''} · ${esc(s.lastEventKind)}</div>
+              </div>
+              <div class="row-right" style="color:var(--good)">活跃中</div>
+            </div>
+          `);
+        }
+        jobsHtml = `<div class="job-list">${items.join('')}</div>`;
+      }
+      $('jobsBody').innerHTML = jobsHtml;
+
+      // Recent sessions
+      const sessions = (data.sessions || []).slice(0, 5);
+      if (sessions.length === 0) {
+        $('sessionsBody').innerHTML = '<div class="empty">暂无本地会话记录</div>';
+      } else {
+        $('sessionsBody').innerHTML = `<div class="session-list">${sessions.map((s) => `
+          <div class="list-row">
+            <div class="row-main">
+              <div class="row-title">${esc(s.projectName)}</div>
+              <div class="row-sub">${esc(s.originator)}${s.model ? ' · ' + esc(s.model) : ''}${s.totalTokens ? ' · ' + esc(fmtTokens(s.totalTokens)) : ''}</div>
+            </div>
+            <div class="row-right">${esc(fmtRelative(s.updatedAt))}</div>
+          </div>
+        `).join('')}</div>`;
+      }
+    }
+
+    function openConfirmModal(card) {
+      pendingCredit = card;
+      const p = latestData?.rateLimits?.primary;
+      const usedText = p ? `当前窗口已用 <strong>${p.usedPercent}%</strong>（剩余 <strong>${p.remainingPercent}%</strong>）。` : '';
+      $('modalDesc').innerHTML =
+        `${usedText}<br/>将消耗 1 张「<strong>${esc(card.title || 'Full reset')}</strong>」（到期日 ${esc(fmtDateOnly(card.expiresAt))}），此操作不可撤销。`;
+
+      const warnEl = $('modalWarn');
+      if (p && p.usedPercent < 50) {
+        warnEl.textContent = `提示：当前配额仅使用了 ${p.usedPercent}%，现在兑换可能较浪费（且官方在低消耗时可能返回 nothingToReset 拒绝重置）。`;
+        warnEl.style.display = 'block';
+      } else {
+        warnEl.style.display = 'none';
+      }
+
+      $('confirmModal').classList.add('open');
+    }
+
+    function closeConfirmModal() {
+      pendingCredit = null;
+      $('confirmModal').classList.remove('open');
+    }
+
+    async function doConsumeCredit() {
+      if (!pendingCredit || busy) return;
+      const card = pendingCredit;
+      busy = true;
+      $('modalConfirm').disabled = true;
+      $('modalConfirm').textContent = '兑换中…';
+      try {
+        const key = (crypto && crypto.randomUUID)
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        const res = await apiFetch('/api/reset-credit/consume', {
+          method: 'POST',
+          body: JSON.stringify({
+            confirm: true,
+            creditId: card.id || null,
+            idempotencyKey: key,
+          }),
+        });
+        const out = await res.json();
+        closeConfirmModal();
+        if (out.status) render(out.status);
+        showToast(
+          out.message || (out.ok ? '重置卡已兑换' : '兑换未成功'),
+          out.ok ? 'good' : (out.outcome === 'nothingToReset' ? 'warn' : 'danger')
+        );
+      } catch (err) {
+        closeConfirmModal();
+        showToast(`兑换请求失败：${err.message}`, 'danger');
+      } finally {
+        busy = false;
+        $('modalConfirm').disabled = false;
+        $('modalConfirm').textContent = '确认兑换 1 张';
+      }
+    }
+
+    async function loadStatus(force = false) {
+      if (force) {
+        $('refreshBtn').disabled = true;
+        $('refreshBtn').textContent = '刷新中…';
+      }
+      try {
+        const url = force ? '/api/refresh' : '/api/status';
+        const res = await apiFetch(url, { method: force ? 'POST' : 'GET' });
+        const data = await res.json();
+        render(data);
+      } catch (err) {
+        showToast(`连接 Sidecar 失败：${err.message}`, 'danger');
+      } finally {
+        if (force) {
+          $('refreshBtn').disabled = false;
+          $('refreshBtn').textContent = '刷新';
+        }
+      }
+    }
+
+    $('refreshBtn').addEventListener('click', () => loadStatus(true));
+    $('modalCancel').addEventListener('click', closeConfirmModal);
+    $('modalConfirm').addEventListener('click', doConsumeCredit);
+    $('confirmModal').addEventListener('click', (e) => {
+      if (e.target === $('confirmModal')) closeConfirmModal();
+    });
+
+    loadStatus(false);
+    setInterval(() => {
+      if (document.visibilityState === 'visible' && !busy) {
+        loadStatus(false);
+      }
+    }, 6000);
+  </script>
+</body>
+</html>

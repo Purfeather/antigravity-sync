@@ -1,0 +1,12 @@
+{
+  "name": "local-codex-cli",
+  "displayName": "Codex Monitor",
+  "version": "1.0.0",
+  "description": "Windows 本地 OpenAI Codex CLI 协作与监控插件：实时展示 Codex 订阅配额、重置卡数量与一键安全兑换、实时工作状态与最近会话，并内置 Codex CLI 调用技能。",
+  "logo": "assets/logo.svg",
+  "author": "Purfeather",
+  "suggestedPrompts": [
+    "查看当前 Codex 额度、重置卡数量和工作状态",
+    "让 Codex CLI 审查当前改动"
+  ]
+}
