@@ -20,6 +20,21 @@ foreach ($p in $PluginDirs) {
   Write-Host "  [OK] $($p.Name)"
 }
 
+$RepoSkillsDir = Join-Path $RepoRoot "skills"
+$TargetSkillsDir = Join-Path $TargetConfigDir "skills"
+if (Test-Path $RepoSkillsDir) {
+  if (-not (Test-Path $TargetSkillsDir)) {
+    New-Item -ItemType Directory -Path $TargetSkillsDir -Force | Out-Null
+  }
+  Write-Host "`nSyncing skills to $TargetSkillsDir ..."
+  $SkillDirs = Get-ChildItem -Path $RepoSkillsDir -Directory
+  foreach ($s in $SkillDirs) {
+    $dest = Join-Path $TargetSkillsDir $s.Name
+    robocopy $s.FullName $dest /MIR /XD node_modules .git /NFL /NDL /NJH /NJS /nc /ns /np | Out-Null
+    Write-Host "  [OK] $($s.Name)"
+  }
+}
+
 $SrcMcp = Join-Path $RepoRoot "config\mcp_config.json"
 $DstMcp = Join-Path $TargetConfigDir "mcp_config.json"
 if ((Test-Path $SrcMcp) -and ($ForceConfig -or -not (Test-Path $DstMcp))) {
