@@ -23,11 +23,14 @@ export async function inspectCodexProcesses(options = {}) {
 
   try {
     const psCmd =
+      // Windows PowerShell 5.1 otherwise writes redirected output in the console code page.
+      '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); ' +
       "Get-CimInstance Win32_Process -Filter \"Name='codex.exe'\" | Select-Object ProcessId, ParentProcessId, CreationDate, CommandLine | ConvertTo-Json -Compress";
-    const { stdout } = await execFileAsync(
+    const run = options.execFileFn || execFileAsync;
+    const { stdout } = await run(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', psCmd],
-      { timeout: 4000, windowsHide: true }
+      { encoding: 'utf8', timeout: 4000, windowsHide: true }
     );
 
     const trimmed = String(stdout || '').trim();

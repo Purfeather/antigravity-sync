@@ -2,10 +2,13 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+if ([Console]::IsOutputRedirected) {
+  [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+}
 
 # 1. PATH / globally installed codex
 $cmd = Get-Command codex -ErrorAction SilentlyContinue
-if ($cmd -and $cmd.Source -and (Test-Path $cmd.Source)) {
+if ($cmd -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source)) {
   Write-Output $cmd.Source
   exit 0
 }

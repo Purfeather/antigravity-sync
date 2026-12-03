@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 /**
  * Locate codex executable across PATH, Codex Desktop bundled bins, and MSIX WindowsApps.
@@ -17,20 +17,8 @@ export function findCodexExecutable(options = {}) {
   }
 
   // 1. Check PATH
-  try {
-    const cmd = platform === 'win32' ? 'where.exe' : 'which';
-    const out = execFileSync(cmd, ['codex'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 3000,
-    }).trim();
-    const first = out.split(/\r?\n/).map((s) => s.trim()).find((p) => p && existsSync(p));
-    if (first) {
-      return { path: first, source: 'path' };
-    }
-  } catch {
-    // Not on PATH
-  }
+  const onPath = findCodexOnPath(platform, env);
+  if (onPath) return { path: onPath, source: 'path' };
 
   if (platform === 'win32') {
     // 2. Codex Desktop bundled binary: %LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe
@@ -51,6 +39,37 @@ export function findCodexExecutable(options = {}) {
   }
 
   return { path: null, source: null };
+}
+
+function findCodexOnPath(platform, env) {
+  if (platform === 'win32') {
+    // Keep paths as Unicode strings instead of decoding where.exe's console output.
+    const path = env.PATH ?? env.Path ?? '';
+    const dirs = path.match(/(?:"[^"]*"|[^;"])+/g) || [];
+    const extensions = (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';');
+    for (const dir of [process.cwd(), ...dirs]) {
+      for (const ext of ['', ...extensions]) {
+        const candidate = resolve(dir.replace(/^"|"$/g, ''), 'codex' + ext.toLowerCase());
+        try {
+          if (statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate;
+        } catch {
+          // Skip inaccessible PATH entries.
+        }
+      }
+    }
+    return null;
+  }
+
+  try {
+    const out = execFileSync('which', ['codex'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 3000,
+    }).trim();
+    return out.split(/\r?\n/).map((s) => s.trim()).find((p) => p && existsSync(p));
+  } catch {
+    return null;
+  }
 }
 
 function findNewestBinaryInSubdirs(rootDir, binaryName) {

@@ -67,12 +67,12 @@ export function callCodexAppServer(codexPath, method, params = {}, options = {})
       }
     });
 
-    child.stderr?.on('data', (chunk) => {
-      if (stderrBuf.length < 4096) stderrBuf += chunk.toString('utf8');
+    child.stderr?.setEncoding('utf8').on('data', (chunk) => {
+      if (stderrBuf.length < 4096) stderrBuf += chunk;
     });
 
-    child.stdout?.on('data', (chunk) => {
-      buf += chunk.toString('utf8');
+    child.stdout?.setEncoding('utf8').on('data', (chunk) => {
+      buf += chunk;
       const lines = buf.split(/\r?\n/);
       buf = lines.pop() ?? '';
 

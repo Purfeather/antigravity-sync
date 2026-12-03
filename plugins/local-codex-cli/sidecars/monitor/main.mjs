@@ -258,7 +258,7 @@ async function startStandalone(port = 43219) {
       return;
     }
     let body = '';
-    req.on('data', (c) => { body += c; });
+    req.setEncoding('utf8').on('data', (c) => { body += c; });
     req.on('end', async () => {
       try {
         const data = body ? JSON.parse(body) : {};

@@ -1,23 +1,28 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
+import { promisify } from 'node:util';
 
+import { findCodexExecutable } from '../lib/codex-locator.mjs';
 import {
+  callCodexAppServer,
   consumeCodexResetCredit,
   normalizeRateLimitsResponse,
 } from '../lib/codex-rpc.mjs';
 import {
   classifyCodexCommand,
+  inspectCodexProcesses,
   parseSessionFile,
   summarizeWorkState,
 } from '../lib/work-status.mjs';
 import { createMonitorService } from '../sidecars/monitor/main.mjs';
 
-function createMockSpawn(responder) {
+function createMockSpawn(responder, writeReply = (child, line) => child.stdout.write(line)) {
   return () => {
     const child = new EventEmitter();
     child.stdin = new PassThrough();
@@ -40,7 +45,7 @@ function createMockSpawn(responder) {
           child.stdout.write(JSON.stringify({ id: 1, result: { userAgent: 'mock' } }) + '\n');
         } else if (msg.id === 2) {
           const reply = responder(msg.method, msg.params);
-          child.stdout.write(JSON.stringify({ id: 2, result: reply }) + '\n');
+          writeReply(child, JSON.stringify({ id: 2, result: reply }) + '\n');
         }
       }
     });
@@ -48,6 +53,57 @@ function createMockSpawn(responder) {
     return child;
   };
 }
+
+test('work status preserves the full CLI path and directory name under code page 936', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const name = '项目 L 🚀';
+  const cwd = `D:\\研发\\${name}`;
+  const processes = await inspectCodexProcesses({
+    // Use real Windows PowerShell pipes with a deterministic CIM record.
+    execFileFn(file, args, options) {
+      const command = [
+        '[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(936)',
+        'function Get-CimInstance { [pscustomobject]@{ ProcessId = 42; CommandLine = $env:TEST_CODEX_CMD } }',
+        args.at(-1),
+      ].join('; ');
+      return promisify(execFile)(file, [...args.slice(0, -1), command], {
+        ...options,
+        env: { ...process.env, TEST_CODEX_CMD: `codex.exe exec -C "${cwd}"` },
+      });
+    },
+  });
+  assert.equal(processes.activeCliJobs[0]?.cwd, cwd);
+  assert.equal(summarizeWorkState({ processes }).detail, name);
+});
+
+test('Windows PATH discovery preserves a Unicode installation directory', () => {
+  const dir = mkdtempSync(join(tmpdir(), '本地 CLI 🚀-'));
+  try {
+    const path = join(dir, 'codex.exe');
+    writeFileSync(path, '');
+    assert.deepEqual(findCodexExecutable({
+      platform: 'win32', env: { Path: `"${dir}"`, PATHEXT: '.COM;.EXE' },
+    }), { path, source: 'path' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('app-server preserves Unicode split across stdout and stderr chunks', async () => {
+  const message = '目录 🚀';
+  const call = (writeReply) => callCodexAppServer('mock-codex.exe', 'test', {}, {
+    spawnFn: createMockSpawn(() => message, writeReply),
+  });
+  function writeBytes(stream, text) {
+    for (const byte of Buffer.from(text, 'utf8')) stream.write(Buffer.from([byte]));
+  }
+  assert.equal(await call((child, line) => writeBytes(child.stdout, line)), message);
+  await assert.rejects(call((child) => {
+    writeBytes(child.stderr, message);
+    child.emit('exit', 1);
+  }), /目录 🚀/);
+});
 
 test('normalizeRateLimitsResponse parses primary window and reset cards cleanly', () => {
   const normalized = normalizeRateLimitsResponse({
@@ -146,12 +202,13 @@ test('classifyCodexCommand and summarizeWorkState detect CLI review and active s
 test('parseSessionFile extracts session meta, model, tokens, and fallback rate limits', () => {
   const dir = mkdtempSync(join(tmpdir(), 'codex-mon-test-'));
   try {
-    const file = join(dir, 'rollout-test.jsonl');
+    const file = join(dir, '会话记录.jsonl');
+    const cwd = join(dir, '工作区', '项目 🚀');
     const lines = [
       JSON.stringify({
         timestamp: '2026-12-03T01:00:00.000Z',
         type: 'session_meta',
-        payload: { id: 'sess-1', cwd: 'D:\\work\\demo', originator: 'codex_exec', cli_version: '0.171.0' },
+        payload: { id: 'sess-1', cwd, originator: 'codex_exec', cli_version: '0.171.0' },
       }),
       JSON.stringify({
         timestamp: '2026-12-03T01:00:02.000Z',
@@ -179,7 +236,8 @@ test('parseSessionFile extracts session meta, model, tokens, and fallback rate l
     writeFileSync(file, lines.join('\n') + '\n', 'utf8');
     const now = Date.now();
     const parsed = parseSessionFile(file, now - 5000, now);
-    assert.equal(parsed.projectName, 'demo');
+    assert.equal(parsed.cwd, cwd);
+    assert.equal(parsed.projectName, '项目 🚀');
     assert.equal(parsed.model, 'gpt-5.4');
     assert.equal(parsed.totalTokens, 42000);
     assert.equal(parsed.isActive, true);
