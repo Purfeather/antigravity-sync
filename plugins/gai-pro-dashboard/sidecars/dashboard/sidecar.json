@@ -1,0 +1,20 @@
+{
+    "command":  "C:\\Users\\Administrator\\.agent-reach-tools\\node\\node.exe",
+    "args":  [
+                 "main.mjs"
+             ],
+    "restart_policy":  "always",
+    "display_name":  "Google AI Pro 额度看板",
+    "description":  "曜石指挥舱：实时查看与管理 Google AI Pro 5 大独立配额池（Antigravity/Agy CLI、Colab、AI Studio 赠金、Flow/Lyria、Gemini App）。",
+    "has_web_ui":  true,
+    "ui_config":  {
+                      "display_name":  "AI Pro 额度",
+                      "views":  [
+                                    {
+                                        "path":  "/",
+                                        "entrypoint":  "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+                                        "title":  "AI Pro 额度"
+                                    }
+                                ]
+                  }
+}

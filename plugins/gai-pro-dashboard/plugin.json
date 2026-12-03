@@ -1,0 +1,13 @@
+{
+  "name": "gai-pro-dashboard",
+  "displayName": "Google AI Pro 额度看板",
+  "version": "0.3.0",
+  "description": "曜石指挥舱风格的 Google AI Pro 5 大独立权益额度监控界面插件，覆盖 Antigravity (IDE & Agy CLI)、Colab、AI Studio 赠金、Flow/Lyria 与 Gemini App。",
+  "logo": "assets/logo.svg",
+  "author": "Purfeather",
+  "suggestedPrompts": [
+    "打开 Google AI Pro 额度看板",
+    "查一下我各个 Google AI Pro 独立池的剩余额度，帮我规划今天怎么分配任务",
+    "刷新一下本地 Agy CLI 和 Colab 的最新配额"
+  ]
+}

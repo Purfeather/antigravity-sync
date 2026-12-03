@@ -1,0 +1,50 @@
+lighting_guide:
+  soft_light:
+    zh_name: "柔光"
+    effect: "柔和、自然、亲切"
+    best_for: ["女性人像", "家庭", "儿童", "生活方式"]
+  hard_light:
+    zh_name: "硬光"
+    effect: "强烈、戏剧化、力量感"
+    best_for: ["时尚大片", "运动", "悬疑", "男性肖像"]
+  diffused_light:
+    zh_name: "漫射光"
+    effect: "均匀、商业、干净"
+    best_for: ["电商", "产品", "商业人像"]
+  rim_light:
+    zh_name: "轮廓光"
+    effect: "勾勒主体边缘，突出轮廓"
+    best_for: ["人像", "产品", "科幻角色"]
+  backlight:
+    zh_name: "逆光"
+    effect: "梦幻、剪影、主体分离"
+    best_for: ["婚纱", "日落人像", "电影分镜"]
+  side_light:
+    zh_name: "侧光"
+    effect: "强调立体感和纹理"
+    best_for: ["食物", "肖像", "静物", "建筑细节"]
+  low_key_lighting:
+    zh_name: "低调光"
+    effect: "暗部多，悬疑、奢华、戏剧化"
+    best_for: ["香水", "腕表", "黑金广告", "犯罪电影"]
+  high_key_lighting:
+    zh_name: "高调光"
+    effect: "明亮、干净、商业"
+    best_for: ["美妆", "电商", "家庭", "儿童"]
+  practical_lights:
+    zh_name: "场景实用光"
+    effect: "真实场景感，如台灯、霓虹、路灯"
+    best_for: ["电影分镜", "夜景", "街头"]
+  volumetric_light:
+    zh_name: "体积光"
+    effect: "空气感、神圣感、电影深度"
+    best_for: ["奇幻", "教堂", "森林", "舞台"]
+scene_recommendations:
+  soft_female_portrait: "soft key light, large diffuser, warm fill light"
+  premium_male_portrait: "Rembrandt lighting, side light, deep shadows"
+  jewelry_product: "controlled studio lighting, specular highlights, black flags"
+  food_photography: "soft side light, warm highlights, natural shadows"
+  sci_fi_character: "cool rim light, hard backlight, neon practicals"
+  suspense_cinematic: "low key lighting, strong contrast, deep shadows"
+  children_family: "high key lighting, natural window light"
+  architecture_space: "wide soft ambient light, clean shadow structure"

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Seedance Prompt Package",
+  "type": "object",
+  "required": ["task_type", "generation_strategy", "prompts"],
+  "properties": {
+    "task_type": {
+      "type": "string",
+      "enum": ["multimodal_reference", "edit_video", "extend_video", "track_bridge", "combined"]
+    },
+    "generation_strategy": {
+      "type": "string",
+      "enum": ["single_clip", "extend", "segmented_then_edit", "hybrid"]
+    },
+    "assumptions": {"type": "array", "items": {"type": "string"}},
+    "material_map": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["material", "function"],
+        "properties": {
+          "material": {"type": "string", "description": "LibTV图像视频使用已读取真实nodeKey的{{Node <nodeKey>}}；其他平台使用实际支持的引用语法，不强制双写素材名。"},
+          "function": {"type": "string"},
+          "priority": {"type": "integer", "minimum": 1}
+        }
+      }
+    },
+    "subject_definitions": {"type": "array", "items": {"type": "string"}},
+    "prompts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "prompt"],
+        "properties": {
+          "id": {"type": "string"},
+          "purpose": {"type": "string"},
+          "prompt": {"type": "string", "description": "角色台词统一中文双引号，禁花括号台词及说教性元指令；保留JSON对象与Node引用的合法花括号。已指定画风优先，未指定先判断，不默认写实。"},
+          "edit_notes": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "continuity_constraints": {"type": "array", "items": {"type": "string"}},
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

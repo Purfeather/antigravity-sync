@@ -1,0 +1,62 @@
+# 2026-11-05未生效草稿：以下为摄影场景的可选配方，不是默认风格。
+# 用户或项目已指定风格优先；未指定先判断，无法判断再问。
+# 动画/插画仅取相容的空间、光线、构图知识，不照搬摄影质感；已有图局部编辑不套完整配方。
+scene_recipes:
+  premium_portrait:
+    zh_name: "高级人像"
+    focal_length: ["85mm", "105mm", "135mm"]
+    aperture: "f/1.4-f/2.8"
+    lighting: "soft key light, subtle rim light"
+    color: "muted warm color grading, natural skin tone, soft highlight roll-off"
+    composition: "half-body portrait, eye focus, clean background bokeh"
+    prompt_snippet: "85mm portrait lens, f/1.8, shallow depth of field, soft key light, subtle rim light, natural skin tone, muted warm color grading, creamy bokeh, cinematic portrait"
+  environmental_portrait:
+    zh_name: "环境人像"
+    focal_length: ["24mm", "35mm"]
+    aperture: "f/2.8-f/5.6"
+    lighting: "natural window light or practical lights"
+    color: "scene-based cinematic color grading"
+    composition: "subject integrated into environment, balanced background details"
+  product_advertising:
+    zh_name: "产品广告"
+    focal_length: ["50mm", "70mm", "100mm macro"]
+    aperture: "f/4-f/8"
+    lighting: "controlled studio lighting, rim light, glossy highlights"
+    color: "clean premium palette matching brand"
+    composition: "centered or negative-space composition, clear product silhouette"
+    prompt_snippet: "100mm macro lens, f/5.6, sharp product details, controlled studio lighting, glossy highlights, clean gradient background, luxury commercial photography"
+  architecture:
+    zh_name: "建筑空间"
+    focal_length: ["16mm", "20mm", "24mm"]
+    aperture: "f/8-f/11"
+    lighting: "natural ambient light, clean shadow structure"
+    color: "neutral color palette, clean highlights"
+    composition: "symmetrical composition, leading lines, sharp architectural lines"
+  landscape:
+    zh_name: "风景摄影"
+    focal_length: ["16mm", "24mm", "35mm", "70mm"]
+    aperture: "f/8-f/16"
+    lighting: "golden hour or blue hour light"
+    color: "natural cinematic color grading"
+    composition: "layered foreground, midground and background"
+  food:
+    zh_name: "美食摄影"
+    focal_length: ["50mm", "70mm", "100mm macro"]
+    aperture: "f/2.8-f/5.6"
+    lighting: "warm soft side light"
+    color: "appetizing warm tone, natural saturation"
+    composition: "45-degree angle, overhead shot or close-up detail"
+  street_documentary:
+    zh_name: "街头纪实"
+    focal_length: ["28mm", "35mm"]
+    aperture: "f/4-f/8"
+    lighting: "natural light and practical street lights"
+    color: "muted film colors, realistic urban atmosphere"
+    composition: "candid moment, layered street composition"
+  cyberpunk_city:
+    zh_name: "赛博朋克城市"
+    focal_length: ["24mm", "35mm"]
+    aperture: "f/1.8-f/2.8"
+    lighting: "neon practical lights, backlight, wet reflections"
+    color: "magenta and cyan palette, high contrast"
+    composition: "low angle, leading lines, deep urban perspective"

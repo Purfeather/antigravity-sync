@@ -1,0 +1,30 @@
+{
+  "name": "google-ai-pro-dashboard",
+  "version": "0.1.0",
+  "description": "Google AI Pro 全权益额度汇总看板 (Antigravity MCP App 插件 + 本地 Web 看板)",
+  "type": "module",
+  "main": "dist/server/mcp-server.js",
+  "scripts": {
+    "build:web": "vite build",
+    "build:server": "tsc -p tsconfig.json",
+    "build": "npm run build:web && npm run build:server",
+    "start": "node dist/server/standalone.js",
+    "start:mcp": "node dist/server/mcp-server.js",
+    "dev:web": "vite build --watch",
+    "test": "tsc -p tsconfig.test.json && node --test dist-tests/tests/*.test.js",
+    "install-plugin": "powershell -ExecutionPolicy Bypass -File scripts/install-plugin.ps1"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/sdk": "latest",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^22.15.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vite-plugin-singlefile": "^2.2.0"
+  }
+}

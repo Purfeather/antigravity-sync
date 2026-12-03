@@ -1,0 +1,113 @@
+shot_size_guide:
+  description: "Automatic shot size selection rules for AIGC photography prompts."
+
+  decision_inputs:
+    - subject_type
+    - subject_count
+    - image_use_case
+    - emotional_distance
+    - environment_importance
+    - action_scale
+    - negative_space_requirement
+
+  shot_sizes:
+    extreme_close_up:
+      zh_name: "特写细节"
+      prompt_terms: ["extreme close-up", "macro detail", "texture emphasis", "precise focus"]
+      subject_scale: "only a small part of subject fills the frame"
+      best_for: ["eyes", "lips", "jewelry", "watch dial", "cosmetic texture", "food texture", "product material"]
+      focal_length: ["85mm", "100mm macro", "105mm macro"]
+      aperture: "f/2.8-f/5.6"
+      composition_notes: "state the exact focus point; avoid fake bokeh or unclear subject edges"
+
+    close_up:
+      zh_name: "近景"
+      prompt_terms: ["close-up shot", "face fills the frame", "product hero close-up"]
+      subject_scale: "head or product dominates the frame"
+      best_for: ["emotional portrait", "beauty", "hero product", "cover image"]
+      focal_length: ["85mm", "100mm", "105mm"]
+      aperture: "f/1.8-f/2.8 for portraits, f/4-f/8 for products"
+      composition_notes: "use strong subject separation and clean background"
+
+    medium_close_up:
+      zh_name: "中近景"
+      prompt_terms: ["medium close-up", "chest-up portrait", "upper-body framing"]
+      subject_scale: "chest-up or upper body"
+      best_for: ["premium portrait", "interview look", "lifestyle advertising", "character poster"]
+      focal_length: ["50mm", "70mm", "85mm"]
+      aperture: "f/2-f/4"
+      composition_notes: "balance facial expression and a small amount of environment"
+
+    medium_shot:
+      zh_name: "中景"
+      prompt_terms: ["medium shot", "waist-up framing"]
+      subject_scale: "waist-up with visible gestures"
+      best_for: ["dialogue", "documentary", "environmental portrait", "lifestyle scene"]
+      focal_length: ["35mm", "50mm"]
+      aperture: "f/2.8-f/5.6"
+      composition_notes: "show body language and moderate environmental detail"
+
+    medium_full_shot:
+      zh_name: "膝上景"
+      prompt_terms: ["medium full shot", "knee shot", "fashion pose"]
+      subject_scale: "knees-up or most of body visible"
+      best_for: ["fashion", "character poster", "pose-driven portrait"]
+      focal_length: ["35mm", "50mm", "70mm"]
+      aperture: "f/2.8-f/5.6"
+      composition_notes: "show pose, silhouette, and clothing details"
+
+    full_shot:
+      zh_name: "全身景"
+      prompt_terms: ["full-body shot", "full shot", "complete silhouette"]
+      subject_scale: "entire body visible"
+      best_for: ["outfit", "dance", "sports", "character design", "action"]
+      focal_length: ["35mm", "50mm", "85mm"]
+      aperture: "f/4-f/8"
+      composition_notes: "ensure feet and head are not cropped unless intentionally styled"
+
+    wide_shot:
+      zh_name: "远景"
+      prompt_terms: ["wide shot", "environmental wide shot", "spatial context"]
+      subject_scale: "subject smaller; environment is important"
+      best_for: ["urban loneliness", "travel", "architecture", "environmental storytelling", "cinematic scene"]
+      focal_length: ["24mm", "28mm", "35mm"]
+      aperture: "f/4-f/8, or f/2-f/2.8 for night cinematic scenes"
+      composition_notes: "describe foreground, background, leading lines, or negative space"
+
+    extreme_wide_shot:
+      zh_name: "大远景"
+      prompt_terms: ["extreme wide shot", "establishing shot", "epic scale"]
+      subject_scale: "subject tiny or environment dominates"
+      best_for: ["landscape", "architecture group", "sci-fi city", "epic fantasy", "establishing shot"]
+      focal_length: ["16mm", "20mm", "24mm"]
+      aperture: "f/8-f/11"
+      composition_notes: "use deep focus and layered spatial structure"
+
+    insert_shot:
+      zh_name: "插入镜头"
+      prompt_terms: ["insert shot", "key object detail", "hand action detail"]
+      subject_scale: "small object or gesture emphasized"
+      best_for: ["storyboard", "product feature", "hands", "props", "brand detail"]
+      focal_length: ["50mm", "70mm", "100mm macro"]
+      aperture: "f/2.8-f/5.6"
+      composition_notes: "state why this object matters and where the focus lands"
+
+  auto_selection_rules:
+    emotional_intimacy: ["close_up", "medium_close_up"]
+    tension_or_pressure: ["extreme_close_up", "close_up"]
+    fashion_outfit: ["medium_full_shot", "full_shot"]
+    environment_storytelling: ["medium_shot", "wide_shot"]
+    loneliness_or_scale: ["wide_shot", "extreme_wide_shot"]
+    product_texture: ["extreme_close_up", "insert_shot", "close_up"]
+    ecommerce_main_image: ["close_up", "medium_close_up"]
+    poster_with_copy_space: ["medium_close_up", "medium_shot", "wide_shot"]
+    architecture_or_landscape: ["wide_shot", "extreme_wide_shot"]
+    sports_or_action: ["full_shot", "wide_shot"]
+
+  consistency_rules:
+    - "Select shot size before focal length."
+    - "Do not use ultra-wide close-up portraits unless distortion is intentional."
+    - "Use deep focus for architecture, landscape, and extreme wide shots."
+    - "Use explicit focus points for extreme close-ups and insert shots."
+    - "Preserve body integrity in full-body shots."
+    - "Use negative space direction when the image is for posters, covers, or advertising."

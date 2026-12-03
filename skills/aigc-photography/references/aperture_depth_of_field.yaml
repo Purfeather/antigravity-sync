@@ -1,0 +1,40 @@
+aperture_depth_of_field:
+  - aperture: "f/1.2-f/1.4"
+    effect: "极浅景深，强烈虚化，梦幻感"
+    best_for: ["人像", "婚纱", "浪漫氛围", "夜景人像"]
+    prompt_phrases:
+      - "shallow depth of field"
+      - "creamy background bokeh"
+      - "dreamy subject separation"
+  - aperture: "f/1.8-f/2.0"
+    effect: "浅景深，主体突出，背景柔和"
+    best_for: ["人像", "产品", "生活方式摄影"]
+    prompt_phrases:
+      - "soft background separation"
+      - "natural bokeh"
+  - aperture: "f/2.8"
+    effect: "平衡清晰与虚化，商业常用"
+    best_for: ["产品", "人像", "时尚", "食物"]
+    prompt_phrases:
+      - "balanced sharpness and bokeh"
+      - "smooth focus falloff"
+  - aperture: "f/4"
+    effect: "主体清晰，背景仍有层次"
+    best_for: ["环境人像", "产品", "室内"]
+  - aperture: "f/5.6-f/8"
+    effect: "整体较清晰，细节稳定"
+    best_for: ["建筑", "风景", "团队照", "静物", "产品"]
+    prompt_phrases:
+      - "deep focus"
+      - "clear environmental details"
+  - aperture: "f/11-f/16"
+    effect: "大景深，全画面清晰"
+    best_for: ["风景", "建筑", "城市空间"]
+    prompt_phrases:
+      - "maximum depth of field"
+      - "sharp foreground and background"
+consistency_rules:
+  - "建筑和风景通常使用 f/8-f/16，以保持结构和层次清晰。"
+  - "美妆、人像、浪漫夜景常用 f/1.4-f/2.8，以突出主体和虚化背景。"
+  - "产品广告通常使用 f/4-f/8，兼顾细节和质感。"
+  - "不要在需要全画面清晰的场景中使用 extreme bokeh，除非用户明确要求概念化效果。"

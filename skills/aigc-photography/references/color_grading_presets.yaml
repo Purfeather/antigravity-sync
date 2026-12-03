@@ -1,0 +1,38 @@
+color_grading_presets:
+  teal_orange_cinematic:
+    zh_name: "电影青橙色调"
+    best_for: ["动作电影", "城市夜景", "科幻人物", "商业大片"]
+    prompt: "teal and orange color grading, cinematic contrast, cool shadows, warm highlights, controlled saturation, dramatic lighting"
+    chinese_prompt: "青橙电影调色，冷色阴影，暖色高光，中高对比，饱和度克制，戏剧化光影"
+  warm_golden_lifestyle:
+    zh_name: "暖金色生活方式"
+    best_for: ["咖啡馆", "家居", "人像", "旅行", "亲密氛围"]
+    prompt: "warm golden hour tones, soft sunlight, gentle contrast, natural skin tone, cozy atmosphere"
+  muted_luxury_neutral:
+    zh_name: "低饱和高级灰"
+    best_for: ["时尚", "奢侈品", "建筑", "极简产品"]
+    prompt: "muted neutral palette, low saturation, refined contrast, clean highlights, elegant minimalism"
+  black_gold_luxury:
+    zh_name: "黑金奢华调"
+    best_for: ["香水", "腕表", "珠宝", "豪车", "高端海报"]
+    prompt: "black and gold color palette, high contrast, glossy highlights, deep shadows, luxury advertising style"
+  japanese_bright_airy:
+    zh_name: "日系清透调"
+    best_for: ["少女感", "校园", "夏天", "生活方式", "清新人像"]
+    prompt: "bright airy tone, soft pastel colors, lifted blacks, gentle highlights, clean natural light"
+  vintage_film:
+    zh_name: "胶片复古调"
+    best_for: ["街拍", "旅行", "怀旧", "人文纪实"]
+    prompt: "film photography look, warm muted colors, subtle grain, lifted blacks, soft contrast, vintage color grading"
+  cyberpunk_neon:
+    zh_name: "赛博朋克霓虹调"
+    best_for: ["夜景", "未来城市", "科技人物", "游戏视觉"]
+    prompt: "cyberpunk neon lighting, magenta and cyan palette, wet street reflections, high contrast, glowing signs"
+color_dimensions:
+  temperature: ["warm tone", "cool tone", "neutral tone", "golden hour tone", "blue hour tone", "tungsten warm", "fluorescent green cast"]
+  saturation: ["low saturation", "medium saturation", "high saturation", "selective saturation", "muted colors"]
+  contrast: ["low contrast", "medium contrast", "high contrast", "crushed blacks", "lifted blacks", "soft highlight roll-off", "hard highlight"]
+conflict_rules:
+  - "不要同时使用 high saturation 和 muted colors，除非明确是 selective saturation。"
+  - "不要同时使用 low contrast 和 high contrast，除非分别作用于不同区域。"
+  - "色温要服务情绪：孤独和科技倾向冷色，亲密和怀旧倾向暖色，商业电商倾向中性。"

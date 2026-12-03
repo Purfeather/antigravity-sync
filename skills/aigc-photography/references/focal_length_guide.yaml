@@ -1,0 +1,46 @@
+focal_length_guide:
+  - range: "14-20mm"
+    type: "ultra wide-angle"
+    effect: "强空间张力、边缘夸张、透视冲击"
+    best_for: ["建筑", "科幻场景", "宏大空间", "低机位大片"]
+    avoid_for: ["常规美妆近景", "需要脸部自然比例的人像"]
+  - range: "24mm"
+    type: "wide-angle"
+    effect: "广角环境叙事，空间感强但相对自然"
+    best_for: ["街拍", "旅行", "室内", "电影环境人像"]
+  - range: "28mm"
+    type: "documentary wide"
+    effect: "纪实、贴近现场、生活感"
+    best_for: ["街头摄影", "新闻感", "自然叙事"]
+  - range: "35mm"
+    type: "natural environmental"
+    effect: "主体与环境平衡，自然电影感"
+    best_for: ["环境人像", "生活方式广告", "电影分镜"]
+  - range: "50mm"
+    type: "standard"
+    effect: "自然真实、少变形、平衡"
+    best_for: ["人像", "产品", "静物", "通用画面"]
+  - range: "70-85mm"
+    type: "portrait short telephoto"
+    effect: "轻微空间压缩，脸部比例自然，背景柔化"
+    best_for: ["半身人像", "时尚大片", "商业人像"]
+  - range: "100-105mm"
+    type: "macro"
+    effect: "细节锐利、背景柔和、适合近摄"
+    best_for: ["珠宝", "美妆", "食物特写", "昆虫", "材质细节"]
+  - range: "135mm"
+    type: "telephoto portrait"
+    effect: "强压缩、主体突出、背景奶油虚化"
+    best_for: ["高级人像", "舞台感", "时装大片"]
+  - range: "200mm+"
+    type: "long telephoto"
+    effect: "强烈空间压缩、远距离观察感"
+    best_for: ["野生动物", "体育", "远景压缩", "孤独感画面"]
+quick_decision:
+  environment_storytelling: ["24mm", "28mm", "35mm"]
+  natural_realism: ["35mm", "50mm"]
+  flattering_portrait: ["85mm", "105mm", "135mm"]
+  grand_space: ["16mm", "20mm", "24mm"]
+  product_detail: ["50mm", "70mm", "100mm macro"]
+  cinematic_compression: ["85mm", "135mm", "200mm"]
+  documentary_street: ["28mm", "35mm"]

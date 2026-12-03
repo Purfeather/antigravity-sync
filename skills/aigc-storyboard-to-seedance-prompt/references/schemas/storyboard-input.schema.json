@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Storyboard Input",
+  "type": "object",
+  "required": ["shots"],
+  "properties": {
+    "project_title": {"type": "string"},
+    "task_type": {
+      "type": "string",
+      "enum": ["auto", "multimodal_reference", "edit_video", "extend_video", "track_bridge", "combined"]
+    },
+    "target_model": {"type": "string", "default": "Doubao Seedance 2.0"},
+    "global": {
+      "type": "object",
+      "properties": {
+        "genre": {"type": "string"},
+        "visual_style": {"type": "string"},
+        "lighting_color": {"type": "string"},
+        "performance_tone": {"type": "string"},
+        "dialogue_language": {"type": "string"},
+        "subtitle_policy": {"type": "string", "enum": ["unspecified", "none", "burned_in"]},
+        "aspect_ratio": {"type": "string"},
+        "continuity_notes": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": true
+    },
+    "materials": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind"],
+        "properties": {
+          "id": {"type": "string", "description": "按平台填写素材引用：LibTV图像视频用已读取真实nodeKey的Node绑定；其他平台用其支持的编号等语法。示例nodeKey仅为占位，不可猜测。", "examples": ["{{Node <nodeKey>}}", "图片1", "视频1", "音频1"]},
+          "kind": {"type": "string", "enum": ["image", "video", "audio"]},
+          "role": {"type": "string", "enum": ["character_identity", "costume", "scene", "camera", "action", "effect", "style", "voice", "music", "ambient", "other"]},
+          "subject_label": {"type": "string"},
+          "reference_dimension": {"type": "string"},
+          "notes": {"type": "string"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "characters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["label"],
+        "properties": {
+          "label": {"type": "string"},
+          "stable_features": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string"}},
+          "face_reference": {"type": "string"},
+          "costume_reference": {"type": "string"},
+          "relationship": {"type": "string"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "shots": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": {"type": "string"},
+          "duration_hint": {"type": ["number", "string"]},
+          "scene": {"type": "string"},
+          "subjects": {"type": "array", "items": {"type": "string"}},
+          "camera": {"type": "string"},
+          "action": {"type": "string"},
+          "emotion": {"type": "string"},
+          "dialogue": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "speaker": {"type": "string"},
+                "text": {"type": "string", "description": "台词内容；转换为可复制提示词时使用中文双引号，不使用花括号台词或说教性元指令。JSON语法保持不变。"},
+                "delivery": {"type": "string"},
+                "language": {"type": "string"}
+              },
+              "required": ["speaker", "text"]
+            }
+          },
+          "sound_effects": {"type": "array", "items": {"type": "string"}},
+          "music": {"type": "string"},
+          "transition": {"type": "string"},
+          "continuity": {"type": "array", "items": {"type": "string"}},
+          "references": {"type": "array", "items": {"type": "string"}}
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

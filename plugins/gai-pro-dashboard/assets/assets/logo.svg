@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0ea5e9" />
+      <stop offset="100%" stop-color="#6366f1" />
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="104" height="104" rx="26" fill="#090d16" stroke="url(#bg)" stroke-width="5" />
+  <circle cx="64" cy="64" r="32" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="8" />
+  <circle cx="64" cy="64" r="32" fill="none" stroke="url(#bg)" stroke-width="8" stroke-linecap="round"
+    stroke-dasharray="152 201" transform="rotate(-90 64 64)" />
+  <text x="64" y="70" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, monospace" font-size="22" font-weight="700">AI</text>
+</svg>

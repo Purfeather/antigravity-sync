@@ -1,0 +1,130 @@
+{
+ "_comment": "示例 spec：镜头向下、版本向右不折行；提示词写在媒体节点自身，不建独立提示词卡。existing_nodes / row_heights / top / reserve_* 见 _schema。内容为通用演示数据，不含任何真实项目、画布或素材；离线 plan/check 用，不直接执行。",
+ "_schema": {
+  "profile": "可选尺寸配置；gap/row_step/type_sep/band_gap/lane_gap 须为100倍数；chain_per_row 仅为兼容字段，已忽略",
+  "project_control": "可选总控条（剧本大纲），不承担提示词卡片职能",
+  "assets[]": "固定复用资产带：slot / type image|audio / voice / revisions；节点可带 w/h 与 existing_content 标记内容卡",
+  "shots[]": "镜头带：slot / segment+label / refs[] 图像行 / videos[] 视频行；节点可带 w/h/reserve_w/reserve_h；shot 可带绝对 top 与 row_heights",
+  "existing_nodes": "追加时必传上一次 plan.nodes 的 {key,x,y}；旧节点移位或消失会被拒绝",
+  "links[]": "显式连线 [[fromKey, toKey]]；规划边不代表实际绑定"
+ },
+ "project_control": [
+  {
+   "key": "script",
+   "label": "示例项目 · 总控框架 v1",
+   "type": "script",
+   "prompt": "示例项目A段：开场铺垫 → 冲突推进\n示例项目B段：高潮动作 → 收束"
+  }
+ ],
+ "assets": [
+  {
+   "key": "char_demo",
+   "slot": 0,
+   "label": "角色 · 示例形象",
+   "type": "image",
+   "prompt": "示例角色形象，侧面全身，纯色背景",
+   "voice": {
+    "prompt": "示例音色：中性、平稳"
+   },
+   "revisions": [
+    {
+     "label": "示例旧版",
+     "prompt": "示例角色旧版形象"
+    }
+   ]
+  },
+  {
+   "key": "scene_demo",
+   "slot": 1,
+   "label": "场景 · 示例环境 v2",
+   "type": "image",
+   "prompt": "示例场景，横向构图"
+  },
+  {
+   "key": "audio_demo",
+   "slot": 2,
+   "label": "音频 · 示例配乐",
+   "type": "audio",
+   "prompt": "示例配乐，节奏递进，60秒",
+   "revisions": [
+    {
+     "label": "示例配乐 v6",
+     "prompt": "示例配乐旧版，60秒"
+    }
+   ]
+  }
+ ],
+ "shots": [
+  {
+   "key": "S01",
+   "slot": 0,
+   "segment": "A段",
+   "label": "镜头1",
+   "refs": [
+    {
+     "desc": "开场铺垫",
+     "prompt": "示例分镜提示词：开场铺垫"
+    }
+   ],
+   "videos": [
+    {
+     "desc": "开场铺垫",
+     "prompt": "示例成片提示词：开场铺垫"
+    }
+   ]
+  },
+  {
+   "key": "S02",
+   "slot": 1,
+   "segment": "A段",
+   "label": "镜头2",
+   "refs": [
+    {
+     "desc": "冲突推进",
+     "prompt": "示例分镜提示词：冲突推进"
+    }
+   ],
+   "videos": [
+    {
+     "desc": "冲突推进",
+     "prompt": "示例成片提示词：冲突推进"
+    }
+   ]
+  },
+  {
+   "key": "S06",
+   "slot": 2,
+   "segment": "B段",
+   "label": "镜头6",
+   "refs": [
+    {
+     "desc": "高潮动作",
+     "prompt": "示例分镜提示词：高潮动作"
+    }
+   ],
+   "videos": [
+    {
+     "desc": "高潮动作",
+     "prompt": "示例成片提示词：高潮动作，13秒",
+     "refs": [
+      0
+     ]
+    }
+   ]
+  }
+ ],
+ "links": [
+  [
+   "char_demo/look",
+   "S01/ref0"
+  ],
+  [
+   "scene_demo/look",
+   "S01/ref0"
+  ],
+  [
+   "audio_demo/look",
+   "S02/video0"
+  ]
+ ]
+}
