@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "pluginRoot": ".",
+  "categories": ["productivity", "automation"],
+  "tags": ["archive", "cleanup", "settings", "conversation", "storage"],
+  "minAntigravityVersion": "2.0.0",
+  "platforms": ["win32", "darwin", "linux"],
+  "releaseAsset": "agy-archive-manager.tar.gz"
+}
