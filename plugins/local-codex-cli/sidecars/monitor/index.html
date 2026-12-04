@@ -719,6 +719,13 @@
             <button id="modeSidebarBtn" class="mode-opt active" type="button" title="极简侧栏模式（Claude Studio 风格）">侧栏</button>
             <button id="modeCardBtn" class="mode-opt" type="button" title="宽屏卡片仪表盘模式">卡片</button>
           </div>
+          <button id="pinDockBtn" class="icon-btn" type="button" title="展开/收起最右侧独立侧边栏（与 Claude Studio 互斥）">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 4h8"/>
+              <path d="M9.5 4v6L6.5 13.5V15h11v-1.5L14.5 10V4"/>
+              <path d="M12 15v6"/>
+            </svg>
+          </button>
           <button id="refreshBtn" class="icon-btn" type="button" title="强制刷新配额与状态">
             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
               <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7"/>
@@ -814,6 +821,8 @@
 
     let latestData = null;
     let pendingCredit = null;
+    let pendingAttemptKey = null;
+    let lastModalOpener = null;
     let busy = false;
     let layoutMode = 'sidebar';
     let activeTab = 'overview';
@@ -926,7 +935,7 @@
       container.querySelectorAll('button[data-credit-idx]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const idx = Number(btn.getAttribute('data-credit-idx'));
-          if (credits[idx]) openConfirmModal(credits[idx]);
+          if (credits[idx]) openConfirmModal(credits[idx], btn);
         });
       });
     }
@@ -1381,8 +1390,14 @@
       renderCardView(data);
     }
 
-    function openConfirmModal(card) {
+    function openConfirmModal(card, openerEl) {
+      if (!pendingCredit || pendingCredit.id !== card.id) {
+        pendingAttemptKey = (crypto && crypto.randomUUID)
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      }
       pendingCredit = card;
+      lastModalOpener = openerEl || document.activeElement;
       const p = latestData?.rateLimits?.primary;
       const usedText = p ? `当前窗口已用 <strong>${p.usedPercent}%</strong>（剩余 <strong>${p.remainingPercent}%</strong>）。` : '';
       $('modalDesc').innerHTML =
@@ -1396,23 +1411,30 @@
         warnEl.style.display = 'none';
       }
       $('confirmModal').classList.add('open');
+      $('modalCancel').focus();
     }
 
-    function closeConfirmModal() {
-      pendingCredit = null;
+    function closeConfirmModal({ clearAttempt = true } = {}) {
       $('confirmModal').classList.remove('open');
+      pendingCredit = null;
+      if (clearAttempt) pendingAttemptKey = null;
+      const restore = lastModalOpener;
+      lastModalOpener = null;
+      if (restore && restore.isConnected && typeof restore.focus === 'function') {
+        try { restore.focus(); } catch {}
+      }
     }
 
     async function doConsumeCredit() {
       if (!pendingCredit || busy) return;
       const card = pendingCredit;
+      const key = pendingAttemptKey || ((crypto && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
       busy = true;
       $('modalConfirm').disabled = true;
       $('modalConfirm').textContent = '兑换中…';
       try {
-        const key = (crypto && crypto.randomUUID)
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
         const res = await apiFetch('/api/reset-credit/consume', {
           method: 'POST',
           body: JSON.stringify({
@@ -1422,19 +1444,24 @@
           }),
         });
         const out = await res.json();
-        closeConfirmModal();
-        if (out.status) render(out.status);
+        busy = false;
+        closeConfirmModal({ clearAttempt: true });
         showToast(
           out.message || (out.ok ? '重置卡已兑换' : '兑换未成功'),
           out.ok ? 'good' : (out.outcome === 'nothingToReset' ? 'warn' : 'danger')
         );
+        if (latestData) render(latestData);
+        void loadStatus(true);
       } catch (err) {
-        closeConfirmModal();
+        busy = false;
+        closeConfirmModal({ clearAttempt: false });
         showToast(`兑换请求失败：${err.message}`, 'danger');
+        if (latestData) render(latestData);
       } finally {
         busy = false;
         $('modalConfirm').disabled = false;
         $('modalConfirm').textContent = '确认兑换 1 张';
+        if (latestData) render(latestData);
       }
     }
 
@@ -1460,6 +1487,20 @@
 
     $('modeSidebarBtn').addEventListener('click', () => applyLayout('sidebar'));
     $('modeCardBtn').addEventListener('click', () => applyLayout('card'));
+    if (!window.sidecar || !window.sidecar.ui) {
+      $('pinDockBtn').style.display = 'none';
+    }
+    $('pinDockBtn').addEventListener('click', async () => {
+      try {
+        const res = await apiFetch('/api/dock/toggle', { method: 'POST', body: JSON.stringify({}) });
+        const out = await res.json();
+        if (!out.ok) {
+          showToast(out.error || '未能连接主窗口停靠栏，请确认已开启调试端口或重启客户端。', 'warn');
+        }
+      } catch (err) {
+        showToast(`切换右侧停靠栏失败：${err.message}`, 'danger');
+      }
+    });
     $('refreshBtn').addEventListener('click', () => loadStatus(true));
     $('pillResetBtn').addEventListener('click', () => {
       if (layoutMode !== 'sidebar') applyLayout('sidebar');
@@ -1469,10 +1510,31 @@
       btn.addEventListener('click', () => applyTab(btn.getAttribute('data-tab')));
     });
 
-    $('modalCancel').addEventListener('click', closeConfirmModal);
+    $('modalCancel').addEventListener('click', () => closeConfirmModal());
     $('modalConfirm').addEventListener('click', doConsumeCredit);
     $('confirmModal').addEventListener('click', (e) => {
       if (e.target === $('confirmModal')) closeConfirmModal();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (!$('confirmModal').classList.contains('open')) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeConfirmModal();
+      } else if (e.key === 'Tab') {
+        const focusables = [$('modalCancel'), $('modalConfirm')].filter((b) => !b.disabled);
+        if (focusables.length < 2) {
+          e.preventDefault();
+          focusables[0]?.focus();
+          return;
+        }
+        if (e.shiftKey && document.activeElement === focusables[0]) {
+          e.preventDefault();
+          focusables[1].focus();
+        } else if (!e.shiftKey && document.activeElement === focusables[1]) {
+          e.preventDefault();
+          focusables[0].focus();
+        }
+      }
     });
 
     applyLayout(layoutMode);

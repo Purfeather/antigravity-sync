@@ -17,6 +17,7 @@ import {
   scanCodexSessions,
   summarizeWorkState,
 } from '../../lib/work-status.mjs';
+import { startDockInjector } from './dock_injector.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const HTML_PATH = join(__dirname, 'index.html');
@@ -149,20 +150,16 @@ export function createMonitorService(deps = {}) {
     }
 
     const consume = await consumeCreditFn(meta.path, { creditId, idempotencyKey });
-    // Force fresh read so UI immediately reflects updated quota and remaining cards
+    // Invalidate cache and return immediately so slow post-redeem status reads never time out the redeem response
     rpcCache = { at: 0, value: null, error: null };
-    const status = await getStatus({ force: true });
 
-    return {
-      ...consume,
-      status,
-    };
+    return consume;
   }
 
   return { getStatus, consumeResetCredit };
 }
 
-export function registerMonitorRoutes(app, ResponseCtor, service) {
+export function registerMonitorRoutes(app, ResponseCtor, service, dock = null) {
   app.page('/', () => {
     const html = readFileSync(HTML_PATH, 'utf8');
     return new ResponseCtor(html, {
@@ -197,6 +194,18 @@ export function registerMonitorRoutes(app, ResponseCtor, service) {
         creditId: data?.creditId || null,
         idempotencyKey: data?.idempotencyKey || null,
       });
+    },
+    'POST'
+  );
+
+  app.api(
+    '/api/dock/toggle',
+    async (data) => {
+      if (!dock || typeof dock.toggleDock !== 'function') {
+        return { ok: false, error: '右侧栏停靠注入器未运行（需要宿主开启调试端口）' };
+      }
+      const desired = typeof data?.open === 'boolean' ? data.open : undefined;
+      return dock.toggleDock(desired);
     },
     'POST'
   );
@@ -261,6 +270,14 @@ async function startStandalone(port = 43219) {
     req.setEncoding('utf8').on('data', (c) => { body += c; });
     req.on('end', async () => {
       try {
+        const origin = String(req.headers.origin || '');
+        const isLoopbackOrigin =
+          !origin || /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(origin);
+        if (req.method !== 'GET' && !isLoopbackOrigin) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Forbidden cross-origin write request' }));
+          return;
+        }
         const data = body ? JSON.parse(body) : {};
         if (req.method === 'GET' && url.pathname === '/api/status') {
           const out = await service.getStatus({ force: url.searchParams.get('force') === '1' });
@@ -274,10 +291,14 @@ async function startStandalone(port = 43219) {
           res.end(JSON.stringify(out));
           return;
         }
-        if (req.method === 'POST' && url.pathname === '/api/reset-credit/consume') {
-          const out = await service.consumeResetCredit(data);
+        if (req.method === 'POST' && url.pathname === '/api/dock/toggle') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(out));
+          res.end(JSON.stringify({ ok: false, unsupported: true, error: '独立预览模式不支持主窗口停靠' }));
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/reset-credit/consume') {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, outcome: 'standaloneReadOnly', message: '独立预览模式不支持兑换重置卡，请在 Antigravity 侧边栏中使用。' }));
           return;
         }
         res.writeHead(404);
@@ -305,7 +326,8 @@ async function startSidecar() {
   const { SidecarApp, Response } = await loadSidecarSdk();
   const app = new SidecarApp();
   const service = createMonitorService();
-  registerMonitorRoutes(app, Response, service);
+  const dock = startDockInjector(service);
+  registerMonitorRoutes(app, Response, service, dock);
 
   let closing = false;
   let stopWatchdog = () => {};
@@ -313,6 +335,11 @@ async function startSidecar() {
     if (closing) return;
     closing = true;
     stopWatchdog();
+    try {
+      await dock.stop();
+    } catch {
+      // ignore
+    }
     try {
       await app.close();
     } catch {

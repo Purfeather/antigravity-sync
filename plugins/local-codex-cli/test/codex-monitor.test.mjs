@@ -21,6 +21,11 @@ import {
   summarizeWorkState,
 } from '../lib/work-status.mjs';
 import { createMonitorService } from '../sidecars/monitor/main.mjs';
+import {
+  buildDockInjectionScript,
+  isTrustedAntigravityTarget,
+  startDockInjector,
+} from '../sidecars/monitor/dock_injector.mjs';
 
 function createMockSpawn(responder, writeReply = (child, line) => child.stdout.write(line)) {
   return () => {
@@ -245,4 +250,137 @@ test('parseSessionFile extracts session meta, model, tokens, and fallback rate l
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('buildDockInjectionScript generates syntactically valid JS with Claude Studio mutual exclusion and toolbar sync', () => {
+  const script = buildDockInjectionScript('test-nonce');
+  assert.doesNotThrow(() => new Function(script));
+  assert.match(script, /ag-cs-pinned-dock/);
+  assert.match(script, /cm-pinned-dock/);
+  assert.match(script, /collapseClaudeStudioDockIfOpen/);
+  assert.match(script, /findDirectChildAnchor/);
+  assert.match(script, /__codexMonitorDockDispose/);
+});
+
+test('isTrustedAntigravityTarget rejects external web pages and accepts loopback Hub pages', () => {
+  assert.equal(isTrustedAntigravityTarget({ type: 'page', url: 'https://127.0.0.1:52638/', webSocketDebuggerUrl: 'ws://127.0.0.1/1' }), true);
+  assert.equal(isTrustedAntigravityTarget({ type: 'page', url: 'http://localhost:52638/c/1', webSocketDebuggerUrl: 'ws://127.0.0.1/2' }), true);
+  assert.equal(isTrustedAntigravityTarget({ type: 'page', url: 'https://evil.example.com/', webSocketDebuggerUrl: 'ws://127.0.0.1/3' }), false);
+  assert.equal(isTrustedAntigravityTarget({ type: 'page', url: 'devtools://devtools/bundled/inspector.html', webSocketDebuggerUrl: 'ws://127.0.0.1/4' }), false);
+  assert.equal(isTrustedAntigravityTarget({ type: 'iframe', url: 'https://127.0.0.1:52638/', webSocketDebuggerUrl: 'ws://127.0.0.1/5' }), false);
+});
+
+test('startDockInjector deduplicates slow handshakes, cancels cleanly on stop, isolates RPC context, and reports accurate toggle results', async () => {
+  const sockets = [];
+  let redeemCalls = 0;
+
+  class MockWS {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.sent = [];
+      this.closed = 0;
+      this.mounted = 0;
+      this.toggleReturn = undefined;
+      sockets.push(this);
+    }
+    open() {
+      if (this.closed) return;
+      this.readyState = 1;
+      this.onopen?.();
+    }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      this.sent.push(msg);
+      if (msg.method === 'Page.getFrameTree') {
+        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: msg.id, result: { frameTree: { frame: { id: 'F1', url: 'https://127.0.0.1:52638/' } } } }) }));
+      } else if (msg.method === 'Page.createIsolatedWorld') {
+        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: msg.id, result: { executionContextId: 77 } }) }));
+      } else if (msg.method === 'Runtime.evaluate') {
+        if (String(msg.params?.expression || '').includes("return 'mounted'")) {
+          this.mounted++;
+        }
+        const val = String(msg.params?.expression || '').includes('__codexMonitorToggleDock')
+          ? this.toggleReturn
+          : 'ok';
+        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: msg.id, result: { result: { value: val } } }) }));
+      } else {
+        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: msg.id, result: {} }) }));
+      }
+    }
+    close() {
+      this.closed++;
+      this.readyState = 3;
+      this.onclose?.();
+    }
+  }
+
+  // Case 1: Slow handshake + stop() leaves 0 sockets and 0 post-stop injections
+  const dock1 = startDockInjector(
+    {
+      getStatus: async () => ({ ok: true }),
+      consumeResetCredit: async () => { redeemCalls++; return { ok: true, outcome: 'reset' }; },
+    },
+    {
+      WebSocketCtor: MockWS,
+      readPortFn: () => '9222',
+      fetchTargetsFn: async () => [
+        { id: 't1', type: 'page', url: 'https://127.0.0.1:52638/', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/t1' },
+        { id: 'evil', type: 'page', url: 'https://untrusted.example/', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/evil' },
+      ],
+    }
+  );
+
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sockets.length, 1, 'Should only connect to trusted loopback target');
+  await dock1.stop();
+  sockets[0].open();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(dock1.getSocketCount(), 0);
+  assert.equal(sockets[0].mounted, 0, 'Must not inject after stop()');
+
+  // Case 2: Isolated executionContextId & nonce guard + toggleDock accuracy
+  sockets.length = 0;
+  const dock2 = startDockInjector(
+    {
+      getStatus: async () => ({ ok: true }),
+      consumeResetCredit: async () => { redeemCalls++; return { ok: true, outcome: 'reset' }; },
+    },
+    {
+      WebSocketCtor: MockWS,
+      readPortFn: () => '9222',
+      fetchTargetsFn: async () => [
+        { id: 't2', type: 'page', url: 'https://127.0.0.1:52638/', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/t2' },
+      ],
+    }
+  );
+  await new Promise((r) => setImmediate(r));
+  sockets[0].open();
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(sockets[0].mounted, 1);
+
+  // Untrusted contextId 1 (main world) trying to redeem must be ignored
+  await sockets[0].onmessage({
+    data: JSON.stringify({
+      method: 'Runtime.bindingCalled',
+      params: {
+        name: '__codexMonitorDockRpc',
+        executionContextId: 1,
+        payload: JSON.stringify({ callId: 'c1', endpoint: '/api/reset-credit/consume', data: { confirm: true } }),
+      },
+    }),
+  });
+  assert.equal(redeemCalls, 0, 'Main world executionContextId must be rejected');
+
+  // toggleDock returns ok:false when helper returns undefined
+  sockets[0].toggleReturn = undefined;
+  const badToggle = await dock2.toggleDock(true);
+  assert.equal(badToggle.ok, false);
+
+  // toggleDock returns ok:true with real mounted state
+  sockets[0].toggleReturn = { ok: true, open: true, mounted: true };
+  const goodToggle = await dock2.toggleDock(true);
+  assert.deepEqual(goodToggle, { ok: true, open: true, mounted: true });
+
+  await dock2.stop();
 });
