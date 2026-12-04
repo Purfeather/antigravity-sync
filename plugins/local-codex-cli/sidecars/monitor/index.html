@@ -12,9 +12,11 @@
       --cm-fg: var(--foreground, #eef1f6);
       --cm-muted-fg: var(--muted-foreground, #9aa3b2);
       --cm-surface: var(--card, rgba(255, 255, 255, 0.04));
+      --cm-surface-soft: rgba(128, 128, 128, 0.06);
       --cm-surface-hover: rgba(128, 128, 128, 0.12);
-      --cm-line: var(--border, rgba(255, 255, 255, 0.1));
+      --cm-line: var(--border, rgba(255, 255, 255, 0.09));
       --cm-accent: #38bdf8;
+      --cm-blue: #3b82f6;
       --cm-good: #34d399;
       --cm-warn: #fbbf24;
       --cm-danger: #f87171;
@@ -33,8 +35,10 @@
       -webkit-font-smoothing: antialiased;
     }
 
+    button { font-family: inherit; }
+
     .wrap {
-      padding: 14px;
+      padding: 12px 14px 16px;
       display: flex;
       flex-direction: column;
       gap: 12px;
@@ -42,24 +46,98 @@
       margin: 0 auto;
     }
 
-    .topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
+    body[data-layout="sidebar"] .wrap {
+      padding: 12px 14px 18px;
+      gap: 0;
+      max-width: 520px;
     }
 
-    .brand {
-      display: flex;
+    /* ── Shared controls & pills ─────────────────────────── */
+    .btn {
+      display: inline-flex;
       align-items: center;
-      gap: 8px;
-      min-width: 0;
+      justify-content: center;
+      gap: 5px;
+      height: 27px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 1px solid var(--cm-line);
+      background: var(--cm-surface);
+      color: var(--cm-fg);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+      white-space: nowrap;
     }
+    .btn:hover:not(:disabled) {
+      background: var(--cm-surface-hover);
+      border-color: color-mix(in srgb, var(--cm-fg) 24%, transparent);
+    }
+    .btn:disabled { opacity: 0.48; cursor: not-allowed; }
+    .btn-primary {
+      background: color-mix(in srgb, var(--cm-accent) 16%, transparent);
+      border-color: color-mix(in srgb, var(--cm-accent) 42%, transparent);
+      color: var(--cm-accent);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--cm-accent) 24%, transparent);
+    }
+    .btn-danger {
+      background: color-mix(in srgb, var(--cm-danger) 16%, transparent);
+      border-color: color-mix(in srgb, var(--cm-danger) 42%, transparent);
+      color: var(--cm-danger);
+    }
+    .icon-btn {
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--cm-muted-fg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .icon-btn:hover:not(:disabled) {
+      background: var(--cm-surface-hover);
+      color: var(--cm-fg);
+    }
+    .icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .icon-btn.spinning svg { animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
 
-    .brand-title {
-      font-size: 14px;
-      font-weight: 600;
-      letter-spacing: -0.01em;
+    .mode-switch {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: 7px;
+      border: 1px solid var(--cm-line);
+      background: var(--cm-surface-soft);
+      gap: 2px;
+    }
+    .mode-opt {
+      border: 0;
+      background: transparent;
+      color: var(--cm-muted-fg);
+      font-size: 11px;
+      font-weight: 500;
+      height: 21px;
+      padding: 0 7px;
+      border-radius: 5px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .mode-opt:hover { color: var(--cm-fg); }
+    .mode-opt.active {
+      background: var(--cm-surface-hover);
+      color: var(--cm-fg);
     }
 
     .badge {
@@ -75,24 +153,30 @@
       color: var(--cm-muted-fg);
       white-space: nowrap;
     }
-
+    .badge.clickable { cursor: pointer; }
+    .badge.clickable:hover {
+      border-color: color-mix(in srgb, var(--cm-fg) 26%, transparent);
+    }
     .badge.plan {
       text-transform: uppercase;
       letter-spacing: 0.04em;
       color: var(--cm-accent);
-      border-color: color-mix(in srgb, var(--cm-accent) 35%, transparent);
+      border-color: color-mix(in srgb, var(--cm-accent) 34%, transparent);
       background: color-mix(in srgb, var(--cm-accent) 12%, transparent);
     }
-
-    .badge.state-working {
+    .badge.state-working, .badge.tone-good {
       color: var(--cm-good);
-      border-color: color-mix(in srgb, var(--cm-good) 40%, transparent);
+      border-color: color-mix(in srgb, var(--cm-good) 36%, transparent);
       background: color-mix(in srgb, var(--cm-good) 12%, transparent);
     }
-
+    .badge.state-idle {
+      color: var(--cm-good);
+      border-color: color-mix(in srgb, var(--cm-good) 28%, transparent);
+      background: color-mix(in srgb, var(--cm-good) 9%, transparent);
+    }
     .badge.state-logged_out {
       color: var(--cm-danger);
-      border-color: color-mix(in srgb, var(--cm-danger) 40%, transparent);
+      border-color: color-mix(in srgb, var(--cm-danger) 38%, transparent);
       background: color-mix(in srgb, var(--cm-danger) 12%, transparent);
     }
 
@@ -103,257 +187,10 @@
       background: currentColor;
       flex-shrink: 0;
     }
-
-    .state-working .dot {
-      animation: pulse 1.6s ease-in-out infinite;
-    }
-
+    .state-working .dot { animation: pulse 1.6s ease-in-out infinite; }
     @keyframes pulse {
       0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.4; transform: scale(0.82); }
-    }
-
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 5px;
-      height: 28px;
-      padding: 0 10px;
-      border-radius: 8px;
-      border: 1px solid var(--cm-line);
-      background: var(--cm-surface);
-      color: var(--cm-fg);
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
-    }
-
-    .btn:hover:not(:disabled) {
-      background: var(--cm-surface-hover);
-      border-color: color-mix(in srgb, var(--cm-fg) 24%, transparent);
-    }
-
-    .btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .btn-primary {
-      background: color-mix(in srgb, var(--cm-accent) 18%, transparent);
-      border-color: color-mix(in srgb, var(--cm-accent) 45%, transparent);
-      color: var(--cm-accent);
-    }
-
-    .btn-primary:hover:not(:disabled) {
-      background: color-mix(in srgb, var(--cm-accent) 26%, transparent);
-    }
-
-    .btn-danger {
-      background: color-mix(in srgb, var(--cm-danger) 16%, transparent);
-      border-color: color-mix(in srgb, var(--cm-danger) 45%, transparent);
-      color: var(--cm-danger);
-    }
-
-    .card {
-      background: var(--cm-surface);
-      border: 1px solid var(--cm-line);
-      border-radius: var(--cm-radius);
-      padding: 13px 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .card-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-
-    .card-title {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--cm-muted-fg);
-      letter-spacing: 0.02em;
-    }
-
-    .quota-hero {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-    }
-
-    .ring-box {
-      position: relative;
-      width: 78px;
-      height: 78px;
-      flex-shrink: 0;
-    }
-
-    .ring-box svg {
-      width: 78px;
-      height: 78px;
-      transform: rotate(-90deg);
-    }
-
-    .ring-track {
-      fill: none;
-      stroke: var(--cm-line);
-      stroke-width: 6.5;
-    }
-
-    .ring-fill {
-      fill: none;
-      stroke-width: 6.5;
-      stroke-linecap: round;
-      transition: stroke-dashoffset 350ms ease, stroke 200ms ease;
-    }
-
-    .ring-center {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .ring-pct {
-      font-size: 18px;
-      font-weight: 700;
-      line-height: 1.1;
-    }
-
-    .ring-sub {
-      font-size: 10px;
-      color: var(--cm-muted-fg);
-    }
-
-    .quota-meta {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-
-    .quota-row {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 8px;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .muted { color: var(--cm-muted-fg); }
-    .mono { font-variant-numeric: tabular-nums; }
-
-    .bar-track {
-      width: 100%;
-      height: 6px;
-      border-radius: 999px;
-      background: var(--cm-line);
-      overflow: hidden;
-    }
-
-    .bar-fill {
-      height: 100%;
-      border-radius: 999px;
-      transition: width 300ms ease;
-    }
-
-    .secondary-box {
-      padding-top: 8px;
-      border-top: 1px solid var(--cm-line);
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-    }
-
-    .reset-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .reset-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 9px 10px;
-      border-radius: 9px;
-      border: 1px solid var(--cm-line);
-      background: rgba(128, 128, 128, 0.04);
-    }
-
-    .reset-info {
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-
-    .reset-name {
-      font-weight: 600;
-      font-size: 12.5px;
-    }
-
-    .reset-sub {
-      font-size: 11px;
-      color: var(--cm-muted-fg);
-    }
-
-    .job-list, .session-list {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-
-    .list-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 7px 9px;
-      border-radius: 8px;
-      border: 1px solid var(--cm-line);
-      background: rgba(128, 128, 128, 0.04);
-    }
-
-    .row-main {
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 1px;
-    }
-
-    .row-title {
-      font-weight: 500;
-      font-size: 12.5px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .row-sub {
-      font-size: 11px;
-      color: var(--cm-muted-fg);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .row-right {
-      text-align: right;
-      font-size: 11px;
-      color: var(--cm-muted-fg);
-      white-space: nowrap;
-      font-variant-numeric: tabular-nums;
+      50% { opacity: 0.35; transform: scale(0.8); }
     }
 
     .banner {
@@ -383,15 +220,447 @@
       color: var(--cm-danger);
     }
 
+    .muted { color: var(--cm-muted-fg); }
+    .mono { font-variant-numeric: tabular-nums; }
+    .empty { color: var(--cm-muted-fg); font-size: 12px; padding: 4px 0; }
+
+    /* ── Header (Claude Studio sidebar style) ────────────── */
+    .studio-head {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      padding-bottom: 10px;
+    }
+    .studio-head-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+    .brand-logo {
+      width: 28px;
+      height: 28px;
+      flex-shrink: 0;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .brand-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: -0.01em;
+    }
+    .brand-ver {
+      font-size: 11px;
+      color: var(--cm-muted-fg);
+      line-height: 1.2;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .head-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .pill-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    /* ── Sidebar Mode: Tabs & Flat Sections ──────────────── */
+    .sb-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-bottom: 1px solid var(--cm-line);
+      margin-bottom: 2px;
+    }
+    .sb-tab {
+      position: relative;
+      border: 0;
+      background: transparent;
+      color: var(--cm-muted-fg);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 8px 4px 9px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: color 120ms ease;
+    }
+    .sb-tab:hover { color: var(--cm-fg); }
+    .sb-tab.active {
+      color: var(--cm-fg);
+      font-weight: 600;
+    }
+    .sb-tab.active::after {
+      content: "";
+      position: absolute;
+      left: 16%;
+      right: 16%;
+      bottom: -1px;
+      height: 2px;
+      border-radius: 2px;
+      background: var(--cm-fg);
+    }
+    .tab-count {
+      font-size: 10.5px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--cm-surface-hover);
+      color: var(--cm-muted-fg);
+      font-variant-numeric: tabular-nums;
+    }
+    .sb-tab.active .tab-count {
+      color: var(--cm-fg);
+    }
+
+    .sb-section {
+      padding: 12px 0;
+      border-bottom: 1px solid var(--cm-line);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .sb-section:last-child {
+      border-bottom: 0;
+      padding-bottom: 4px;
+    }
+    .sb-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .sb-sec-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--cm-muted-fg);
+    }
+    .sb-sec-right {
+      font-size: 11.5px;
+      color: var(--cm-muted-fg);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sb-env-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--cm-fg);
+    }
+    .sb-env-row svg {
+      width: 14px;
+      height: 14px;
+      color: var(--cm-muted-fg);
+      flex-shrink: 0;
+    }
+    .sb-env-sub {
+      color: var(--cm-muted-fg);
+      font-size: 11.5px;
+      margin-left: auto;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sb-quota-headline {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .sb-quota-big {
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .sb-quota-sub {
+      font-size: 11.5px;
+      color: var(--cm-muted-fg);
+    }
+
+    .bar-track {
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--cm-line);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 300ms ease;
+    }
+
+    .sb-kv-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .sb-kv-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .sb-kv-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      color: var(--cm-muted-fg);
+    }
+    .sb-kv-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 2px;
+      flex-shrink: 0;
+    }
+    .sb-kv-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      white-space: nowrap;
+    }
+    .sb-kv-val {
+      color: var(--cm-fg);
+      font-weight: 500;
+    }
+
+    .sb-link-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 0 2px;
+      border: 0;
+      background: transparent;
+      color: var(--cm-fg);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      width: 100%;
+      text-align: left;
+    }
+    .sb-link-row:hover { color: var(--cm-accent); }
+    .sb-link-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .sb-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 4px 0;
+    }
+    .sb-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .sb-item-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--cm-fg);
+    }
+    .sb-item-title span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sb-item-time {
+      font-size: 11px;
+      color: var(--cm-muted-fg);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .sb-item-sub {
+      padding-left: 14px;
+      font-size: 11.5px;
+      color: var(--cm-muted-fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sb-reset-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--cm-line);
+    }
+    .sb-reset-row:last-child { border-bottom: 0; }
+
+    /* ── Card Mode (Classic Dashboard) ───────────────────── */
+    .card {
+      background: var(--cm-surface);
+      border: 1px solid var(--cm-line);
+      border-radius: var(--cm-radius);
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cm-muted-fg);
+      letter-spacing: 0.02em;
+    }
+    .quota-hero {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .ring-box {
+      position: relative;
+      width: 78px;
+      height: 78px;
+      flex-shrink: 0;
+    }
+    .ring-box svg {
+      width: 78px;
+      height: 78px;
+      transform: rotate(-90deg);
+    }
+    .ring-track {
+      fill: none;
+      stroke: var(--cm-line);
+      stroke-width: 6.5;
+    }
+    .ring-fill {
+      fill: none;
+      stroke-width: 6.5;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 350ms ease, stroke 200ms ease;
+    }
+    .ring-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .ring-pct { font-size: 18px; font-weight: 700; line-height: 1.1; }
+    .ring-sub { font-size: 10px; color: var(--cm-muted-fg); }
+    .quota-meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .quota-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .secondary-box {
+      padding-top: 8px;
+      border-top: 1px solid var(--cm-line);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .reset-list, .job-list, .session-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .reset-item, .list-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--cm-line);
+      background: rgba(128, 128, 128, 0.04);
+    }
+    .reset-info, .row-main {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .reset-name, .row-title {
+      font-weight: 500;
+      font-size: 12.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .reset-sub, .row-sub {
+      font-size: 11px;
+      color: var(--cm-muted-fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .row-right {
+      text-align: right;
+      font-size: 11px;
+      color: var(--cm-muted-fg);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
     .footer-line {
       display: flex;
       align-items: center;
       justify-content: space-between;
       font-size: 11px;
       color: var(--cm-muted-fg);
-      padding: 0 2px;
+      padding: 8px 2px 0;
     }
 
+    /* ── Layout visibility toggles ───────────────────────── */
+    body[data-layout="sidebar"] #cardView { display: none; }
+    body[data-layout="card"] #sidebarView { display: none; }
+
+    /* ── Confirmation Modal ──────────────────────────────── */
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -402,14 +671,10 @@
       padding: 16px;
       z-index: 50;
     }
-
-    .modal-backdrop.open {
-      display: flex;
-    }
-
+    .modal-backdrop.open { display: flex; }
     .modal {
       width: 100%;
-      max-width: 360px;
+      max-width: 340px;
       background: var(--cm-bg);
       border: 1px solid var(--cm-line);
       border-radius: 14px;
@@ -419,86 +684,109 @@
       gap: 12px;
       box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
     }
-
-    .modal-title {
-      font-size: 14px;
-      font-weight: 600;
-    }
-
+    .modal-title { font-size: 14px; font-weight: 600; }
     .modal-actions {
       display: flex;
       justify-content: flex-end;
       gap: 8px;
       margin-top: 4px;
     }
-
-    .empty {
-      color: var(--cm-muted-fg);
-      font-size: 12px;
-      padding: 4px 0;
-    }
   </style>
 </head>
-<body>
+<body data-layout="sidebar">
   <div class="wrap">
-    <div class="topbar">
-      <div class="brand">
-        <span class="brand-title">Codex Monitor</span>
+    <!-- Unified Studio-Style Header -->
+    <div class="studio-head">
+      <div class="studio-head-top">
+        <div class="brand-lockup">
+          <div class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none" width="28" height="28">
+              <rect x="2" y="2" width="60" height="60" rx="16" fill="#0F172A"/>
+              <rect x="3" y="3" width="58" height="58" rx="15" stroke="#38BDF8" stroke-opacity="0.38" stroke-width="2"/>
+              <circle cx="32" cy="32" r="18" stroke="#1E293B" stroke-width="5"/>
+              <path d="M32 14 A18 18 0 1 1 16.4 41" stroke="#38BDF8" stroke-width="5" stroke-linecap="round"/>
+              <path d="M24 27 L29 32 L24 37" stroke="#F8FAFC" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M33 37 H41" stroke="#34D399" stroke-width="2.6" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-title">Codex Monitor</span>
+            <span id="brandVer" class="brand-ver">检测中…</span>
+          </div>
+        </div>
+        <div class="head-actions">
+          <div class="mode-switch" role="group" aria-label="视图模式">
+            <button id="modeSidebarBtn" class="mode-opt active" type="button" title="极简侧栏模式（Claude Studio 风格）">侧栏</button>
+            <button id="modeCardBtn" class="mode-opt" type="button" title="宽屏卡片仪表盘模式">卡片</button>
+          </div>
+          <button id="refreshBtn" class="icon-btn" type="button" title="强制刷新配额与状态">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7"/>
+              <path d="M13.5 2.8v2.6h-2.6"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="pill-row">
         <span id="stateBadge" class="badge"><span class="dot"></span><span id="stateLabel">检测中…</span></span>
         <span id="planBadge" class="badge plan" style="display:none"></span>
-      </div>
-      <button id="refreshBtn" class="btn" type="button">刷新</button>
-    </div>
-
-    <div id="toastBanner" class="banner" style="display:none"></div>
-
-    <!-- Quota Card -->
-    <div class="card">
-      <div class="card-head">
-        <span class="card-title">订阅配额</span>
-        <span id="quotaSource" class="muted" style="font-size:11px">—</span>
-      </div>
-      <div id="quotaBody">
-        <div class="empty">正在读取 Codex 配额…</div>
+        <button id="pillResetBtn" class="badge clickable" type="button" style="display:none"></button>
       </div>
     </div>
 
-    <!-- Reset Cards -->
-    <div class="card">
-      <div class="card-head">
-        <span class="card-title">重置卡（Banked Reset）</span>
-        <span id="resetCountBadge" class="badge">0 张可用</span>
+    <div id="toastBanner" class="banner" style="display:none; margin-bottom: 8px;"></div>
+
+    <!-- ═══ SIDEBAR MODE (Claude Studio Minimal Flat Style) ═══ -->
+    <div id="sidebarView">
+      <div class="sb-tabs" role="tablist">
+        <button class="sb-tab active" data-tab="overview" type="button">概览</button>
+        <button class="sb-tab" data-tab="resets" type="button">重置卡 <span id="sbResetTabCount" class="tab-count">0</span></button>
+        <button class="sb-tab" data-tab="sessions" type="button">会话</button>
       </div>
-      <div id="resetBody">
-        <div class="empty">正在读取重置卡…</div>
+      <div id="sbTabBody">
+        <div class="sb-section"><div class="empty">正在读取 Codex 状态…</div></div>
       </div>
     </div>
 
-    <!-- Working Status -->
-    <div class="card">
-      <div class="card-head">
-        <span class="card-title">工作状态</span>
-        <span id="workSummary" class="muted" style="font-size:11px">—</span>
+    <!-- ═══ CARD MODE (Classic Dashboard View) ═══ -->
+    <div id="cardView" style="display:flex; flex-direction:column; gap:12px;">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">订阅配额</span>
+          <span id="quotaSource" class="muted" style="font-size:11px">—</span>
+        </div>
+        <div id="quotaBody"><div class="empty">正在读取 Codex 配额…</div></div>
       </div>
-      <div id="jobsBody">
-        <div class="empty">正在检测本机 Codex 进程与会话…</div>
-      </div>
-    </div>
 
-    <!-- Recent Sessions -->
-    <div class="card">
-      <div class="card-head">
-        <span class="card-title">最近会话</span>
-        <span id="cliVersion" class="muted" style="font-size:11px">—</span>
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">重置卡（Banked Reset）</span>
+          <span id="resetCountBadge" class="badge">0 张可用</span>
+        </div>
+        <div id="resetBody"><div class="empty">正在读取重置卡…</div></div>
       </div>
-      <div id="sessionsBody">
-        <div class="empty">暂无记录</div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">工作状态</span>
+          <span id="workSummary" class="muted" style="font-size:11px">—</span>
+        </div>
+        <div id="jobsBody"><div class="empty">正在检测本机 Codex 进程与会话…</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">最近会话</span>
+          <span id="cliVersion" class="muted" style="font-size:11px">—</span>
+        </div>
+        <div id="sessionsBody"><div class="empty">暂无记录</div></div>
       </div>
     </div>
 
     <div class="footer-line">
       <span id="lastUpdated">上次更新：—</span>
-      <span>自动刷新：6s（配额缓存 60s）</span>
+      <span>6s 刷状态 · 60s 缓存配额</span>
     </div>
   </div>
 
@@ -516,6 +804,9 @@
   </div>
 
   <script>
+    const LAYOUT_KEY = 'codexMonitorLayoutMode';
+    const TAB_KEY = 'codexMonitorSidebarTab';
+
     const apiFetch = (url, opts) =>
       window.sidecar && typeof window.sidecar.fetch === 'function'
         ? window.sidecar.fetch(url, opts)
@@ -524,6 +815,15 @@
     let latestData = null;
     let pendingCredit = null;
     let busy = false;
+    let layoutMode = 'sidebar';
+    let activeTab = 'overview';
+
+    try {
+      const savedMode = localStorage.getItem(LAYOUT_KEY);
+      if (savedMode === 'sidebar' || savedMode === 'card') layoutMode = savedMode;
+      const savedTab = localStorage.getItem(TAB_KEY);
+      if (savedTab === 'overview' || savedTab === 'resets' || savedTab === 'sessions') activeTab = savedTab;
+    } catch {}
 
     const $ = (id) => document.getElementById(id);
 
@@ -603,29 +903,292 @@
       el.style.display = 'block';
     }
 
-    function render(data) {
-      latestData = data;
+    function applyLayout(mode) {
+      layoutMode = mode === 'card' ? 'card' : 'sidebar';
+      document.body.setAttribute('data-layout', layoutMode);
+      $('cardView').style.display = layoutMode === 'card' ? 'flex' : 'none';
+      $('sidebarView').style.display = layoutMode === 'sidebar' ? 'block' : 'none';
+      $('modeSidebarBtn').classList.toggle('active', layoutMode === 'sidebar');
+      $('modeCardBtn').classList.toggle('active', layoutMode === 'card');
+      try { localStorage.setItem(LAYOUT_KEY, layoutMode); } catch {}
+    }
 
-      // Top bar state & plan
-      const ws = data.workState || { state: 'idle', label: '空闲', detail: '' };
-      const stateBadge = $('stateBadge');
-      stateBadge.className = `badge state-${ws.state}`;
-      $('stateLabel').textContent = ws.label;
-      $('workSummary').textContent = ws.detail || '—';
+    function applyTab(tab) {
+      activeTab = tab;
+      document.querySelectorAll('.sb-tab').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-tab') === tab);
+      });
+      try { localStorage.setItem(TAB_KEY, tab); } catch {}
+      if (latestData) renderSidebarView(latestData);
+    }
 
+    function bindResetButtons(container, credits) {
+      container.querySelectorAll('button[data-credit-idx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-credit-idx'));
+          if (credits[idx]) openConfirmModal(credits[idx]);
+        });
+      });
+    }
+
+    function renderSidebarView(data) {
       const rl = data.rateLimits;
-      const planBadge = $('planBadge');
-      if (rl?.planType) {
-        planBadge.textContent = rl.planType;
-        planBadge.style.display = 'inline-flex';
-      } else {
-        planBadge.style.display = 'none';
+      const rc = rl?.resetCredits;
+      const availableCount = rc?.availableCount ?? 0;
+      $('sbResetTabCount').textContent = rc ? String(availableCount) : '—';
+
+      const container = $('sbTabBody');
+
+      if (activeTab === 'resets') {
+        if (!rc) {
+          container.innerHTML = `
+            <div class="sb-section">
+              <div class="sb-sec-head"><span class="sb-sec-title">重置卡清单</span></div>
+              <div class="empty">需要通过 app-server 实时查询，点击右上角刷新获取。</div>
+            </div>`;
+          return;
+        }
+        if (availableCount === 0 || !rc.credits?.length) {
+          container.innerHTML = `
+            <div class="sb-section">
+              <div class="sb-sec-head">
+                <span class="sb-sec-title">重置卡清单</span>
+                <span class="sb-sec-right">0 张可用</span>
+              </div>
+              <div class="empty">当前账户没有可用的重置卡。</div>
+            </div>`;
+          return;
+        }
+        const rows = rc.credits.map((card, idx) => {
+          const isAvail = card.status === 'available';
+          const daysLeft = card.expiresAt
+            ? Math.max(0, Math.ceil((card.expiresAt - Date.now()) / 86400000))
+            : null;
+          return `
+            <div class="sb-reset-row">
+              <div class="reset-info">
+                <div class="reset-name">#${idx + 1} ${esc(card.title || 'Full reset')}</div>
+                <div class="reset-sub">发放 ${esc(fmtDateOnly(card.grantedAt))} · 到期 ${esc(fmtDateOnly(card.expiresAt))}${daysLeft != null ? `（剩 ${daysLeft} 天）` : ''}</div>
+              </div>
+              <button class="btn btn-primary" type="button" data-credit-idx="${idx}" ${!isAvail || busy ? 'disabled' : ''}>
+                ${isAvail ? '使用此卡' : esc(card.status)}
+              </button>
+            </div>`;
+        }).join('');
+        container.innerHTML = `
+          <div class="sb-section">
+            <div class="sb-sec-head">
+              <span class="sb-sec-title">可用重置卡</span>
+              <span class="sb-sec-right">${availableCount} 张可用</span>
+            </div>
+            <div>${rows}</div>
+          </div>`;
+        bindResetButtons(container, rc.credits);
+        return;
       }
 
-      $('cliVersion').textContent = data.codex?.version || (data.codex?.installed ? '已安装' : '未找到');
-      $('lastUpdated').textContent = `上次更新：${fmtDateTime(data.fetchedAt)}`;
+      if (activeTab === 'sessions') {
+        const jobs = data.processes?.activeCliJobs || [];
+        const sessions = data.sessions || [];
+        const jobRows = jobs.length
+          ? jobs.map((j) => `
+            <div class="sb-item">
+              <div class="sb-item-top">
+                <span class="sb-item-title"><span class="dot" style="color:var(--cm-good)"></span><span>${esc(j.mode === 'review' ? '代码审查' : 'CLI 执行')} · PID ${j.pid}</span></span>
+                <span class="sb-item-time" style="color:var(--cm-good)">${esc(fmtElapsed(j.elapsedSec))}</span>
+              </div>
+              <div class="sb-item-sub">${esc([j.cwd, j.sandbox ? `sandbox: ${j.sandbox}` : null, j.model].filter(Boolean).join(' · ') || '本地进程运行中')}</div>
+            </div>`).join('')
+          : `<div class="empty">${data.processes?.desktopRunning ? 'Codex 后台服务在线，当前无活跃 CLI 任务。' : '当前无活跃 CLI 任务。'}</div>`;
 
-      // Quota card
+        const sessRows = sessions.length
+          ? sessions.map((s) => `
+            <div class="sb-item">
+              <div class="sb-item-top">
+                <span class="sb-item-title">
+                  <span class="dot" style="color:${s.isActive ? 'var(--cm-good)' : 'var(--cm-muted-fg)'}"></span>
+                  <span title="${esc(s.cwd || s.projectName)}">${esc(s.projectName)}</span>
+                </span>
+                <span class="sb-item-time">${s.isActive ? '活跃中' : esc(fmtRelative(s.updatedAt))}</span>
+              </div>
+              <div class="sb-item-sub">${esc([s.originator, s.model, fmtTokens(s.totalTokens)].filter(Boolean).join(' · '))}</div>
+            </div>`).join('')
+          : '<div class="empty">暂无本地会话记录</div>';
+
+        container.innerHTML = `
+          <div class="sb-section">
+            <div class="sb-sec-head">
+              <span class="sb-sec-title">活跃任务</span>
+              <span class="sb-sec-right">${jobs.length} 个运行中</span>
+            </div>
+            ${jobRows}
+          </div>
+          <div class="sb-section">
+            <div class="sb-sec-head">
+              <span class="sb-sec-title">最近会话</span>
+              <span class="sb-sec-right">${sessions.length} 条</span>
+            </div>
+            ${sessRows}
+          </div>`;
+        return;
+      }
+
+      // ── Overview Tab (Claude Studio flat minimalist layout) ──
+      const envHtml = `
+        <div class="sb-section">
+          <div class="sb-sec-head">
+            <span class="sb-sec-title">环境</span>
+            <span class="sb-sec-right">${data.codex?.loggedIn ? '已连接' : '未登录'}</span>
+          </div>
+          <div class="sb-env-row">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+              <rect x="2" y="3" width="12" height="9" rx="1.5"/>
+              <path d="M5 14h6"/>
+            </svg>
+            <span>本机 Codex CLI</span>
+            <span class="sb-env-sub">${esc((data.codex?.version || '未安装').replace(/^codex-cli\s+/i, 'v'))}</span>
+          </div>
+          <div class="sb-env-row">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+              <circle cx="8" cy="8" r="5.5"/>
+              <path d="M5.5 8.2 7.2 10 10.7 6.3"/>
+            </svg>
+            <span>${data.codex?.loggedIn ? 'ChatGPT 订阅已登录' : esc(data.codex?.loginText || '未登录')}</span>
+            <span class="sb-env-sub">${data.processes?.desktopRunning ? '服务在线' : '按需启动'}</span>
+          </div>
+        </div>`;
+
+      let quotaHtml = '';
+      if (!data.codex?.installed) {
+        quotaHtml = `<div class="sb-section"><div class="banner danger">未找到本机 codex.exe</div></div>`;
+      } else if (!data.codex?.loggedIn) {
+        quotaHtml = `<div class="sb-section"><div class="banner warn">Codex 当前未登录：${esc(data.codex.loginText)}</div></div>`;
+      } else if (!rl?.primary) {
+        quotaHtml = `
+          <div class="sb-section">
+            <div class="sb-sec-head"><span class="sb-sec-title">配额</span></div>
+            <div class="empty">${data.rpcError ? esc(data.rpcError) : '暂无配额数据'}</div>
+          </div>`;
+      } else {
+        const p = rl.primary;
+        const pColor = toneColor(p.remainingPercent);
+        const soonestExp = rc?.credits?.length
+          ? Math.min(...rc.credits.map((c) => c.expiresAt || Infinity))
+          : null;
+        const expDays = soonestExp && Number.isFinite(soonestExp)
+          ? Math.max(0, Math.ceil((soonestExp - Date.now()) / 86400000))
+          : null;
+
+        let secondaryPart = '';
+        if (rl.secondary) {
+          const s = rl.secondary;
+          secondaryPart = `
+            <div style="margin-top:6px; display:flex; flex-direction:column; gap:5px;">
+              <div class="sb-kv-row">
+                <span class="sb-kv-left"><span class="sb-kv-dot" style="background:var(--cm-accent)"></span><span>${esc(s.windowLabel)}</span></span>
+                <span class="sb-kv-right"><span class="muted">${esc(fmtCountdown(s.resetsAt))}</span><span class="sb-kv-val">剩 ${s.remainingPercent}%</span></span>
+              </div>
+              <div class="bar-track"><div class="bar-fill" style="width:${s.usedPercent}%; background:${toneColor(s.remainingPercent)}"></div></div>
+            </div>`;
+        }
+
+        quotaHtml = `
+          <div class="sb-section">
+            <div class="sb-sec-head">
+              <span class="sb-sec-title">配额</span>
+              <span class="sb-sec-right">${esc((rl.planType || 'codex').toUpperCase())} · ${esc(p.windowLabel)}</span>
+            </div>
+            <div class="sb-quota-headline">
+              <span class="sb-quota-big">已用 ${p.usedPercent}%</span>
+              <span class="sb-quota-sub">剩余 ${p.remainingPercent}%</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill" style="width:${p.usedPercent}%; background:${pColor}"></div>
+            </div>
+            <div class="sb-kv-list">
+              <div class="sb-kv-row">
+                <span class="sb-kv-left"><span class="sb-kv-dot" style="background:var(--cm-blue)"></span><span>已用占比</span></span>
+                <span class="sb-kv-right"><span class="sb-kv-val">${p.usedPercent}%</span></span>
+              </div>
+              <div class="sb-kv-row">
+                <span class="sb-kv-left"><span class="sb-kv-dot" style="background:var(--cm-good)"></span><span>剩余可用</span></span>
+                <span class="sb-kv-right"><span class="sb-kv-val">${p.remainingPercent}%</span></span>
+              </div>
+              <div class="sb-kv-row">
+                <span class="sb-kv-left"><span class="sb-kv-dot" style="background:var(--cm-warn)"></span><span>距离重置</span></span>
+                <span class="sb-kv-right"><span class="muted">${esc(fmtDateTime(p.resetsAt))}</span><span class="sb-kv-val">${esc(fmtCountdown(p.resetsAt))}</span></span>
+              </div>
+              ${rl.credits?.hasCredits || rl.credits?.unlimited ? `
+                <div class="sb-kv-row">
+                  <span class="sb-kv-left"><span class="sb-kv-dot" style="background:var(--cm-accent)"></span><span>附加点数</span></span>
+                  <span class="sb-kv-right"><span class="sb-kv-val">${rl.credits.unlimited ? '无限制' : esc(rl.credits.balance)}</span></span>
+                </div>` : ''}
+            </div>
+            ${secondaryPart}
+            ${data.rpcError ? `<div class="banner warn" style="margin-top:4px;">实时拉取异常（已回退缓存）：${esc(data.rpcError)}</div>` : ''}
+            <button id="sbGotoResetsBtn" class="sb-link-row" type="button">
+              <span class="sb-link-left"><span>重置卡</span><span class="muted">›</span></span>
+              <span class="sb-sec-right" style="color:${availableCount > 0 ? 'var(--cm-good)' : 'var(--cm-muted-fg)'}">
+                ${rc ? `${availableCount} 张可用${expDays != null ? ` · 最近 ${expDays} 天到期` : ''}` : '点击刷新'}
+              </span>
+            </button>
+          </div>`;
+      }
+
+      const jobs = data.processes?.activeCliJobs || [];
+      const topSessions = (data.sessions || []).slice(0, 3);
+      const statusItems = [];
+      for (const j of jobs) {
+        statusItems.push(`
+          <div class="sb-item">
+            <div class="sb-item-top">
+              <span class="sb-item-title"><span class="dot" style="color:var(--cm-good)"></span><span>${esc(j.mode === 'review' ? '代码审查' : 'CLI 执行')} · PID ${j.pid}</span></span>
+              <span class="sb-item-time" style="color:var(--cm-good)">${esc(fmtElapsed(j.elapsedSec))}</span>
+            </div>
+            <div class="sb-item-sub">${esc(j.cwd || '本地任务运行中')}</div>
+          </div>`);
+      }
+      for (const s of topSessions) {
+        statusItems.push(`
+          <div class="sb-item">
+            <div class="sb-item-top">
+              <span class="sb-item-title">
+                <span class="dot" style="color:${s.isActive ? 'var(--cm-good)' : 'var(--cm-muted-fg)'}"></span>
+                <span title="${esc(s.cwd || s.projectName)}">${esc(s.projectName)}</span>
+              </span>
+              <span class="sb-item-time">${s.isActive ? '工作中' : esc(fmtRelative(s.updatedAt))}</span>
+            </div>
+            <div class="sb-item-sub">${esc([s.originator, s.model, fmtTokens(s.totalTokens)].filter(Boolean).join(' · '))}</div>
+          </div>`);
+      }
+
+      const workHtml = `
+        <div class="sb-section">
+          <div class="sb-sec-head">
+            <span class="sb-sec-title">运行状态</span>
+            <span class="sb-sec-right">${esc(data.workState?.label || '空闲')}</span>
+          </div>
+          ${statusItems.length ? statusItems.join('') : '<div class="empty">暂无运行或历史会话</div>'}
+          ${(data.sessions || []).length > 3 ? `
+            <button id="sbGotoSessionsBtn" class="sb-link-row" type="button">
+              <span class="sb-link-left"><span class="muted">查看全部最近会话</span></span>
+              <span class="muted">→</span>
+            </button>` : ''}
+        </div>`;
+
+      container.innerHTML = envHtml + quotaHtml + workHtml;
+      const gotoResets = $('sbGotoResetsBtn');
+      if (gotoResets) gotoResets.addEventListener('click', () => applyTab('resets'));
+      const gotoSess = $('sbGotoSessionsBtn');
+      if (gotoSess) gotoSess.addEventListener('click', () => applyTab('sessions'));
+    }
+
+    function renderCardView(data) {
+      const rl = data.rateLimits;
+      const ws = data.workState || { state: 'idle', label: '空闲', detail: '' };
+      $('workSummary').textContent = ws.detail || '—';
+      $('cliVersion').textContent = data.codex?.version || (data.codex?.installed ? '已安装' : '未找到');
+
       const quotaSource = $('quotaSource');
       if (!data.codex?.installed) {
         quotaSource.textContent = '未检测到 CLI';
@@ -677,12 +1240,10 @@
                 <span class="muted">${esc(fmtDateTime(p.resetsAt))}</span>
               </div>
             </div>
-          </div>
-        `;
+          </div>`;
 
         if (rl.secondary) {
           const s = rl.secondary;
-          const sColor = toneColor(s.remainingPercent);
           html += `
             <div class="secondary-box">
               <div class="quota-row" style="font-size:12px;">
@@ -690,12 +1251,10 @@
                 <span class="muted">剩余 ${s.remainingPercent}%（重置：${esc(fmtCountdown(s.resetsAt))}）</span>
               </div>
               <div class="bar-track">
-                <div class="bar-fill" style="width:${s.usedPercent}%; background:${sColor}"></div>
+                <div class="bar-fill" style="width:${s.usedPercent}%; background:${toneColor(s.remainingPercent)}"></div>
               </div>
-            </div>
-          `;
+            </div>`;
         }
-
         if (rl.credits?.hasCredits || rl.credits?.unlimited) {
           html += `
             <div class="secondary-box">
@@ -703,18 +1262,14 @@
                 <span class="muted">附加点数余额</span>
                 <strong>${rl.credits.unlimited ? '无限制' : esc(rl.credits.balance)}</strong>
               </div>
-            </div>
-          `;
+            </div>`;
         }
-
         if (data.rpcError) {
           html += `<div class="banner warn" style="margin-top:6px;">实时拉取异常（已回退缓存）：${esc(data.rpcError)}</div>`;
         }
-
         $('quotaBody').innerHTML = html;
       }
 
-      // Reset Cards
       const rc = rl?.resetCredits;
       const availableCount = rc?.availableCount ?? 0;
       const resetBadge = $('resetCountBadge');
@@ -735,85 +1290,95 @@
             <div class="reset-item">
               <div class="reset-info">
                 <div class="reset-name">#${idx + 1} ${esc(card.title || 'Full reset')}</div>
-                <div class="reset-sub">
-                  发放：${esc(fmtDateOnly(card.grantedAt))} · 到期：${esc(fmtDateOnly(card.expiresAt))}${daysLeft != null ? `（剩 ${daysLeft} 天）` : ''}
-                </div>
+                <div class="reset-sub">发放：${esc(fmtDateOnly(card.grantedAt))} · 到期：${esc(fmtDateOnly(card.expiresAt))}${daysLeft != null ? `（剩 ${daysLeft} 天）` : ''}</div>
               </div>
-              <button
-                class="btn btn-primary"
-                type="button"
-                data-credit-id="${esc(card.id)}"
-                data-credit-idx="${idx}"
-                ${!isAvail || busy ? 'disabled' : ''}>
+              <button class="btn btn-primary" type="button" data-credit-idx="${idx}" ${!isAvail || busy ? 'disabled' : ''}>
                 ${isAvail ? '使用此卡' : esc(card.status)}
               </button>
-            </div>
-          `;
+            </div>`;
         }).join('');
         $('resetBody').innerHTML = `<div class="reset-list">${listHtml}</div>`;
-        $('resetBody').querySelectorAll('button[data-credit-id]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const idx = Number(btn.getAttribute('data-credit-idx'));
-            openConfirmModal(rc.credits[idx]);
-          });
-        });
+        bindResetButtons($('resetBody'), rc.credits);
       }
 
-      // Working status & active jobs
       const jobs = data.processes?.activeCliJobs || [];
       const activeSessions = (data.sessions || []).filter((s) => s.isActive);
-      let jobsHtml = '';
       if (jobs.length === 0 && activeSessions.length === 0) {
-        jobsHtml = `<div class="empty">${data.processes?.desktopRunning ? 'Codex 后台服务在线，当前无正在执行的任务。' : '当前无活跃 Codex 任务。'}</div>`;
+        $('jobsBody').innerHTML = `<div class="empty">${data.processes?.desktopRunning ? 'Codex 后台服务在线，当前无正在执行的任务。' : '当前无活跃 Codex 任务。'}</div>`;
       } else {
         const items = [];
         for (const j of jobs) {
-          const modeText = j.mode === 'review' ? '代码审查' : j.mode === 'exec' ? 'CLI 执行' : '交互会话';
-          const detailParts = [
-            j.cwd ? j.cwd : null,
-            j.sandbox ? `sandbox: ${j.sandbox}` : null,
-            j.model ? `model: ${j.model}` : null,
-          ].filter(Boolean);
+          const detailParts = [j.cwd, j.sandbox ? `sandbox: ${j.sandbox}` : null, j.model ? `model: ${j.model}` : null].filter(Boolean);
           items.push(`
             <div class="list-row">
               <div class="row-main">
-                <div class="row-title">${esc(modeText)} · PID ${j.pid}</div>
+                <div class="row-title">${esc(j.mode === 'review' ? '代码审查' : 'CLI 执行')} · PID ${j.pid}</div>
                 <div class="row-sub">${esc(detailParts.join(' · ') || '本地进程运行中')}</div>
               </div>
               <div class="row-right" style="color:var(--cm-good)">${esc(fmtElapsed(j.elapsedSec))}</div>
-            </div>
-          `);
+            </div>`);
         }
         for (const s of activeSessions) {
           items.push(`
             <div class="list-row">
               <div class="row-main">
                 <div class="row-title">${esc(s.projectName)}</div>
-                <div class="row-sub">${esc(s.originator)}${s.model ? ' · ' + esc(s.model) : ''} · ${esc(s.lastEventKind)}</div>
+                <div class="row-sub">${esc([s.originator, s.model, s.lastEventKind].filter(Boolean).join(' · '))}</div>
               </div>
               <div class="row-right" style="color:var(--cm-good)">活跃中</div>
-            </div>
-          `);
+            </div>`);
         }
-        jobsHtml = `<div class="job-list">${items.join('')}</div>`;
+        $('jobsBody').innerHTML = `<div class="job-list">${items.join('')}</div>`;
       }
-      $('jobsBody').innerHTML = jobsHtml;
 
-      // Recent sessions
       const sessions = (data.sessions || []).slice(0, 5);
-      if (sessions.length === 0) {
-        $('sessionsBody').innerHTML = '<div class="empty">暂无本地会话记录</div>';
-      } else {
-        $('sessionsBody').innerHTML = `<div class="session-list">${sessions.map((s) => `
+      $('sessionsBody').innerHTML = sessions.length
+        ? `<div class="session-list">${sessions.map((s) => `
           <div class="list-row">
             <div class="row-main">
-              <div class="row-title">${esc(s.projectName)}</div>
-              <div class="row-sub">${esc(s.originator)}${s.model ? ' · ' + esc(s.model) : ''}${s.totalTokens ? ' · ' + esc(fmtTokens(s.totalTokens)) : ''}</div>
+              <div class="row-title" title="${esc(s.cwd || s.projectName)}">${esc(s.projectName)}</div>
+              <div class="row-sub">${esc([s.originator, s.model, fmtTokens(s.totalTokens)].filter(Boolean).join(' · '))}</div>
             </div>
             <div class="row-right">${esc(fmtRelative(s.updatedAt))}</div>
-          </div>
-        `).join('')}</div>`;
+          </div>`).join('')}</div>`
+        : '<div class="empty">暂无本地会话记录</div>';
+    }
+
+    function render(data) {
+      latestData = data;
+      const ws = data.workState || { state: 'idle', label: '空闲', detail: '' };
+      const rl = data.rateLimits;
+
+      $('brandVer').textContent = data.codex?.version
+        ? data.codex.version.replace(/^codex-cli\s+/i, 'v')
+        : (data.codex?.installed ? '已安装' : '未找到 CLI');
+
+      const stateBadge = $('stateBadge');
+      stateBadge.className = `badge state-${ws.state}`;
+      $('stateLabel').textContent = ws.label;
+
+      const planBadge = $('planBadge');
+      if (rl?.planType) {
+        planBadge.textContent = rl.planType;
+        planBadge.style.display = 'inline-flex';
+      } else {
+        planBadge.style.display = 'none';
       }
+
+      const rc = rl?.resetCredits;
+      const pillResetBtn = $('pillResetBtn');
+      if (rc) {
+        pillResetBtn.textContent = `✦ ${rc.availableCount} 张重置卡`;
+        pillResetBtn.className = rc.availableCount > 0 ? 'badge clickable tone-good' : 'badge clickable';
+        pillResetBtn.style.display = 'inline-flex';
+      } else {
+        pillResetBtn.style.display = 'none';
+      }
+
+      $('lastUpdated').textContent = `上次更新：${fmtDateTime(data.fetchedAt)}`;
+
+      renderSidebarView(data);
+      renderCardView(data);
     }
 
     function openConfirmModal(card) {
@@ -830,7 +1395,6 @@
       } else {
         warnEl.style.display = 'none';
       }
-
       $('confirmModal').classList.add('open');
     }
 
@@ -877,7 +1441,7 @@
     async function loadStatus(force = false) {
       if (force) {
         $('refreshBtn').disabled = true;
-        $('refreshBtn').textContent = '刷新中…';
+        $('refreshBtn').classList.add('spinning');
       }
       try {
         const url = force ? '/api/refresh' : '/api/status';
@@ -889,18 +1453,30 @@
       } finally {
         if (force) {
           $('refreshBtn').disabled = false;
-          $('refreshBtn').textContent = '刷新';
+          $('refreshBtn').classList.remove('spinning');
         }
       }
     }
 
+    $('modeSidebarBtn').addEventListener('click', () => applyLayout('sidebar'));
+    $('modeCardBtn').addEventListener('click', () => applyLayout('card'));
     $('refreshBtn').addEventListener('click', () => loadStatus(true));
+    $('pillResetBtn').addEventListener('click', () => {
+      if (layoutMode !== 'sidebar') applyLayout('sidebar');
+      applyTab('resets');
+    });
+    document.querySelectorAll('.sb-tab').forEach((btn) => {
+      btn.addEventListener('click', () => applyTab(btn.getAttribute('data-tab')));
+    });
+
     $('modalCancel').addEventListener('click', closeConfirmModal);
     $('modalConfirm').addEventListener('click', doConsumeCredit);
     $('confirmModal').addEventListener('click', (e) => {
       if (e.target === $('confirmModal')) closeConfirmModal();
     });
 
+    applyLayout(layoutMode);
+    applyTab(activeTab);
     loadStatus(false);
     setInterval(() => {
       if (document.visibilityState === 'visible' && !busy) {
