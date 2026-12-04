@@ -64,7 +64,7 @@ test('style.css forces pure dark tokens for obsidian-dark & claude-dark and guar
   // Categorical chart dark palette includes both explicit dark palettes & host-only theme-dark
   assert.match(
     css,
-    /html\[data-ag-cs-style\]\[data-ag-cs-palette="host"\]:has\(>\s*body\.theme-dark\)[\s\S]*?html\[data-ag-cs-style\]\[data-ag-cs-palette="obsidian-dark"\],\s*html\[data-ag-cs-style\]\[data-ag-cs-palette="claude-dark"\]\s*\{\s*--ag-cs-data-0:\s*#82aaff;/
+    /html\[data-ag-cs-style\]\[data-ag-cs-palette="host"\]\[data-ag-cs-host-theme="dark"\][\s\S]*?html\[data-ag-cs-style\]\[data-ag-cs-palette="obsidian-dark"\],\s*html\[data-ag-cs-style\]\[data-ag-cs-palette="claude-dark"\]\s*\{\s*--ag-cs-data-0:\s*#82aaff;/
   );
 
   // Forced-dark neutralization of host .theme-light Prism syntax & code block backgrounds
@@ -87,8 +87,8 @@ test('style.css forces pure dark tokens for obsidian-dark & claude-dark and guar
   // Section 13 dark glassEffect overrides must also apply to explicit -dark palettes and scope host dark rules to palette="host"
   const darkGlassHits = css.match(/\[data-ag-cs-glass="on"\](?:\[data-ag-cs-composer="on"\])?\[data-ag-cs-palette\$="-dark"\]/g) || [];
   assert.ok(darkGlassHits.length >= 8, `Expected dark glassEffect selectors for -dark palettes, found ${darkGlassHits.length}`);
-  const unguardedDarkGlass = css.match(/html\[data-ag-cs-style\]\[data-ag-cs-glass="on"\](?:\[data-ag-cs-composer="on"\])?:has\(>\s*body\.(?:theme-dark|dark)\)/g);
-  assert.equal(unguardedDarkGlass, null, 'Dark glassEffect body.theme-dark rules must be scoped to palette="host" so explicit light palettes stay light');
+  const unguardedDarkGlass = css.match(/html\[data-ag-cs-style\]\[data-ag-cs-glass="on"\](?:\[data-ag-cs-composer="on"\])?(?::has\(>\s*body\.(?:theme-dark|dark)\)|\[data-ag-cs-host-theme="dark"\])/g);
+  assert.equal(unguardedDarkGlass, null, 'Dark glassEffect body.theme-dark / host-theme="dark" rules must be scoped to palette="host" so explicit light palettes stay light');
 });
 
 test('ui-runtime treats claude-dark and obsidian-dark as dark theme even under body.theme-light', async () => {

@@ -834,8 +834,8 @@ test('package.json entry scripts point to src/ and legacy flat launch scripts ar
 test('buildRefreshExpression produces lightweight config refresh payload matching codeHash', () => {
   const full = cdp.buildInjectExpression(cdp.DEFAULT_CONFIG);
   const hash = cdp.computeHash(cdp.readRuntimeBundle());
-  const refresh = cdp.buildRefreshExpression({ ...cdp.DEFAULT_CONFIG, palette: 'claude' }, hash);
-  assert.ok(refresh.length < 2048, `Expected compact refresh expression, got ${refresh.length} chars`);
+  const refresh = cdp.buildRefreshExpression({ ...cdp.DEFAULT_CONFIG, palette: 'claude', pinnedToolbarPlugins: [] }, hash);
+  assert.ok(refresh.length < 3072, `Expected compact refresh expression, got ${refresh.length} chars`);
   assert.ok(refresh.includes('"palette":"claude"'));
   assert.ok(refresh.includes(hash));
   assert.ok(full.includes(hash));
@@ -1114,9 +1114,9 @@ test('fail-closed PID ownership blocks kill/overwrite on unknown or foreign PIDs
 test('applyPageScripts separates immutable bootstrap from short config script and retains latest config across reload', async () => {
   const fullExpr = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, palette: 'claude' });
   const hash = cdp.computeHash(cdp.readRuntimeBundle());
-  const cfg1 = cdp.buildConfigScriptExpression({ ...cdp.DEFAULT_CONFIG, palette: 'claude' }, hash);
-  const cfg2 = cdp.buildConfigScriptExpression({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian' }, hash);
-  assert.ok(cfg2.length < 2048, `Config script must stay short, got ${cfg2.length}`);
+  const cfg1 = cdp.buildConfigScriptExpression({ ...cdp.DEFAULT_CONFIG, palette: 'claude', pinnedToolbarPlugins: [] }, hash);
+  const cfg2 = cdp.buildConfigScriptExpression({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian', pinnedToolbarPlugins: [] }, hash);
+  assert.ok(cfg2.length < 3072, `Config script must stay short, got ${cfg2.length}`);
 
   let nextId = 1;
   const activeScripts = new Map();
@@ -1155,7 +1155,7 @@ test('applyPageScripts separates immutable bootstrap from short config script an
 
   const configCalls = cdpCalls.slice(callsBeforeConfigReload);
   const maxConfigPayload = Math.max(...configCalls.map((c) => c.sourceLen));
-  assert.ok(maxConfigPayload < 2048, `Expected zero ~1.4MB payload on config reload, max=${maxConfigPayload}`);
+  assert.ok(maxConfigPayload < 3072, `Expected zero ~1.4MB payload on config reload, max=${maxConfigPayload}`);
   assert.equal(activeScripts.size, 2);
 
   // Replay both remaining AddScriptToEvaluateOnNewDocument scripts in registration order on a fresh document (navigation simulation)
@@ -1522,7 +1522,7 @@ test('acquireLock with allowGracefulDuplicateExit keeps fail-closed unknown/fore
     assert.deepEqual(signalsOwned, []);
     assert.equal(fs.readFileSync(pidFile, 'utf8'), '9102');
 
-    // 4. Owned PID that exits during grace poll re-evaluates and acquires lock
+    // 4. Owned PID that exits during grace poll re-evaluates and acquires lock (explicit positive duplicateWaitMs)
     let pollChecks = 0;
     let exitedExitCalled = false;
     const exitedRes = injectMod.acquireLock({
@@ -1530,6 +1530,7 @@ test('acquireLock with allowGracefulDuplicateExit keeps fail-closed unknown/fore
       targetDir: lockDir,
       selfPid: 9104,
       allowGracefulDuplicateExit: true,
+      duplicateWaitMs: 500,
       skipExitHook: true,
       killFn: (p, sig) => {
         if (sig === 0) {
@@ -1555,6 +1556,33 @@ test('acquireLock with allowGracefulDuplicateExit keeps fail-closed unknown/fore
     assert.equal(exitedRes.acquired, true);
     assert.equal(exitedRes.replaced, true);
     assert.equal(fs.readFileSync(pidFile, 'utf8'), '9104');
+
+    // 5. Default duplicateWaitMs (0) skips blocking Atomics.wait loop when owned PID is alive
+    let defaultWaitChecks = 0;
+    const t0 = Date.now();
+    const immediateDupRes = injectMod.acquireLock({
+      pidFile,
+      targetDir: lockDir,
+      selfPid: 9105,
+      allowGracefulDuplicateExit: true,
+      skipExitHook: true,
+      killFn: (p, sig) => {
+        if (sig === 0) defaultWaitChecks++;
+      },
+      inspectFn: () => ({
+        cmd: `"${process.execPath}" "${path.join(lockDir, 'inject.js')}" --managed`,
+        args: null,
+        exePath: null,
+        cwd: null,
+      }),
+      exitFn: () => {
+        throw new Error('should not exit');
+      },
+    });
+    const elapsedMs = Date.now() - t0;
+    assert.deepEqual(immediateDupRes, { acquired: false, duplicate: true, pid: 9104 });
+    assert.equal(defaultWaitChecks, 2, 'Should only check alive once in resolveExistingWatchPidAction and once after guard');
+    assert.ok(elapsedMs < 200, `Expected non-blocking default duplicateWaitMs=0, took ${elapsedMs}ms`);
   } finally {
     fs.rmSync(lockDir, { recursive: true, force: true });
   }
@@ -1628,4 +1656,173 @@ test('listPages includes Swarm sidecar iframe targets, excludes unrelated iframe
   const injectExpr = cdp.buildInjectExpression();
   assert.ok(injectExpr.includes("location.protocol === 'plugin:'"), 'inject expression must guard CSS on sidecars');
   assert.ok(cdp.REMOVE_EXPRESSION.includes('delete globalThis.__agCsSidecarCore'), 'REMOVE_EXPRESSION cleans __agCsSidecarCore');
+});
+
+test('watcher __agClaudeStudioSetting binding rejects sub-frame, non-default, and unknown contexts for all actions', async () => {
+  const dir = stageTempRuntimeDir();
+  const hostCfg = path.join(dir, 'host-state.fixture');
+  fs.writeFileSync(hostCfg, JSON.stringify({ plugins: { 'agy-claude-studio': { enabled: true } } }));
+
+  const encodeWs = (str) => {
+    const payload = Buffer.from(str, 'utf8');
+    const header = payload.length < 126
+      ? Buffer.from([0x81, payload.length])
+      : Buffer.from([0x81, 126, (payload.length >> 8) & 0xff, payload.length & 0xff]);
+    return Buffer.concat([header, payload]);
+  };
+
+  let wsSocket = null;
+  const evalExprs = [];
+  const server = http.createServer((req, res) => {
+    if (req.url === '/json/list') {
+      const port = server.address().port;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([{
+        id: 'MAIN_PAGE',
+        type: 'page',
+        title: 'Antigravity',
+        url: 'https://127.0.0.1:9999/',
+        webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/MAIN_PAGE`,
+      }]));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  server.on('upgrade', (req, socket) => {
+    const accept = crypto
+      .createHash('sha1')
+      .update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+      .digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+      `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+    );
+    wsSocket = socket;
+    let buf = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (buf.length >= 2) {
+        let len = buf[1] & 0x7f;
+        let offset = 2;
+        if (len === 126) {
+          if (buf.length < 4) return;
+          len = buf.readUInt16BE(2);
+          offset = 4;
+        } else if (len === 127) {
+          if (buf.length < 10) return;
+          len = Number(buf.readBigUInt64BE(2));
+          offset = 10;
+        }
+        const masked = (buf[1] & 0x80) !== 0;
+        const maskLen = masked ? 4 : 0;
+        if (buf.length < offset + maskLen + len) return;
+        const payload = Buffer.from(buf.subarray(offset + maskLen, offset + maskLen + len));
+        if (masked) {
+          const mask = buf.subarray(offset, offset + 4);
+          for (let i = 0; i < len; i++) payload[i] ^= mask[i & 3];
+        }
+        buf = buf.subarray(offset + maskLen + len);
+        try {
+          const msg = JSON.parse(payload.toString('utf8'));
+          let result = {};
+          if (msg.method === 'Page.getFrameTree') {
+            result = { frameTree: { frame: { id: 'main-frame', url: 'https://127.0.0.1:9999/' } } };
+          } else if (msg.method === 'Page.addScriptToEvaluateOnNewDocument') {
+            result = { identifier: 's1' };
+          } else if (msg.method === 'Runtime.evaluate') {
+            evalExprs.push(msg.params?.expression || '');
+            result = { result: { type: 'object', value: { version: cdp.PLUGIN_VERSION, status: 'ok' } } };
+          }
+          socket.write(encodeWs(JSON.stringify({ id: msg.id, result })));
+        } catch {}
+      }
+    });
+  });
+
+  const prevPort = process.env.AG_CDP_PORT;
+  const prevHostCfg = process.env.AGY_CLAUDE_STUDIO_ANTIGRAVITY_CONFIG;
+  const prevStateDir = process.env.AGY_CLAUDE_STUDIO_STATE_DIR;
+  let controller = null;
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    process.env.AG_CDP_PORT = String(port);
+    process.env.AGY_CLAUDE_STUDIO_ANTIGRAVITY_CONFIG = hostCfg;
+    process.env.AGY_CLAUDE_STUDIO_STATE_DIR = dir;
+
+    const savedSettings = [];
+    const { startWatchController } = require(path.join(ROOT_DIR, 'src', 'watcher-core.js'));
+    controller = await startWatchController({
+      stateDir: dir,
+      antigravityConfigPath: hostCfg,
+      watchHostExit: false,
+      installWatchdog: false,
+      enableConsole: false,
+      logFile: null,
+      tickIntervalMs: 5000,
+      updateConfigSetting: (key, value) => {
+        savedSettings.push({ key, value });
+        return true;
+      },
+    });
+
+    await waitFor(() => controller.getAttachedCount() === 1 && wsSocket !== null, 5000);
+
+    // Register execution contexts: 1=top-level default, 2=sub-iframe default, 3=non-default world
+    wsSocket.write(encodeWs(JSON.stringify({
+      method: 'Runtime.executionContextCreated',
+      params: { context: { id: 1, auxData: { isDefault: true, frameId: 'main-frame' } } },
+    })));
+    wsSocket.write(encodeWs(JSON.stringify({
+      method: 'Runtime.executionContextCreated',
+      params: { context: { id: 2, auxData: { isDefault: true, frameId: 'child-frame' } } },
+    })));
+    wsSocket.write(encodeWs(JSON.stringify({
+      method: 'Runtime.executionContextCreated',
+      params: { context: { id: 3, auxData: { isDefault: false, frameId: 'main-frame' } } },
+    })));
+
+    const sendBinding = (executionContextId, body) => {
+      wsSocket.write(encodeWs(JSON.stringify({
+        method: 'Runtime.bindingCalled',
+        params: {
+          name: cdp.SETTING_BINDING,
+          payload: JSON.stringify(body),
+          executionContextId,
+        },
+      })));
+    };
+
+    // Untrusted sources must be rejected for ordinary settings and syncPeriodicElements
+    sendBinding(2, { key: 'receivePrerelease', value: true });
+    sendBinding(2, { action: 'syncPeriodicElements', requestId: 'untrusted-sync' });
+    sendBinding(3, { key: 'autoRelaunchWithCdp', value: true });
+    sendBinding(999, { key: 'pinnedToolbarPlugins', value: [] });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.deepEqual(savedSettings, [], 'sub-frame, non-default, and unknown contexts must not update settings');
+    assert.equal(
+      evalExprs.some((expr) => expr.includes('untrusted-sync')),
+      false,
+      'sub-frame must not trigger syncPeriodicElements'
+    );
+
+    // Trusted top-level document context succeeds
+    sendBinding(1, { key: 'receivePrerelease', value: true });
+    await waitFor(() => savedSettings.length === 1, 5000);
+    assert.deepEqual(savedSettings, [{ key: 'receivePrerelease', value: true }]);
+  } finally {
+    if (controller) await controller.stop({ removeFromPages: false });
+    if (wsSocket) wsSocket.destroy();
+    if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+    if (prevPort === undefined) delete process.env.AG_CDP_PORT;
+    else process.env.AG_CDP_PORT = prevPort;
+    if (prevHostCfg === undefined) delete process.env.AGY_CLAUDE_STUDIO_ANTIGRAVITY_CONFIG;
+    else process.env.AGY_CLAUDE_STUDIO_ANTIGRAVITY_CONFIG = prevHostCfg;
+    if (prevStateDir === undefined) delete process.env.AGY_CLAUDE_STUDIO_STATE_DIR;
+    else process.env.AGY_CLAUDE_STUDIO_STATE_DIR = prevStateDir;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

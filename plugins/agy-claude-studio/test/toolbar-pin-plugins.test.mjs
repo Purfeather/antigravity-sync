@@ -43,6 +43,11 @@ test('pinnedToolbarPlugins config sanitizer, validator, and plugin logo loader e
     pinnedToolbarPlugins: ['usage-monitor/panel/', 'swarm/swarm_board', 'bad'],
   });
   assert.deepEqual(sanitized.pinnedToolbarPlugins, ['usage-monitor/panel', 'swarm/swarm_board']);
+  assert.deepEqual(cdp.DEFAULT_CONFIG.pinnedToolbarPlugins, ['agy-claude-studio/studio', 'swarm/swarm_board']);
+  const defaultSanitized = cdp.sanitizeConfig(null);
+  assert.deepEqual(defaultSanitized.pinnedToolbarPlugins, ['agy-claude-studio/studio', 'swarm/swarm_board']);
+  assert.notEqual(defaultSanitized.pinnedToolbarPlugins, cdp.DEFAULT_CONFIG.pinnedToolbarPlugins);
+  assert.deepEqual(cdp.sanitizeConfig({ pinnedToolbarPlugins: [] }).pinnedToolbarPlugins, []);
 
   // Verify readPluginLogoDataUri & readPinnedPluginIcons with SVG, PNG, and path traversal rejection
   const tmpRoot = makeTempDir('agy-cs-pin-icons-');

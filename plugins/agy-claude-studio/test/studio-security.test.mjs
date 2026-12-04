@@ -479,3 +479,48 @@ test('spawnDetachedSafe preserves caller options.env while stripping Sidecar cre
   assert.equal(recorded.custom, 'kept-value');
   assert.deepEqual(recorded.sidecar, []);
 }));
+
+test('theme-change postMessage listener enforces parent source, origin allowlist, and payload shape', () => {
+  const html = fs.readFileSync(new URL('../sidecars/studio/index.html', import.meta.url), 'utf8');
+  const originFnMatch = html.match(/function isAllowedParentOrigin\(origin\) \{[\s\S]*?\n    \}/);
+  const themeListenerMatch = html.match(/window\.addEventListener\('message', \(ev\) => \{\s*if \(ev\.source !== window\.parent\)[\s\S]*?syncHostThemeAttr[\s\S]*?\n    \}\);/);
+  assert.ok(originFnMatch, 'isAllowedParentOrigin must exist');
+  assert.ok(themeListenerMatch, 'hardened theme-change listener must exist');
+
+  const listeners = [];
+  const syncCalls = [];
+  const parentWin = { id: 'parent' };
+  const otherWin = { id: 'other' };
+  const sandbox = {
+    window: {
+      parent: parentWin,
+      location: { origin: 'http://127.0.0.1:42000' },
+      addEventListener(type, cb) {
+        if (type === 'message') listeners.push(cb);
+      },
+    },
+    syncHostThemeAttr(bg) {
+      syncCalls.push(bg);
+    },
+  };
+  vm.runInNewContext(`${originFnMatch[0]}\n${themeListenerMatch[0]}`, sandbox);
+  assert.equal(listeners.length, 1);
+  const onMessage = listeners[0];
+
+  // Rejected cases
+  onMessage({ source: otherWin, origin: 'http://127.0.0.1:42000', data: { type: 'theme-change', payload: { cssVariables: { '--background': '#111111' } } } });
+  onMessage({ source: parentWin, origin: 'https://evil.example', data: { type: 'theme-change', payload: { cssVariables: { '--background': '#111111' } } } });
+  onMessage({ source: parentWin, origin: 'vscode-webview://host', data: { type: 'theme-change', payload: 'bad' } });
+  onMessage({ source: parentWin, origin: 'vscode-webview://host', data: { type: 'theme-change', payload: { cssVariables: { '--background': 123 } } } });
+  assert.deepEqual(syncCalls, []);
+
+  // Accepted cases
+  onMessage({ source: parentWin, origin: 'vscode-webview://host', data: { type: 'theme-change', payload: { cssVariables: { '--background': ' #141518 ' } } } });
+  onMessage({ source: parentWin, origin: 'null', data: { type: 'theme-change' } });
+  assert.deepEqual(syncCalls, ['#141518', undefined]);
+});
+
+test('notify test message avoids 0 Token marketing phrasing across languages', () => {
+  const mainSrc = fs.readFileSync(new URL('../sidecars/studio/main.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(mainSrc, /\b0\s*extra\s*tokens?\b|\b0[-\s]*Token\b|零\s*Token/i);
+});

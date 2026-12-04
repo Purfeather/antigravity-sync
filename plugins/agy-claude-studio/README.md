@@ -243,7 +243,7 @@ For **offline / manual installation**, download `Claude-Studio-v<version>-plugin
 - Confirm **`Claude Studio`** is enabled under **Customizations → Plugins**.
 
 <details>
-<summary><b>Manual Git Clone, Local Builds & Companion Scripts</b></summary>
+<summary><b>Manual Git Clone & Local Builds</b></summary>
 
 - **Manual Git Clone**:
   ```powershell
@@ -261,13 +261,6 @@ For **offline / manual installation**, download `Claude-Studio-v<version>-plugin
   # Or build the universal plugin ZIP alongside
   node scripts/build-installer.mjs --plugin-zip dist/Claude-Studio-plugin.zip
   ```
-
-- **Windows Companion Launcher Pack (with Gemini × Clawd Icon)**:
-  ```powershell
-  npm run build:release
-  powershell -NoProfile -ExecutionPolicy Bypass -File .\companion\setup-companion.ps1
-  ```
-  When the native plugin is already installed, the companion launcher script automatically yields and simply launches Antigravity with `--remote-debugging-port=0` and the custom icon.
 
 </details>
 
@@ -396,7 +389,6 @@ If you run Windows without TUN mode or a system-wide proxy and instead inject pr
 ```bash
 npm test                 # Run automated test suite (Node.js >= 22, zero dependencies)
 npm run build:installer  # Build Windows single-file x64 installer
-npm run build:release    # Build Windows companion launcher release pack
 ```
 
 <details>
@@ -423,11 +415,11 @@ agy-claude-studio/
 ├── locales/                                    # Bundled and on-demand language pack dictionaries
 ├── i18n-compat.json                            # Built-in translation protection rules for companion plugins
 ├── install.sh                                  # macOS / Linux one-line installer (plugin.zip + SHA256 verify)
-├── installer/ & companion/                     # Windows (C#) installer & companion scripts
+├── installer/                                  # Windows (C#) native plugin installer sources
 ├── scripts/                                    # Stop hook, changelog fetcher, Windows helper & build pipelines
 │   ├── notify-stop.mjs / fetch-agy-changelog.mjs # Stop hook runner & Antigravity changelog fetcher (auto-CN)
 │   ├── WindowsFileAction.cs                    # Native Windows file action helper (flicker-free Explorer selection & open)
-│   └── build-*.mjs                             # Windows installer, plugin ZIP, locale-pack & release build scripts
+│   └── build-*.mjs                             # Windows installer, plugin ZIP & locale-pack build scripts
 ├── test/                                       # node:test automated test suite
 └── assets/                                     # Icons, animated banners & UI screenshots
 ```

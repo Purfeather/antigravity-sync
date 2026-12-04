@@ -208,3 +208,176 @@ test('Orchestrator helpers map Gemini 4 elements and toggle cleanly between stan
   );
   assert.equal(offWithPlanner.targetOption.value, 1534);
 });
+
+test('v2.37.0 plan-locked upgrade group models from modelSorts/groups/clientModelConfigs stay non-selectable and surface lock metadata', () => {
+  // Real Antigravity v2.37.0 shape:
+  // - mp.modelOptions is filtered by lwa() -> only disabled:false options
+  // - mp.modelSorts / mp.groups (mwa) & userStatus.cascadeModelConfigData.clientModelConfigs keep disabled:true plan-locked options
+  const enabledOptions = [
+    { label: 'Gemini 4 Hydrogen (High)', value: 1525, disabled: false, tagTitle: 'New', tagDescription: 'For speed and efficiency', modelId: 'gemini-4-hydrogen-high' },
+    { label: 'Gemini 4 Hydrogen (Low)', value: 1527, disabled: false, tagTitle: 'New', tagDescription: 'For speed and efficiency', modelId: 'gemini-4-hydrogen-low' },
+    { label: 'Claude Sonnet 5.5 (Medium)', value: 1404, disabled: false, tagTitle: 'New', tagDescription: '', modelId: 'claude-sonnet-5-5-medium' },
+    // Upsell-marked model mixed into modelOptions must stay non-selectable and surface in lockedFamilies
+    { label: 'Gemini 4 Lithium (High)', value: 0, kind: 'upsell', tagTitle: 'AI Ultra', tagDescription: 'Available on AI Ultra', modelId: 'gemini-4-lithium-high' },
+    // Ordinary non-upsell disabled item without tagTitle must stay non-selectable and NOT be mislabeled as plan-locked
+    { label: 'Internal Deprecated Model', value: 8888, disabled: true, tagTitle: '', tagDescription: '', modelId: 'internal-deprecated' },
+  ];
+  const lockedNeon = {
+    label: 'Gemini 4 Neon (High)',
+    value: 1532,
+    disabled: true,
+    tagTitle: 'AI Pro',
+    tagDescription: 'Available on AI Pro',
+    modelId: 'gemini-4-neon-high',
+  };
+  const lockedArgon = {
+    label: 'Gemini 4 Argon (High)',
+    value: 1417,
+    disabled: true,
+    tagTitle: 'AI Pro',
+    tagDescription: 'Available on AI Pro',
+    modelId: 'gemini-4-argon-high',
+  };
+  const lockedOpus = {
+    label: 'Claude Opus 5.5 (High)',
+    value: 1402,
+    disabled: true,
+    tagTitle: 'AI Ultra',
+    tagDescription: 'Available on AI Ultra',
+    modelId: 'claude-opus-5-5-high',
+  };
+  // Group-level upgrade marker item (no tagTitle on item, marked at group level)
+  const groupLockedBeryllium = {
+    label: 'Gemini 4 Beryllium (High)',
+    value: 1610,
+    disabled: true,
+    tagTitle: '',
+    tagDescription: 'Upgrade to AI Ultra',
+    modelId: 'gemini-4-beryllium-high',
+  };
+  // Aliased label sharing stable modelId with already-available Gemini 4 Hydrogen (High)
+  const aliasedHydrogen = {
+    label: 'Hydrogen Legacy Alias (High)',
+    value: 1525,
+    disabled: true,
+    tagTitle: 'AI Pro',
+    tagDescription: 'Available on AI Pro',
+    modelId: 'gemini-4-hydrogen-high',
+  };
+  const disabledCustom = { label: 'My Local Custom', value: 9999, disabled: true, isCustom: true, tagTitle: 'Custom', modelId: 'custom-1' };
+  const disabledOrch = { label: 'Orchestrator (Neon)', value: 1537, disabled: true, tagTitle: 'AI Pro', modelId: 'gemini-pro-orchestrator-neon' };
+
+  const fiberProps = {
+    modelOptions: enabledOptions,
+    selectedModel: enabledOptions[0],
+    groups: [
+      {
+        groupName: 'Recommended',
+        options: [enabledOptions[0], lockedNeon, lockedArgon, lockedOpus, aliasedHydrogen, disabledCustom, disabledOrch],
+      },
+      {
+        groupName: 'Upgrade for access',
+        isUpgrade: true,
+        options: [groupLockedBeryllium],
+      },
+    ],
+    modelSorts: [
+      {
+        name: 'Recommended',
+        groups: [{ groupName: '', options: [enabledOptions[0], lockedNeon, lockedArgon, lockedOpus] }],
+      },
+    ],
+    userStatus: {
+      cascadeModelConfigData: {
+        clientModelConfigs: [enabledOptions[0], lockedNeon, lockedArgon, lockedOpus],
+      },
+      userTier: {
+        id: 'free-tier',
+        name: 'Antigravity Starter Quota',
+        upgradeSubscriptionUri: 'https://antigravity.google/g1-upgrade',
+      },
+    },
+  };
+
+  const collected = periodicCore.collectPlanLockedOptions(fiberProps);
+  assert.deepEqual(
+    collected.map((o) => o.modelId),
+    ['gemini-4-neon-high', 'gemini-4-argon-high', 'claude-opus-5-5-high', 'gemini-4-beryllium-high', 'gemini-4-lithium-high'],
+    'collectPlanLockedOptions must include tagTitle/upsell/upgrade-group items, deduplicate by modelId against available options, and exclude custom, orchestrator, and ordinary disabled items'
+  );
+
+  const grouped = periodicCore.groupModelOptions(fiberProps.modelOptions, fiberProps.selectedModel, collected);
+  // Selectable families contain ONLY enabled non-upgrade models
+  assert.deepEqual(
+    grouped.families.map((f) => f.baseName),
+    ['Gemini 4 Hydrogen', 'Claude Sonnet 5.5']
+  );
+  // Locked families expose plan-locked & upsell models separately with variants: [] and exclude ordinary disabled / aliased available modelId
+  assert.deepEqual(
+    grouped.lockedFamilies.map((f) => [f.baseName, f.tagTitle, f.isPlanLocked, f.variants.length]),
+    [
+      ['Gemini 4 Lithium', 'AI Ultra', true, 0],
+      ['Gemini 4 Neon', 'AI Pro', true, 0],
+      ['Gemini 4 Argon', 'AI Pro', true, 0],
+      ['Claude Opus 5.5', 'AI Ultra', true, 0],
+      ['Gemini 4 Beryllium', '', true, 0],
+    ]
+  );
+  assert.equal(
+    grouped.lockedFamilies.some((f) => f.baseName === 'Internal Deprecated Model' || f.baseName === 'Hydrogen Legacy Alias'),
+    false,
+    'Ordinary non-upsell disabled models and aliased available modelIds must not appear in lockedFamilies'
+  );
+  for (const lf of grouped.lockedFamilies) {
+    assert.equal(periodicCore.pickPreferredVariant(lf, 'high'), null);
+  }
+  // findLiveSelectableOption verifies live selectability and returns live object identity
+  const liveCopy = { ...enabledOptions[0], tagDescription: 'Fresh live metadata' };
+  assert.equal(periodicCore.findLiveSelectableOption([liveCopy], enabledOptions[0]), liveCopy);
+  assert.equal(
+    periodicCore.findLiveSelectableOption([{ ...enabledOptions[0], disabled: true }], enabledOptions[0]),
+    null,
+    'findLiveSelectableOption must reject option that became disabled mid-session'
+  );
+  assert.equal(
+    periodicCore.findLiveSelectableOption([enabledOptions[2]], enabledOptions[0]),
+    null,
+    'findLiveSelectableOption must reject option removed mid-session'
+  );
+  // Gemini 4 Neon & Argon tiles (which have paid:false in static specs) must be marked subscription-locked from host v2.37.0 data!
+  for (const sym of ['Ne', 'Ar']) {
+    const tile = grouped.tiles.find((t) => t.symbol === sym);
+    assert.equal(tile.isAvailableInHost, false);
+    assert.equal(tile.isDisabledInHost, true);
+    assert.equal(tile.isSubscriptionLocked, true);
+    assert.equal(tile.disabledInfo.tagTitle, 'AI Pro');
+    assert.equal(tile.disabledInfo.tagDescription, 'Available on AI Pro');
+  }
+  // Search/tab filtering works cleanly on lockedFamilies too
+  assert.deepEqual(
+    periodicCore.filterModelFamilies(grouped.lockedFamilies, 'claude', '').map((f) => f.baseName),
+    ['Claude Opus 5.5']
+  );
+  assert.deepEqual(
+    periodicCore.filterModelFamilies(grouped.lockedFamilies, 'all', 'ultra').map((f) => f.baseName),
+    ['Gemini 4 Lithium', 'Claude Opus 5.5', 'Gemini 4 Beryllium']
+  );
+});
+
+test('v2.37.0 sidebar conversation drag-into-composer highlight CSS aligns to Tier-1 rounded box without :has()', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const css = fs.readFileSync(path.join(root, 'src', 'style.css'), 'utf8');
+  const ruleMatch = css.match(
+    /html\[data-ag-cs-style\]\[data-ag-cs-composer="on"\]\s+\.surface-composer-card\s*>\s*\[data-testid="input-card-drag-highlight"\]\s*\{([^}]*)\}/
+  );
+  assert.ok(ruleMatch, 'style.css must align [data-testid="input-card-drag-highlight"] under restyled .surface-composer-card');
+  assert.match(ruleMatch[1], /border-radius:\s*14px\s*!important/);
+  assert.match(
+    ruleMatch[1],
+    /bottom:\s*calc\(var\(--ag-cs-composer-footer-h,\s*28px\)\s*\+\s*var\(--ag-cs-composer-gap,\s*6px\)\)\s*!important/
+  );
+  assert.equal(ruleMatch[0].includes(':has('), false, 'drag highlight rule must not use :has()');
+});

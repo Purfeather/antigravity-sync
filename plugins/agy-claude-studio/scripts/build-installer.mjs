@@ -43,6 +43,7 @@ const PLUGIN_SRC_FILES = [
   'scripts-core.js',
   'periodic-sync.js',
   'i18n-sync.js',
+  'ai-translate-core.js',
 ];
 
 const PLUGIN_RUNTIME_SUBDIRS = [
@@ -85,11 +86,11 @@ function findCsc() {
 }
 
 function resolveGeminiIconBuffer() {
-  const companionIco = path.join(ROOT_DIR, 'companion', 'agy-gemini-clawd.ico');
-  if (fs.existsSync(companionIco)) {
-    const buf = fs.readFileSync(companionIco);
+  const assetIco = path.join(ROOT_DIR, 'assets', 'agy-gemini-clawd.ico');
+  if (fs.existsSync(assetIco)) {
+    const buf = fs.readFileSync(assetIco);
     if (buf.length > 64) {
-      return { buffer: buf, source: companionIco };
+      return { buffer: buf, source: assetIco };
     }
   }
   return { buffer: buildMultiResIco(), source: 'generated-crab-ico' };

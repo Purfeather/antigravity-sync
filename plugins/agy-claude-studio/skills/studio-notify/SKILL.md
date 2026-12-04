@@ -1,12 +1,12 @@
 ---
 name: studio-notify
 description: >-
-  Claude Studio 0-Token 手机推送配置与排障向导。当用户想配置任务完成手机提醒（Server酱微信、Bark iOS、ntfy、飞书、钉钉、企业微信、Telegram、Webhook），或排查「为什么没收到手机推送」「开启 Server酱 28KB 全文 Markdown 推送」时触发。
+  Claude Studio 本地手机推送配置与排障向导。当用户想配置任务完成手机提醒（Server酱微信、Bark iOS、ntfy、飞书、钉钉、企业微信、Telegram、Webhook），或排查「为什么没收到手机推送」「开启 Server酱 28KB 全文 Markdown 推送」时触发。
 ---
 
 # Claude Studio 手机推送配置与排障向导 (`studio-notify`)
 
-指导用户安全配置或排查 `Claude Studio` 的 **0-Token `Stop` Hook 手机推送**（任务结束时自动将摘要或全文推送到手机，完全不消耗模型 Token）。
+指导用户安全配置或排查 `Claude Studio` 的 **本地 `Stop` Hook 手机推送**（任务结束时由本地脚本自动将摘要或全文推送到手机，不向模型发送额外上下文）。
 
 ## 安全铁律
 
@@ -39,4 +39,4 @@ description: >-
    - 本轮任务耗时是否小于 `minDurationSec`（默认 `180s` / 3 分钟）？
    - 是否开启了 `onlyFullyIdle` 而此时仍有子代理或后台任务在运行？
    - 是否为用户手动点击停止（命中 `skipUserCanceled`）或处于 `cooldownSec`（默认 20s）冷却窗口内？
-4. 查看 `PLUGIN_DATA/notify-state.json` 中的最近一次投递状态，或直接触发一次测试推送定位 HTTP 状态码与接口返回信息，给出明确修复建议。
+4. 查看 `PLUGIN_DATA/notify-state.json` 中的最近一次投递状态，或直接触发一次测试推送定位 HTTP 状态码与接口返回信息，给出明确修复建议。若推送 Telegram / 海外 Webhook 在 Windows 非 TUN 环境下超时，提示补齐 `HTTP_PROXY`、`HTTPS_PROXY`、`NODE_USE_ENV_PROXY=1` 与 `NO_PROXY=localhost,127.0.0.1,::1`（或开启 TUN 模式）。

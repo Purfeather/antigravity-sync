@@ -5,7 +5,7 @@
 //   and host shutdown (LS /healthz unreachable or parent exit -> immediate clean exit with zero orphans).
 const fs = require('fs');
 const path = require('path');
-const { STATE_DIR: CDP_STATE_DIR, isAntigravityCliHost, createWatcherEnabledReader, resolveHostPluginConfigPath } = require('../src/cdp');
+const { STATE_DIR: CDP_STATE_DIR, parseJsonText, isAntigravityCliHost, createWatcherEnabledReader, resolveHostPluginConfigPath } = require('../src/cdp');
 const {
   isBrokenPipeError,
   isPidAlive,
@@ -35,7 +35,7 @@ const DEFAULT_MCP_VERSION = '2025-03-26';
 function readPluginManifest() {
   try {
     if (fs.existsSync(PLUGIN_MANIFEST_PATH)) {
-      return JSON.parse(fs.readFileSync(PLUGIN_MANIFEST_PATH, 'utf8'));
+      return parseJsonText(fs.readFileSync(PLUGIN_MANIFEST_PATH, 'utf8'));
     }
   } catch {}
   return null;
@@ -610,6 +610,7 @@ function startMcpPluginHost() {
 }
 
 if (require.main === module) {
+  require('../src/cdp').prepareBackgroundProcess({ createDir: false });
   startMcpPluginHost();
 }
 

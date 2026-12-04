@@ -3,8 +3,8 @@
   "lang": "ja",
   "label": "日本語",
   "bundled": false,
-  "agyVersion": "2.36.0",
-  "updatedAt": "2026-12-01",
+  "agyVersion": "2.38.0",
+  "updatedAt": "2026-12-04",
   "cjkLatinSpacing": false,
   "units": {
     "singleMin": "分",
@@ -249,13 +249,28 @@
     "Thinking...": "思考中…",
     "Copy thinking": "思考プロセスをコピー",
     "Running": "実行中",
+    "Running...": "実行中…",
+    "Running (Dev only)": "実行中（開発のみ）",
+    "Running processes are killed. This cannot be undone.": "実行中のプロセスは強制終了されます。この操作は元に戻せません。",
     "Working": "作業中",
     "Working...": "作業中…",
+    "Worked": "作業完了",
     "Analyzing": "分析中",
     "Analyzed": "分析完了",
     "Analyzed content": "コンテンツを分析",
     "Editing": "編集中",
+    "Editing file": "ファイルを編集中",
+    "Editing files": "ファイルを編集中",
+    "Editing artifact": "アーティファクトを編集中",
+    "Editing artifacts": "アーティファクトを編集中",
     "Edited": "編集完了",
+    "Edited file": "ファイルを編集",
+    "Edited files": "ファイルを編集",
+    "Edited artifact": "アーティファクトを編集",
+    "Edited artifacts": "アーティファクトを編集",
+    "Reading": "読み込み中",
+    "Reading page": "ページを読み込み中",
+    "Reading Browser Page in Browser": "ブラウザでページを読み込み中",
     "Created": "作成完了",
     "Created outline": "アウトラインを作成",
     "Deleted": "削除済み",
@@ -263,9 +278,15 @@
     "Searched web": "Web を検索",
     "Searched files": "ファイルを検索",
     "Searched for files": "ファイルを検索",
+    "Searching older messages": "以前のメッセージを検索中",
     "Scrolled": "スクロール済み",
     "Clicked": "クリック済み",
+    "Exploring": "探索中",
     "Explored": "探索完了",
+    "Explored file": "ファイルを探索",
+    "Explored files": "ファイルを探索",
+    "Explored artifact": "アーティファクトを探索",
+    "Explored artifacts": "アーティファクトを探索",
     "Tested": "テスト済み",
     "Viewed": "表示・確認済み",
     "Opened browser": "ブラウザを起動",
@@ -274,7 +295,10 @@
     "Checked command status": "コマンド状態を確認",
     "Ran": "実行",
     "Ran command": "コマンドを実行",
+    "Ran commands": "コマンドを実行",
     "Running command": "コマンドを実行中",
+    "Waiting for your approval": "承認待ち",
+    "Model unavailable, retrying": "モデル利用不可、再試行中",
     "Starting": "開始中",
     "Stopped": "停止済み",
     "Completed": "完了",
@@ -1032,6 +1056,14 @@
     "Context": "コンテキスト",
     "Context usage": "コンテキスト使用量",
     "Context window": "コンテキストウィンドウ",
+    "Context Window": "コンテキストウィンドウ",
+    "Context and quota indicator": "コンテキストとクォータ表示",
+    "Show how full the context window is next to the send button. Click it for a breakdown and to see your model quota.": "送信ボタンの横にコンテキスト使用率を表示します。クリックで内訳とモデルクォータを確認できます。",
+    "Instructions and tools": "指示とツール",
+    "Compacted since the last response; counts update after the next one.": "前回の応答後に圧縮されました。次の応答後にカウントが更新されます。",
+    "Hide snow": "雪を隠す",
+    "Hide Seasonal Touches": "季節の演出を非表示",
+    "Seasonal Touches": "季節の演出",
     "Number of responses": "応答数",
     "Trigger multiple response variants from the same prompt.": "同じプロンプトから複数の応答案を生成します。",
     "Tip: Complex tasks get better results with multiple responses.": "ヒント：複雑なタスクは複数応答で精度が向上します。",
@@ -2120,7 +2152,34 @@
     "Plugin:": "プラグイン：",
     "Unlock the power of agent swarms.": "エージェントスウォームの力を解き放ちます。",
     "Error ID:": "エラー ID：",
-    "Individual quota reached. Please upgrade your subscription to increase your limits.": "個人クォータの上限に達しました。上限を引き上げるにはサブスクリプションをアップグレードしてください。"
+    "Individual quota reached. Please upgrade your subscription to increase your limits.": "個人クォータの上限に達しました。上限を引き上げるにはサブスクリプションをアップグレードしてください。",
+    "Not available on your plan": "現在のプランでは利用できません",
+    "Upgrade for access": "アップグレードして利用",
+    "Upgrade to AI Ultra": "AI Ultra にアップグレード",
+    "Upgrade to AI Pro": "AI Pro にアップグレード",
+    "Higher limits on AI Pro": "AI Pro でより高い上限を利用",
+    "Higher limits on AI Ultra": "AI Ultra でより高い上限を利用",
+    "Start paid Pro for Argon & Neon": "有料 Pro を開始して Argon & Neon を利用",
+    "Upgrade for highest rate limits": "アップグレードして最高レート上限を利用",
+    "Starter Quota": "スタータークォータ",
+    "Antigravity Starter Quota": "Antigravity スタータークォータ",
+    "View plans": "プランを見る",
+    "Your quota for this model is running low.": "このモデルの残りのクォータが少なくなっています。",
+    "Daily limit": "日次上限",
+    "Weekly limit": "週間上限",
+    "Daily conversation limit reached": "1日の会話数上限に達しました",
+    "Conversation limit reached": "会話数の上限に達しました",
+    "Thinking effort": "思考の深さ",
+    "Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use.": "モデルが応答前に推論へ割く時間とクォータを調整します。強度を上げると難問の精度が向上しますが、応答が遅くなりクォータ消費も増えます。",
+    "Applies to messages sent after this turn": "このターン以降に送信されるメッセージに適用",
+    "Default (Gemini Pro)": "デフォルト（Gemini Pro）",
+    "Offloads routine steps to a faster executor. Same quality, fewer tokens used.": "定型ステップを高速な実行モデルへ振り分け、品質を保ちつつトークン消費を抑えます。",
+    "Drop to add to group": "ドロップしてグループに追加",
+    "Upload to Agent": "エージェントへアップロード",
+    "No pinned conversations": "ピン留めされた会話はありません",
+    "Moved conversation up": "会話を上に移動しました",
+    "Moved conversation down": "会話を下に移動しました",
+    "Resolving link…": "リンクを解決中…"
   },
   "rules": [
     [
@@ -2159,6 +2218,11 @@
       "$1 件の内訳を表示"
     ],
     [
+      "^Worked for (.+?) · (.+)$",
+      "",
+      "$D1 作業 · $2"
+    ],
+    [
       "^Worked for (.+)$",
       "",
       "$D1 作業"
@@ -2169,14 +2233,104 @@
       "$D1 思考"
     ],
     [
+      "^Thinking for (.+?)…$",
+      "",
+      "$D1 思考中…"
+    ],
+    [
       "^Thinking for (.+)$",
       "",
       "$D1 思考中"
     ],
     [
+      "^Thinking \\((.+?)\\)…$",
+      "",
+      "思考中（$D1）…"
+    ],
+    [
       "^Ran for (.+)$",
       "",
       "$D1 実行"
+    ],
+    [
+      "^Running for (.+)$",
+      "",
+      "$D1 実行中"
+    ],
+    [
+      "^Compacting · (.+)$",
+      "",
+      "会話を圧縮中 · $D1"
+    ],
+    [
+      "^Model unavailable, retrying in (\\d+s) \\(attempt (\\d+)/(\\d+)\\)$",
+      "",
+      "モデル利用不可、$D1後に再試行（$2/$3回目）"
+    ],
+    [
+      "^Model unavailable, retrying in (\\d+s)$",
+      "",
+      "モデル利用不可、$D1後に再試行"
+    ],
+    [
+      "^Model unavailable, retrying \\(attempt (\\d+)/(\\d+)\\)$",
+      "",
+      "モデル利用不可、再試行中（$1/$2回目）"
+    ],
+    [
+      "^Waiting for (\\d+) timers?$",
+      "",
+      "$1 件のタイマーを待機中"
+    ],
+    [
+      "^Waiting for command completion \\(up to (\\d+) seconds?\\)$",
+      "",
+      "コマンドの完了を待機中（最大 $1 秒）"
+    ],
+    [
+      "^(Explored(?: (?:files?|artifacts?))?), (ran commands?), (edited(?: (?:files?|artifacts?))?)$",
+      "",
+      "$T1・$T2・$T3"
+    ],
+    [
+      "^(Explored(?: (?:files?|artifacts?))?|Ran commands?), (ran commands?|edited(?: (?:files?|artifacts?))?)$",
+      "",
+      "$T1・$T2"
+    ],
+    [
+      "^Running “(.+)” now$",
+      "",
+      "「$1」を今すぐ実行中"
+    ],
+    [
+      "^Running (?!\\()(?!.*\\.\\s)((?:.+[^.])|[^.]|.*\\.\\.\\.)$",
+      "",
+      "$1 を実行中"
+    ],
+    [
+      "^Editing (?!.*\\.\\s)((?:.+[^.])|[^.]|.*\\.\\.\\.)$",
+      "",
+      "$1 を編集中"
+    ],
+    [
+      "^Reading (?!.*\\.\\s)((?:.+[^.])|[^.]|.*\\.\\.\\.)$",
+      "",
+      "$1 を読み込み中"
+    ],
+    [
+      "^Listing (?!.*\\.\\s)((?:.+[^.])|[^.]|.*\\.\\.\\.)$",
+      "",
+      "$1 を一覧取得中"
+    ],
+    [
+      "^Searching as (.+)$",
+      "",
+      "$1 として検索中"
+    ],
+    [
+      "^Searching (?!.*\\.\\s)((?:.+[^.])|[^.]|.*\\.\\.\\.)$",
+      "",
+      "$1 を検索中"
     ],
     [
       "^(.+) ago$",
@@ -2197,6 +2351,36 @@
       "^Select model, current: (.+?)\\. Applies to /btw and messages sent after this turn\\.?$",
       "",
       "モデルを選択（現在: $1 · /btw およびこのターン以降のメッセージに適用）"
+    ],
+    [
+      "^Select model, current: (.+?)\\. Applies to messages sent after this turn\\.?$",
+      "",
+      "モデルを選択（現在: $1 · このターン以降のメッセージに適用）"
+    ],
+    [
+      "^Context window about (\\d+)% full, compacted since the last response$",
+      "",
+      "コンテキスト使用率 約 $1%（前回の応答後に圧縮済み）"
+    ],
+    [
+      "^Context window (\\d+)% full$",
+      "",
+      "コンテキスト使用率 $1%"
+    ],
+    [
+      "^(\\d+)% of the context window used$",
+      "",
+      "コンテキストウィンドウの $1% を使用中"
+    ],
+    [
+      "^(\\d+)% used$",
+      "",
+      "$1% 使用中"
+    ],
+    [
+      "^([0-9.,]+[KMBkmb]?) of ([0-9.,]+[KMBkmb]?) tokens$",
+      "",
+      "$1 / $2 トークン"
     ],
     [
       "^Select model, current: (.+)$",
@@ -2817,6 +3001,21 @@
       "^Individual quota reached\\. Please upgrade your subscription to increase your limits\\. Resets in (.+)\\.$",
       "",
       "個人クォータの上限に達しました。上限を引き上げるにはサブスクリプションをアップグレードしてください。$D1後にリセットされます。"
+    ],
+    [
+      "^(\\d+(?:\\.\\d+)?)%\\s+left$",
+      "",
+      "残り $1%"
+    ],
+    [
+      "^(\\d+[smhd])\\s+limit$",
+      "",
+      "$D1上限"
+    ],
+    [
+      "^Your plan's baseline quota will refresh on (.+?)\\. To continue using this model now, enable AI Credit overages\\.$",
+      "",
+      "現在のプランの基本クォータは $1 にリセットされます。今すぐこのモデルを引き続き使用するには、AI クレジットの超過利用を有効にしてください。"
     ]
   ],
   "timeRules": [
@@ -2892,6 +3091,20 @@
       "Open this pane from a conversation to see its swarm. Swarms started there appear here automatically; start one with /swarm.",
       {
         "Open this pane from a conversation to see its swarm. Swarms started there appear here automatically; start one with": "会話からこのペインを開くとスウォームを確認できます。開始されたスウォームは自動的に表示されます。開始するには："
+      }
+    ],
+    [
+      "Hold Shift to add to Agent",
+      {
+        "Hold": "",
+        "to add to Agent": "を押しながらエージェントに追加"
+      }
+    ],
+    [
+      "Hold Shift to upload",
+      {
+        "Hold": "",
+        "to upload": "を押しながらアップロード"
       }
     ]
   ]

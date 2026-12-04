@@ -1,0 +1,440 @@
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.__agCsStreamStepsCore = factory();
+})(typeof globalThis !== 'undefined' ? globalThis : window, function () {
+  const META_HIDDEN_TOOLS = new Set([
+    'update_focus',
+    'update_steps',
+    'set_focus',
+    'todo_list',
+  ]);
+
+  const NON_TOOL_CASES = new Set([
+    'thinking',
+    'plannerResponse',
+    'userInput',
+    'systemMessage',
+    'errorMessage',
+    'checkpoint',
+    'ephemeralMessage',
+    'taskBoundary',
+    'notifyUser',
+    'conversationHistory',
+  ]);
+
+  const TERMINAL_TOOLS = new Set([
+    'run_command',
+    'manage_task',
+    'command_status',
+    'send_command_input',
+    'terminal_command',
+  ]);
+
+  const TERMINAL_CASES = new Set([
+    'runCommand',
+    'commandStatus',
+    'sendCommandInput',
+  ]);
+
+  const EDIT_TOOLS = new Set([
+    'edit_file',
+    'write_file',
+    'replace_file_content',
+    'multi_replace_file_content',
+    'write_to_file',
+    'delete_file',
+  ]);
+
+  const EDIT_CASES = new Set([
+    'writeToFile',
+    'replaceFileContent',
+    'multiReplaceFileContent',
+  ]);
+
+  const SEARCH_TOOLS = new Set([
+    'grep_search',
+    'find_by_name',
+    'list_dir',
+    'search_web',
+    'search_marketplace',
+    'read_url_content',
+    'list_plugin_accounts',
+  ]);
+
+  const SEARCH_CASES = new Set([
+    'grepSearch',
+    'findByName',
+    'listDir',
+    'searchWeb',
+    'readUrlContent',
+  ]);
+
+  const FILE_TOOLS = new Set([
+    'read_file',
+    'view_file',
+    'view_file_outline',
+    'view_code_item',
+  ]);
+
+  const FILE_CASES = new Set([
+    'viewFile',
+    'viewFileOutline',
+    'viewCodeItem',
+  ]);
+
+  const MCP_TOOLS = new Set([
+    'list_resources',
+    'read_resource',
+  ]);
+
+  const MCP_CASES = new Set([
+    'mcpTool',
+    'readResource',
+    'listResources',
+  ]);
+
+  const AGENT_TOOLS = new Set([
+    'invoke_subagent',
+    'manage_subagents',
+    'define_subagent',
+    'send_message',
+    'swarm',
+    'post_message',
+    'read_board',
+    'swarm_wait',
+    'run_workflow',
+    'schedule',
+    'ask_question',
+  ]);
+
+  const AGENT_CASES = new Set([
+    'browserSubagent',
+    'subagent',
+  ]);
+
+  const BUILTIN_TOOLS = new Set([
+    ...META_HIDDEN_TOOLS,
+    ...TERMINAL_TOOLS,
+    ...EDIT_TOOLS,
+    ...SEARCH_TOOLS,
+    ...FILE_TOOLS,
+    ...AGENT_TOOLS,
+  ]);
+
+  const SKILL_PATH_RE = /(?:^|[\\/\s"'`(:])(?:SKILL\.md|skills[\\/][^\\/\s"'`]+)(?:#|$|[\s"'`),:])/i;
+
+  function resolveLang(lang) {
+    if (lang === 'zh-TW' || lang === 'yue' || lang === 'en' || lang === 'ja') return lang;
+    return 'zh-CN';
+  }
+
+  function extractStepRenderInfo(step) {
+    const val = step && step.step && step.step.value;
+    if (!val || typeof val !== 'object') return null;
+    const sri = val.result && val.result.stepRenderInfo;
+    return sri && typeof sri === 'object' ? sri : null;
+  }
+
+  function extractStepToolName(step) {
+    const tn = step && step.metadata && step.metadata.toolCall && step.metadata.toolCall.name;
+    return typeof tn === 'string' ? tn.trim() : '';
+  }
+
+  function isHiddenMetaStep(step) {
+    if (!step || typeof step !== 'object') return false;
+    const c = step.step && step.step.case;
+    if (c !== 'generic') return false;
+    const sri = extractStepRenderInfo(step);
+    if (sri && sri.hidden === true) return true;
+    const tn = extractStepToolName(step);
+    return Boolean(tn && META_HIDDEN_TOOLS.has(tn));
+  }
+
+  function isVisibleToolStep(step) {
+    if (!step || typeof step !== 'object') return false;
+    const c = step.step && step.step.case;
+    if (!c) return false;
+    if (c === 'generic') return !isHiddenMetaStep(step);
+    return !NON_TOOL_CASES.has(c);
+  }
+
+  function looksLikeSkillReference(str) {
+    return typeof str === 'string' && str.length > 0 && SKILL_PATH_RE.test(str);
+  }
+
+  function classifyToolGroupText(text) {
+    const t = typeof text === 'string' ? text.trim() : '';
+    if (!t) return 'group';
+    if (/^(?:Thinking|Thought|思考)/i.test(t)) return 'thought';
+    const hasRun = /\b(?:ran|running)\s+command|\bcommand|已运行|正在运行|运行了|执行了|正在执行|已執行|正在執行|執行了|コマンドを実行/i.test(t);
+    const hasEdit = /\b(?:edited|editing|created|wrote)\b|已编辑|编辑了|已创建|创建了|已編輯|編輯了|編集/i.test(t);
+    const hasExplore = /\b(?:explored|analyzed|viewed|read|reading|searched|searching|listed|listing)\b|已探索|探索了|已分析|已读取|已讀取|已查看|查看了|已搜索|搜索了|已搜尋|搜尋了|探索/i.test(t);
+    const kindCount = (hasRun ? 1 : 0) + (hasEdit ? 1 : 0) + (hasExplore ? 1 : 0);
+    if (kindCount === 1) {
+      if (hasRun) return 'terminal';
+      if (hasEdit) return 'edit';
+      return 'file';
+    }
+    return 'group';
+  }
+
+  function classifyStepAction(info) {
+    const opts = info && typeof info === 'object' ? info : {};
+    const testId = typeof opts.testId === 'string' ? opts.testId : '';
+    const text = typeof opts.text === 'string' ? opts.text.trim() : '';
+
+    if (testId === 'thinking-collapsible-trigger') return 'thought';
+    if (testId === 'tool-group-collapsible') return classifyToolGroupText(text);
+
+    const step = opts.step && typeof opts.step === 'object' ? opts.step : null;
+    const stepCase = typeof opts.stepCase === 'string'
+      ? opts.stepCase
+      : (step && step.step && typeof step.step.case === 'string' ? step.step.case : '');
+    const toolName = typeof opts.toolName === 'string'
+      ? opts.toolName.trim()
+      : extractStepToolName(step);
+    const toolSource = opts.toolSource !== undefined
+      ? opts.toolSource
+      : (step && step.metadata ? step.metadata.toolSource : undefined);
+    const sri = extractStepRenderInfo(step);
+    const icon = typeof opts.icon === 'string'
+      ? opts.icon
+      : (sri && typeof sri.icon === 'string' ? sri.icon : '');
+    const aggregationKey = typeof opts.aggregationKey === 'string'
+      ? opts.aggregationKey
+      : (sri && typeof sri.aggregationKey === 'string' ? sri.aggregationKey : '');
+    const argsJson = typeof opts.argsJson === 'string'
+      ? opts.argsJson
+      : (step && step.metadata && step.metadata.toolCall && typeof step.metadata.toolCall.argumentsJson === 'string'
+        ? step.metadata.toolCall.argumentsJson
+        : '');
+    const sriTitle = sri && typeof sri.title === 'string' ? sri.title : '';
+
+    if (stepCase === 'thinking') return 'thought';
+    if (NON_TOOL_CASES.has(stepCase)) {
+      return null;
+    }
+
+    // 1. Skill reads take priority over generic file reads
+    const isFileLike =
+      FILE_TOOLS.has(toolName) ||
+      FILE_CASES.has(stepCase) ||
+      icon === 'description' ||
+      aggregationKey === 'files' ||
+      (!toolName && !stepCase);
+    if (
+      (toolName && /(?:^|_)skill(?:s)?(?:$|_)/i.test(toolName)) ||
+      (isFileLike && (looksLikeSkillReference(text) || looksLikeSkillReference(argsJson) || looksLikeSkillReference(sriTitle)))
+    ) {
+      return 'skill';
+    }
+
+    // 2. MCP tool calls & resource reads
+    if (
+      (toolName && (toolName.startsWith('mcp_') || MCP_TOOLS.has(toolName))) ||
+      MCP_CASES.has(stepCase) ||
+      (typeof toolSource === 'number' && toolSource >= 2 && toolName && !BUILTIN_TOOLS.has(toolName))
+    ) {
+      return 'mcp';
+    }
+
+    // 3. Terminal / command execution
+    if (
+      TERMINAL_TOOLS.has(toolName) ||
+      TERMINAL_CASES.has(stepCase) ||
+      icon === 'terminal' ||
+      aggregationKey === 'terminal'
+    ) {
+      return 'terminal';
+    }
+
+    // 4. File edits / creations
+    if (
+      EDIT_TOOLS.has(toolName) ||
+      EDIT_CASES.has(stepCase) ||
+      icon === 'edit' ||
+      aggregationKey === 'edits'
+    ) {
+      return 'edit';
+    }
+
+    // 5. Search / directory listing / web lookup
+    if (
+      SEARCH_TOOLS.has(toolName) ||
+      SEARCH_CASES.has(stepCase) ||
+      icon === 'search'
+    ) {
+      return 'search';
+    }
+
+    // 6. File reads / code inspection
+    if (
+      FILE_TOOLS.has(toolName) ||
+      FILE_CASES.has(stepCase) ||
+      icon === 'description' ||
+      aggregationKey === 'files'
+    ) {
+      return 'file';
+    }
+
+    // 7. Subagents / swarm / workflow / browser
+    if (
+      AGENT_TOOLS.has(toolName) ||
+      AGENT_CASES.has(stepCase)
+    ) {
+      return 'agent';
+    }
+
+    // 8. Text fallback when Fiber metadata is absent
+    if (text) {
+      if (looksLikeSkillReference(text)) return 'skill';
+      if (/^(?:MCP\b|Called\s+mcp_|调用\s*MCP|呼叫\s*MCP)/i.test(text)) return 'mcp';
+      if (/^(?:Ran|Running|Executed|Executing|已运行|正在运行|已執行|正在執行|実行中|実行済み)/i.test(text)) return 'terminal';
+      if (/^(?:Edited|Editing|Created|Creating|Wrote|Writing|Updated|Updating|Deleted|已编辑|正在编辑|已创建|正在创建|已更新|已編輯|已建立|編集|作成)/i.test(text)) return 'edit';
+      if (/^(?:Searched|Searching|Listed|Listing|Found|Finding|已搜索|正在搜索|已列出|正在列出|已搜尋|已查找|検索|一覧)/i.test(text)) return 'search';
+      if (/^(?:Analyzed|Analyzing|Read|Reading|Viewed|Viewing|已分析|已读取|正在读取|已查看|已讀取|分析|読み込み)/i.test(text)) return 'file';
+      if (/^(?:Thought|Thinking|思考了|正在思考|思考中)/i.test(text)) return 'thought';
+      if (/^(?:Swarm|Subagent|Browser|Launched|Invoked|子代理|蜂群|浏览器|瀏覽器)/i.test(text)) return 'agent';
+    }
+
+    return null;
+  }
+
+  function hasVisiblePlannerToolCalls(val) {
+    if (!val || !Array.isArray(val.toolCalls) || val.toolCalls.length === 0) return false;
+    return val.toolCalls.some((tc) => {
+      const name = tc && typeof tc.name === 'string' ? tc.name.trim() : '';
+      return !name || !META_HIDDEN_TOOLS.has(name);
+    });
+  }
+
+  function summarizeWorkedForSteps(steps) {
+    const counts = { progress: 0, tools: 0, thoughts: 0 };
+    if (!Array.isArray(steps) || steps.length === 0) return counts;
+
+    let lastWorkIdx = -1;
+    for (let i = 0; i < steps.length; i += 1) {
+      const st = steps[i];
+      const c = st && st.step && st.step.case;
+      if (isVisibleToolStep(st) || c === 'taskBoundary' || c === 'notifyUser') {
+        lastWorkIdx = i;
+      }
+    }
+
+    for (let i = 0; i < steps.length; i += 1) {
+      const st = steps[i];
+      if (!st || typeof st !== 'object') continue;
+      const c = st.step && st.step.case;
+      if (!c) continue;
+
+      if (c === 'thinking') {
+        counts.thoughts += 1;
+        continue;
+      }
+
+      if (c === 'plannerResponse') {
+        const val = st.step.value || {};
+        if (typeof val.thinking === 'string' && val.thinking.trim().length > 0) {
+          counts.thoughts += 1;
+        }
+        const rawResp = typeof val.modifiedResponse === 'string' && val.modifiedResponse.trim()
+          ? val.modifiedResponse
+          : (typeof val.response === 'string' ? val.response : '');
+        if (rawResp.trim().length > 0) {
+          const hasToolCalls = hasVisiblePlannerToolCalls(val);
+          if (hasToolCalls || i < lastWorkIdx) {
+            counts.progress += 1;
+          }
+        }
+        continue;
+      }
+
+      if (c === 'taskBoundary' || c === 'notifyUser') {
+        counts.progress += 1;
+        continue;
+      }
+
+      if (isVisibleToolStep(st)) {
+        counts.tools += 1;
+      }
+    }
+
+    return counts;
+  }
+
+  function formatWorkedForSummary(counts, lang) {
+    if (!counts || typeof counts !== 'object') return '';
+    const progress = Number.isFinite(counts.progress) && counts.progress > 0 ? Math.floor(counts.progress) : 0;
+    const tools = Number.isFinite(counts.tools) && counts.tools > 0 ? Math.floor(counts.tools) : 0;
+    const thoughts = Number.isFinite(counts.thoughts) && counts.thoughts > 0 ? Math.floor(counts.thoughts) : 0;
+    if (progress === 0 && tools === 0 && thoughts === 0) return '';
+
+    const locale = resolveLang(lang);
+    const parts = [];
+    if (locale === 'en') {
+      if (progress > 0) parts.push(`${progress} ${progress === 1 ? 'update' : 'updates'}`);
+      if (tools > 0) parts.push(`${tools} ${tools === 1 ? 'tool' : 'tools'}`);
+      if (thoughts > 0) parts.push(`${thoughts} ${thoughts === 1 ? 'thought' : 'thoughts'}`);
+    } else if (locale === 'zh-TW') {
+      if (progress > 0) parts.push(`${progress} 則進度`);
+      if (tools > 0) parts.push(`${tools} 步工具`);
+      if (thoughts > 0) parts.push(`${thoughts} 次思考`);
+    } else if (locale === 'yue') {
+      if (progress > 0) parts.push(`${progress} 條進度`);
+      if (tools > 0) parts.push(`${tools} 步工具`);
+      if (thoughts > 0) parts.push(`${thoughts} 次思考`);
+    } else if (locale === 'ja') {
+      if (progress > 0) parts.push(`進捗 ${progress}件`);
+      if (tools > 0) parts.push(`ツール ${tools}件`);
+      if (thoughts > 0) parts.push(`思考 ${thoughts}回`);
+    } else {
+      if (progress > 0) parts.push(`${progress} 条进度`);
+      if (tools > 0) parts.push(`${tools} 步工具`);
+      if (thoughts > 0) parts.push(`${thoughts} 次思考`);
+    }
+
+    return `· ${parts.join(' · ')}`;
+  }
+
+  function computeSegmentSignature(steps) {
+    if (!Array.isArray(steps) || steps.length === 0) return '0';
+    let fp = `${steps.length}|`;
+    for (let i = 0; i < steps.length; i += 1) {
+      const st = steps[i];
+      const c = (st && st.step && st.step.case) || '';
+      if (c === 'plannerResponse') {
+        const val = st.step.value || {};
+        const hasThink = typeof val.thinking === 'string' && val.thinking.trim().length > 0 ? '1' : '0';
+        const rawResp = typeof val.modifiedResponse === 'string' && val.modifiedResponse.trim()
+          ? val.modifiedResponse
+          : (typeof val.response === 'string' ? val.response : '');
+        const hasResp = rawResp.trim().length > 0 ? '1' : '0';
+        const hasTc = hasVisiblePlannerToolCalls(val) ? '1' : '0';
+        fp += `p${hasThink}${hasResp}${hasTc}`;
+      } else if (c === 'thinking') {
+        fp += 'h';
+      } else if (c === 'taskBoundary' || c === 'notifyUser') {
+        fp += 'u';
+      } else if (c === 'generic') {
+        fp += isHiddenMetaStep(st) ? 'x' : 'g';
+      } else if (c && !NON_TOOL_CASES.has(c)) {
+        fp += 't';
+      } else {
+        fp += 'o';
+      }
+    }
+    return fp;
+  }
+
+  return {
+    META_HIDDEN_TOOLS,
+    NON_TOOL_CASES,
+    classifyStepAction,
+    classifyToolGroupText,
+    isHiddenMetaStep,
+    isVisibleToolStep,
+    summarizeWorkedForSteps,
+    formatWorkedForSummary,
+    computeSegmentSignature,
+  };
+});

@@ -1,51 +1,51 @@
 {
   "schemaVersion": 1,
-  "agyVersion": "2.36.0",
-  "updatedAt": "2026-12-01",
+  "agyVersion": "2.38.0",
+  "updatedAt": "2026-12-04",
   "locales": {
     "zh-CN": {
       "file": "zh-CN.json",
       "label": "简体中文",
       "bundled": true,
-      "dictCount": 2082,
-      "ruleCount": 139,
+      "dictCount": 2141,
+      "ruleCount": 167,
       "timeRuleCount": 9,
-      "sentenceCount": 4,
-      "bytes": 133562,
-      "sha256": "e34c5868d188e074d536b42064515dbbd1b6b941aae05ab896a6f0996ccc98b7"
+      "sentenceCount": 6,
+      "bytes": 140844,
+      "sha256": "65e6268942fa4f2eeba3308174830e2658106104410fe21266859f5f243806f5"
     },
     "zh-TW": {
       "file": "zh-TW.json",
       "label": "繁體中文",
       "bundled": false,
-      "dictCount": 2082,
-      "ruleCount": 139,
+      "dictCount": 2141,
+      "ruleCount": 167,
       "timeRuleCount": 9,
-      "sentenceCount": 4,
-      "bytes": 135078,
-      "sha256": "a0d472ed9ebb2c11205e30ab0e972ad4857117ca9233768798be1d1db0087515"
+      "sentenceCount": 6,
+      "bytes": 142378,
+      "sha256": "b3fb29b5eae458c5459c43cf9d4a6e4549783800f997fccdb4652278ba995edb"
     },
     "yue": {
       "file": "yue.json",
       "label": "粵語",
       "bundled": false,
-      "dictCount": 2082,
-      "ruleCount": 139,
+      "dictCount": 2141,
+      "ruleCount": 167,
       "timeRuleCount": 9,
-      "sentenceCount": 4,
-      "bytes": 132813,
-      "sha256": "e53608048e199b457d583a927595fb747d850b176d2bd9a1856d65f9f53389b8"
+      "sentenceCount": 6,
+      "bytes": 139909,
+      "sha256": "8e0bc91f2d5b5c8660a6f8aa11e2d895a6e89a208c519d70c77454d08c08943c"
     },
     "ja": {
       "file": "ja.json",
       "label": "日本語",
       "bundled": false,
-      "dictCount": 2082,
-      "ruleCount": 139,
+      "dictCount": 2141,
+      "ruleCount": 167,
       "timeRuleCount": 9,
-      "sentenceCount": 4,
-      "bytes": 159888,
-      "sha256": "53dc19e398a405d46c72df9290f6aa5b4c36193ca7ada0bbb9269501bd465c07"
+      "sentenceCount": 6,
+      "bytes": 168168,
+      "sha256": "f8ada18c0b74fd389c3f95119496f71bc7369f20a1a848ec5c6c839f86cbc7a9"
     }
   }
 }

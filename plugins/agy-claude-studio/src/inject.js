@@ -193,7 +193,7 @@ function acquireLock(opts = {}) {
   const targetDir = opts.targetDir || ROOT_DIR;
   const replaceExisting = opts.replaceExisting !== undefined ? opts.replaceExisting : REPLACE_EXISTING;
   const allowGracefulDuplicateExit = Boolean(opts.allowGracefulDuplicateExit);
-  const duplicateWaitMs = Number.isInteger(opts.duplicateWaitMs) && opts.duplicateWaitMs >= 0 ? opts.duplicateWaitMs : 1500;
+  const duplicateWaitMs = Number.isInteger(opts.duplicateWaitMs) && opts.duplicateWaitMs >= 0 ? opts.duplicateWaitMs : 0;
   const killFn = typeof opts.killFn === 'function' ? opts.killFn : (p, sig) => process.kill(p, sig);
   const exitFn = typeof opts.exitFn === 'function' ? opts.exitFn : (code) => process.exit(code);
   const aliveCheck = (p) => {
@@ -234,9 +234,11 @@ function acquireLock(opts = {}) {
         } catch {}
       }
     } else if (allowGracefulDuplicateExit) {
-      const deadline = Date.now() + duplicateWaitMs;
-      while (Date.now() < deadline && aliveCheck(pid)) {
-        sleepSync(100);
+      if (duplicateWaitMs > 0) {
+        const deadline = Date.now() + duplicateWaitMs;
+        while (Date.now() < deadline && aliveCheck(pid)) {
+          sleepSync(100);
+        }
       }
       if (aliveCheck(pid)) {
         log(`[*] 监听进程已在运行 (PID ${pid})，跳过重复启动`);

@@ -7,7 +7,7 @@
   <script src="/preload.js"></script>
   <style>
     :root {
-      color-scheme: light dark;
+      color-scheme: dark;
       --bg: var(--background, #141518);
       --fg: var(--foreground, #eceef2);
       --muted-fg: var(--muted-foreground, #969aa6);
@@ -30,13 +30,16 @@
       --warn: #d29922;
       --warn-bg: rgba(210, 153, 34, 0.12);
       --warn-border: rgba(210, 153, 34, 0.36);
-      --toast-bg: rgba(24, 25, 29, 0.95);
-      --toast-fg: #f4f5f8;
+      --toast-bg: rgba(34, 35, 39, 0.92);
+      --toast-fg: #f3f4f6;
+      --toast-border: rgba(255, 255, 255, 0.12);
+      --toast-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
       --shadow-sm: none;
       --radius: 8px;
     }
     @media (prefers-color-scheme: light) {
       :root:not([data-theme="dark"]) {
+        color-scheme: light;
         --bg: var(--background, #ffffff);
         --fg: var(--foreground, #181a1f);
         --muted-fg: var(--muted-foreground, #646974);
@@ -54,12 +57,15 @@
         --ok: #1f9d4c;
         --ok-soft: rgba(31, 157, 76, 0.1);
         --warn-bg: rgba(210, 153, 34, 0.09);
-        --toast-bg: rgba(24, 26, 31, 0.94);
-        --toast-fg: #ffffff;
+        --toast-bg: rgba(255, 255, 255, 0.94);
+        --toast-fg: #181a1f;
+        --toast-border: rgba(15, 23, 42, 0.10);
+        --toast-shadow: 0 6px 20px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(15, 23, 42, 0.06);
         --shadow-sm: none;
       }
     }
     :root[data-theme="light"] {
+      color-scheme: light;
       --bg: var(--background, #ffffff);
       --fg: var(--foreground, #181a1f);
       --muted-fg: var(--muted-foreground, #646974);
@@ -77,11 +83,14 @@
       --ok: #1f9d4c;
       --ok-soft: rgba(31, 157, 76, 0.1);
       --warn-bg: rgba(210, 153, 34, 0.09);
-      --toast-bg: rgba(24, 26, 31, 0.94);
-      --toast-fg: #ffffff;
+      --toast-bg: rgba(255, 255, 255, 0.94);
+      --toast-fg: #181a1f;
+      --toast-border: rgba(15, 23, 42, 0.10);
+      --toast-shadow: 0 6px 20px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(15, 23, 42, 0.06);
       --shadow-sm: none;
     }
     :root[data-theme="dark"] {
+      color-scheme: dark;
       --bg: var(--background, #141518);
       --fg: var(--foreground, #eceef2);
       --muted-fg: var(--muted-foreground, #969aa6);
@@ -99,8 +108,10 @@
       --ok: #3fb950;
       --ok-soft: rgba(63, 185, 80, 0.14);
       --warn-bg: rgba(210, 153, 34, 0.12);
-      --toast-bg: rgba(24, 25, 29, 0.95);
-      --toast-fg: #f4f5f8;
+      --toast-bg: rgba(34, 35, 39, 0.92);
+      --toast-fg: #f3f4f6;
+      --toast-border: rgba(255, 255, 255, 0.12);
+      --toast-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
       --shadow-sm: none;
     }
     :root[data-palette="claude"] {
@@ -130,8 +141,10 @@
       --ok: #1f9d4c;
       --ok-soft: rgba(31, 157, 76, 0.1);
       --warn-bg: rgba(210, 153, 34, 0.09);
-      --toast-bg: rgba(22, 22, 22, 0.94);
-      --toast-fg: #ffffff;
+      --toast-bg: rgba(255, 255, 255, 0.94);
+      --toast-fg: #1f1e1d;
+      --toast-border: rgba(22, 22, 22, 0.10);
+      --toast-shadow: 0 6px 20px rgba(22, 22, 22, 0.10), 0 1px 3px rgba(22, 22, 22, 0.05);
       --shadow-sm: none;
     }
     :root[data-palette="obsidian"] {
@@ -161,8 +174,10 @@
       --ok: #1f9d4c;
       --ok-soft: rgba(31, 157, 76, 0.1);
       --warn-bg: rgba(210, 153, 34, 0.09);
-      --toast-bg: rgba(19, 20, 22, 0.94);
-      --toast-fg: #fbfcff;
+      --toast-bg: rgba(255, 255, 255, 0.94);
+      --toast-fg: #131416;
+      --toast-border: rgba(19, 20, 22, 0.10);
+      --toast-shadow: 0 6px 20px rgba(19, 20, 22, 0.09), 0 1px 3px rgba(19, 20, 22, 0.05);
       --shadow-sm: none;
     }
     :root[data-palette="claude-dark"] {
@@ -192,8 +207,10 @@
       --ok: #3fb950;
       --ok-soft: rgba(63, 185, 80, 0.14);
       --warn-bg: rgba(210, 153, 34, 0.12);
-      --toast-bg: rgba(24, 25, 29, 0.95);
-      --toast-fg: #f4f5f8;
+      --toast-bg: rgba(34, 35, 39, 0.92);
+      --toast-fg: #f3f4f6;
+      --toast-border: rgba(255, 255, 255, 0.12);
+      --toast-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
       --shadow-sm: none;
     }
     :root[data-palette="obsidian-dark"] {
@@ -223,9 +240,17 @@
       --ok: #3fb950;
       --ok-soft: rgba(63, 185, 80, 0.14);
       --warn-bg: rgba(210, 153, 34, 0.12);
-      --toast-bg: rgba(19, 22, 29, 0.96);
+      --toast-bg: rgba(27, 30, 38, 0.94);
       --toast-fg: #f4f9ff;
+      --toast-border: rgba(244, 249, 255, 0.12);
+      --toast-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
       --shadow-sm: none;
+    }
+    /* Windows renders native dropdown lists with the OS palette; keep them opaque and theme-matched. */
+    select option,
+    select optgroup {
+      background-color: var(--select-bg);
+      color: var(--fg);
     }
     :root[data-palette="claude"] body,
     :root[data-palette="obsidian"] body,
@@ -762,18 +787,6 @@
       border-top: 1px solid var(--divider-col);
     }
     .row:first-of-type { border-top: none; padding-top: 6px; }
-    .row.is-sub-row {
-      border-top: none;
-      margin-left: 10px;
-      padding: 4px 0 11px 12px;
-      border-left: 2px solid var(--divider-col);
-    }
-    .row.is-sub-row .row-name {
-      font-size: 12.5px;
-    }
-    .row.is-sub-row .row-desc {
-      font-size: 11.5px;
-    }
     .row.is-dimmed {
       opacity: 0.42;
       transition: opacity 150ms ease;
@@ -1027,20 +1040,48 @@
     }
 
     .toast {
-      position: sticky;
-      bottom: 10px;
-      margin-top: 8px;
-      padding: 8px 12px;
-      border-radius: 8px;
+      position: fixed;
+      left: 50%;
+      bottom: 14px;
+      z-index: 90;
+      width: max-content;
+      max-width: calc(100% - 28px);
+      padding: 6px 13px;
+      border-radius: 999px;
       background: var(--toast-bg);
       color: var(--toast-fg);
-      border: 1px solid rgba(217, 119, 87, 0.55);
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
-      font-size: 12px;
-      text-align: center;
-      display: none;
+      border: 1px solid var(--toast-border, var(--border-col));
+      box-shadow: var(--toast-shadow, 0 6px 20px rgba(0, 0, 0, 0.12));
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+      font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1.35;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      pointer-events: none;
+      opacity: 0;
+      visibility: hidden;
+      transform: translate(-50%, 6px);
+      transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), visibility 160ms ease;
     }
-    .toast.show { display: block; }
+    .toast::before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+      flex-shrink: 0;
+    }
+    .toast.is-err::before {
+      background: #dc2626;
+    }
+    .toast.show {
+      opacity: 1;
+      visibility: visible;
+      transform: translate(-50%, 0);
+    }
     .footer-actions {
       display: flex;
       justify-content: center;
@@ -1155,16 +1196,74 @@
       opacity: 0.8;
     }
     .i18n-packs-box {
-      margin: 4px 0 8px;
-      padding: 8px 0 0;
-      border-top: 1px dashed var(--divider-col);
+      margin: 2px 0 8px;
+      border-radius: 9px;
+      border: 1px solid var(--border-col);
+      background: var(--card-elev);
+      overflow: hidden;
+    }
+    button.i18n-packs-toggle {
+      width: 100%;
+      min-height: 32px;
+      padding: 6px 10px;
+      border: 0;
+      border-radius: 0;
       background: transparent;
+      color: var(--fg);
       display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+    }
+    button.i18n-packs-toggle:hover {
+      background: var(--control-bg);
+    }
+    .i18n-packs-summary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--fg);
+    }
+    .i18n-packs-summary-count {
+      color: var(--muted-fg);
+      font-weight: 450;
+      font-variant-numeric: tabular-nums;
+    }
+    .i18n-packs-toggle-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+      font-size: 11px;
+      color: var(--brand-accent);
+      font-weight: 550;
+    }
+    .i18n-packs-chev {
+      display: inline-flex;
+      transition: transform 150ms ease;
+    }
+    .i18n-packs-box.is-open .i18n-packs-chev {
+      transform: rotate(180deg);
+    }
+    .i18n-packs-list {
+      display: none;
       flex-direction: column;
-      gap: 0;
+      padding: 6px 10px 8px;
+      border-top: 1px solid var(--divider-col);
+    }
+    .i18n-packs-box.is-open .i18n-packs-list {
+      display: flex;
     }
     .i18n-packs-head {
-      font-size: 11px;
+      font-size: 10.5px;
       color: var(--muted-fg);
       line-height: 1.4;
       margin-bottom: 4px;
@@ -1278,6 +1377,672 @@
     button.i18n-pack-btn:disabled {
       opacity: 0.55;
       cursor: wait;
+    }
+    /* Settings Split Layout (Left Icon Rail + Right Active Stage) */
+    .settings-split {
+      display: flex;
+      align-items: flex-start;
+      gap: 0;
+      margin-top: 2px;
+      margin-left: -12px;
+    }
+    .settings-rail {
+      position: sticky;
+      top: 4px;
+      width: 45px;
+      flex: 0 0 45px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 6px 5px 10px 0;
+      border-right: 1px solid var(--divider-col);
+    }
+    .settings-rail-sep {
+      width: 20px;
+      height: 1px;
+      margin: 4px auto;
+      background: var(--divider-col);
+      flex-shrink: 0;
+    }
+    button.settings-rail-btn {
+      position: relative;
+      width: 100%;
+      min-height: 38px;
+      padding: 4px 2px;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--muted-fg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 1.15;
+      overflow: visible;
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    button.settings-rail-btn:hover {
+      background: var(--control-bg);
+      border-color: transparent;
+      color: var(--fg);
+    }
+    button.settings-rail-btn.is-active {
+      background: var(--brand-accent-soft);
+      border-color: color-mix(in srgb, var(--brand-accent) 28%, transparent);
+      color: var(--brand-accent);
+      font-weight: 600;
+    }
+    button.settings-rail-btn.is-active::before {
+      content: '';
+      position: absolute;
+      left: -1px;
+      top: 9px;
+      bottom: 9px;
+      width: 2.5px;
+      border-radius: 999px;
+      background: var(--brand-accent);
+    }
+    button.settings-rail-btn:focus-visible {
+      outline: 2px solid var(--brand-accent);
+      outline-offset: -2px;
+    }
+    .settings-rail-ico {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+    }
+    .settings-rail-ico svg {
+      width: 15px;
+      height: 15px;
+      display: block;
+    }
+    .settings-rail-lbl {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .settings-rail-dot {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 0 1.5px var(--bg);
+    }
+    .settings-rail-dot.is-accent {
+      background: var(--brand-accent);
+    }
+    .settings-stage {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: 2px 0 8px 11px;
+    }
+    .labs-intro {
+      margin: 2px 0 4px;
+      padding: 0 0 6px;
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: var(--muted-fg);
+    }
+    .labs-empty {
+      padding: 28px 8px 22px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 7px;
+      color: var(--muted-fg);
+    }
+    .labs-empty-ico {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: var(--control-bg);
+      color: var(--muted-fg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0.85;
+    }
+    .labs-empty-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--fg);
+      opacity: 0.85;
+    }
+    .labs-empty-desc {
+      max-width: 240px;
+      font-size: 11.5px;
+      line-height: 1.55;
+      color: var(--muted-fg);
+      white-space: pre-line;
+      text-wrap: balance;
+    }
+    .labs-empty-actions {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    button.labs-enable-btn {
+      width: auto;
+      min-height: 30px;
+      padding: 6px 16px;
+      border-radius: 999px;
+      border: 1px solid var(--brand-accent);
+      background: var(--brand-accent);
+      color: #ffffff;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 140ms ease, filter 140ms ease;
+    }
+    button.labs-enable-btn:hover:not(:disabled) {
+      background: var(--brand-accent-hover);
+      border-color: var(--brand-accent-hover);
+    }
+    button.labs-enable-btn:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+    button.labs-link-btn {
+      width: auto;
+      min-height: 24px;
+      padding: 2px 6px;
+      border: none;
+      background: transparent;
+      color: var(--muted-fg);
+      font-size: 11px;
+      cursor: pointer;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      transition: color 140ms ease;
+    }
+    button.labs-link-btn:hover {
+      color: var(--fg);
+    }
+    #panel-settings .section {
+      border-bottom: none;
+    }
+    #panel-settings .section[data-group-id].is-collapsed {
+      display: none;
+    }
+    #panel-settings button.section-head {
+      width: 100%;
+      margin: 0 0 6px;
+      padding: 5px 0 8px;
+      border-radius: 0;
+      border-bottom: 1px solid var(--divider-col);
+      cursor: default;
+      pointer-events: none;
+    }
+    #panel-settings button.section-head:hover {
+      background: transparent;
+    }
+    #panel-settings button.section-head .section-icon,
+    #panel-settings button.section-head .section-head-right,
+    #panel-settings button.section-head .section-chevron {
+      display: none;
+    }
+    #panel-settings .section-title {
+      font-size: 13px;
+      font-weight: 600;
+    }
+    #panel-settings .section-body,
+    #panel-settings .update-card-body {
+      padding: 2px 0 10px;
+    }
+    #panel-settings .footer-actions {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--divider-col);
+    }
+
+    /* 3-State Segmented Control (Thought Summary Translation Mode) */
+    .row.is-stacked {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+    .seg-control {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 3px;
+      padding: 3px;
+      border-radius: 10px;
+      border: 1px solid var(--divider-col);
+      background: var(--control-bg);
+    }
+    button.seg-btn {
+      width: 100%;
+      min-height: 27px;
+      padding: 3px 6px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted-fg);
+      font-size: 11.5px;
+      font-weight: 500;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+    button.seg-btn:hover:not(.is-active) {
+      color: var(--fg);
+      background: var(--control-hover);
+      border-color: transparent;
+    }
+    button.seg-btn.is-active {
+      background: var(--card-bg);
+      border-color: var(--divider-col);
+      color: var(--fg);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    }
+    button.seg-btn.is-active.is-warn-mode {
+      background: var(--brand-accent-soft);
+      border-color: color-mix(in srgb, var(--brand-accent) 26%, transparent);
+      color: var(--brand-accent);
+      box-shadow: none;
+    }
+
+    /* AI Studio BYOK Translation Section (Flat Integrated Claude Layout) */
+    .ai-tr-warn-banner {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      margin: -2px 0 6px;
+      padding: 2px 2px 4px;
+      color: var(--muted-fg);
+      font-size: 11px;
+      line-height: 1.48;
+    }
+    .ai-tr-warn-banner-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 2px;
+      color: var(--brand-accent);
+      opacity: 0.9;
+    }
+    .ai-tr-card {
+      margin: 2px 0 4px;
+      padding: 13px 0 4px;
+      border-top: 1px solid var(--divider-col);
+      background: transparent;
+    }
+    .ai-tr-head {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .ai-tr-head-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      min-width: 0;
+    }
+    .ai-tr-title {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--fg);
+      line-height: 1.4;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .ai-tr-sub {
+      font-size: 11.5px;
+      color: var(--muted-fg);
+      line-height: 1.45;
+      white-space: normal;
+    }
+    .ai-tr-head-right {
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .ai-tr-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 999px;
+      color: var(--muted-fg);
+      background: var(--control-bg);
+      white-space: nowrap;
+    }
+    .ai-tr-status-pill.is-ready {
+      color: var(--ok, #2f9e66);
+      background: var(--ok-soft, color-mix(in srgb, var(--ok, #2f9e66) 10%, transparent));
+    }
+    .ai-tr-status-pill.is-ready::before {
+      content: '';
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+    .ai-tr-body {
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      padding-top: 12px;
+    }
+    .ai-tr-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+    .ai-tr-field-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .ai-tr-field-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--fg);
+      line-height: 1.3;
+      white-space: nowrap;
+    }
+    .ai-tr-field-hint {
+      font-size: 11px;
+      color: var(--muted-fg);
+      line-height: 1.3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ai-tr-field-hint.is-mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10.5px;
+    }
+    .ai-tr-model-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .ai-tr-chain-note {
+      margin-top: -3px;
+      padding: 0 1px;
+      font-size: 11px;
+      line-height: 1.48;
+      color: var(--muted-fg);
+      word-break: break-word;
+    }
+    .ai-tr-prompt-input {
+      width: 100%;
+      height: 112px;
+      resize: none;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-col);
+      background: var(--input-bg);
+      color: var(--fg);
+      font-family: inherit;
+      font-size: 11.5px;
+      line-height: 1.5;
+      box-sizing: border-box;
+      transition: border-color 140ms ease;
+    }
+    .ai-tr-prompt-input:focus {
+      outline: none;
+      border-color: var(--brand-accent);
+    }
+    .ai-tr-presets {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      margin-top: 1px;
+    }
+    .ai-tr-presets-label {
+      font-size: 10.5px;
+      color: var(--muted-fg);
+    }
+    button.ai-tr-preset-chip {
+      width: auto;
+      min-height: 22px;
+      border: 1px solid var(--divider-col);
+      background: var(--control-bg);
+      color: var(--muted-fg);
+      font-size: 10.5px;
+      font-weight: 450;
+      line-height: 1.2;
+      padding: 2px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+    }
+    button.ai-tr-preset-chip:hover {
+      color: var(--fg);
+      border-color: var(--border-col);
+      background: var(--control-hover);
+    }
+    .ai-tr-select {
+      width: 100%;
+      min-height: 31px;
+      padding: 5px 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border-col);
+      background: var(--select-bg);
+      color: var(--fg);
+      font-size: 12px;
+    }
+    .ai-tr-picker {
+      position: relative;
+      width: 100%;
+    }
+    button.ai-tr-picker-trigger {
+      width: 100%;
+      min-height: 32px;
+      padding: 5px 9px 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-col);
+      background: var(--select-bg);
+      color: var(--fg);
+      font-size: 12px;
+      font-weight: 450;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    button.ai-tr-picker-trigger:hover {
+      border-color: var(--border-col);
+      background: var(--control-bg);
+    }
+    .ai-tr-picker.is-open button.ai-tr-picker-trigger {
+      border-color: var(--brand-accent);
+      background: var(--select-bg);
+    }
+    .ai-tr-picker-val {
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .ai-tr-picker-chev {
+      display: inline-flex;
+      color: var(--muted-fg);
+      flex-shrink: 0;
+      transition: transform 140ms ease;
+    }
+    .ai-tr-picker.is-open .ai-tr-picker-chev {
+      transform: rotate(180deg);
+    }
+    .ai-tr-picker-menu {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: calc(100% + 4px);
+      z-index: 45;
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--border-col);
+      background: var(--select-bg);
+      box-shadow: var(--toast-shadow, 0 8px 24px rgba(15, 23, 42, 0.14));
+    }
+    .ai-tr-picker.is-open .ai-tr-picker-menu {
+      display: flex;
+    }
+    button.ai-tr-picker-opt {
+      width: 100%;
+      min-height: 0;
+      padding: 6px 8px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      white-space: normal;
+      overflow: visible;
+      transition: background 120ms ease;
+    }
+    button.ai-tr-picker-opt:hover {
+      background: var(--control-bg);
+      border-color: transparent;
+    }
+    button.ai-tr-picker-opt.is-selected {
+      background: var(--brand-accent-soft);
+    }
+    .ai-tr-picker-opt-main {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .ai-tr-picker-opt-name {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--fg);
+      line-height: 1.3;
+    }
+    button.ai-tr-picker-opt.is-selected .ai-tr-picker-opt-name {
+      color: var(--brand-accent);
+      font-weight: 550;
+    }
+    .ai-tr-picker-opt-meta {
+      font-size: 10.5px;
+      font-weight: 400;
+      color: var(--muted-fg);
+      line-height: 1.35;
+    }
+    .ai-tr-picker-check {
+      display: inline-flex;
+      color: var(--brand-accent);
+      flex-shrink: 0;
+    }
+    .ai-tr-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      padding-top: 2px;
+    }
+    button.ai-tr-btn {
+      width: auto;
+      min-height: 29px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-col);
+      background: transparent;
+      color: var(--fg);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
+    }
+    button.ai-tr-btn:hover:not(:disabled) {
+      background: var(--control-bg);
+      border-color: var(--border-col);
+    }
+    button.ai-tr-btn.primary {
+      background: var(--brand-accent);
+      border-color: var(--brand-accent);
+      color: #fff;
+    }
+    button.ai-tr-btn.primary:hover:not(:disabled) {
+      background: var(--brand-accent-hover);
+      border-color: var(--brand-accent-hover);
+    }
+    button.ai-tr-btn.danger {
+      margin-left: auto;
+      padding: 0 6px;
+      border-color: transparent;
+      background: transparent;
+      color: var(--muted-fg);
+      font-weight: 450;
+    }
+    button.ai-tr-btn.danger:hover:not(:disabled) {
+      border-color: transparent;
+      background: transparent;
+      color: var(--err, #d9534f);
+    }
+    button.ai-tr-btn:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+    .ai-tr-test-res {
+      padding: 8px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border-col);
+      background: var(--input-bg);
+      font-size: 11px;
+      line-height: 1.5;
+      color: var(--fg);
+    }
+    .ai-tr-test-res.is-ok {
+      border-color: color-mix(in srgb, var(--ok, #2f9e66) 36%, transparent);
+    }
+    .ai-tr-test-res.is-err {
+      border-color: color-mix(in srgb, var(--err, #d9534f) 38%, transparent);
+      color: var(--err, #d9534f);
+    }
+    .ai-tr-test-meta {
+      font-size: 10.5px;
+      color: var(--muted-fg);
+      margin-bottom: 4px;
+    }
+    .ai-tr-test-sample {
+      color: var(--muted-fg);
+      margin-bottom: 3px;
+    }
+    .ai-tr-test-out {
+      color: var(--fg);
+      font-weight: 500;
     }
     button.ghost-reset {
       width: auto;
@@ -2520,15 +3285,31 @@
     }
 
     /* Responsive layout rules for narrow & stretched sidecar widths */
+    @media (max-width: 440px) {
+      #panel-settings .row:has(> select) {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+      }
+      #panel-settings .row:has(> select) > select {
+        width: 100%;
+      }
+    }
     @media (max-width: 400px) {
       .brand-sub .meta-detail,
       .status-pill .status-detail {
         display: none;
       }
+      .ai-tr-model-grid {
+        grid-template-columns: 1fr;
+      }
     }
     @media (max-width: 340px) {
       .studio-shell {
         padding: 12px 12px 24px;
+      }
+      .settings-split {
+        margin-left: -8px;
       }
       .row:has(> select) {
         flex-direction: column;
@@ -2547,6 +3328,16 @@
         grid-template-columns: 1fr;
       }
     }
+    @media (max-width: 320px) {
+      .settings-rail {
+        width: 43px;
+        flex: 0 0 43px;
+        padding-right: 4px;
+      }
+      .settings-stage {
+        padding-left: 9px;
+      }
+    }
     @media (max-width: 290px) {
       .actions-secondary {
         grid-template-columns: 1fr;
@@ -2556,6 +3347,16 @@
     /* Compact Sidebar mode (shared with sidebarCompact setting) */
     :root[data-sidebar-compact] .studio-shell {
       padding: 10px 14px 16px;
+    }
+    :root[data-sidebar-compact] .settings-split {
+      margin-left: -10px;
+    }
+    :root[data-sidebar-compact] button.settings-rail-btn {
+      min-height: 35px;
+      padding: 3px 2px;
+    }
+    :root[data-sidebar-compact] .settings-rail-sep {
+      margin: 3px auto;
     }
     :root[data-sidebar-compact] .header-card {
       padding: 0;
@@ -2888,9 +3689,12 @@
   </div>
 
   <div id="panel-settings" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-settings" hidden>
-    <div id="sections"></div>
+    <div class="settings-split">
+      <nav class="settings-rail" id="settings-rail" role="tablist" aria-orientation="vertical"></nav>
+      <div class="settings-stage" id="settings-stage">
+        <div id="sections"></div>
 
-    <div class="section" id="notify-section" data-group-id="notify">
+        <div class="section" id="notify-section" data-group-id="notify">
       <button type="button" class="section-head" id="notify-section-head" aria-expanded="false">
         <span class="section-title" id="notify-section-title">手机推送</span>
         <span class="section-head-right">
@@ -3062,6 +3866,8 @@
 
     <div class="footer-actions">
       <button class="ghost-reset" id="btn-reset"></button>
+    </div>
+      </div>
     </div>
   </div>
 
@@ -3258,12 +4064,21 @@
         invalidToast: (k) => `配置项 ${k} 校验未通过`,
         saveErrToast: (e) => `保存失败：${e}`,
         grpBasics: '基础设置',
+        grpAppearance: '界面外观',
+        grpMotion: '趣味动效',
+        grpEfficiency: '效率工具',
         grpTranslation: '语言与翻译',
         pageTranslateOnShort: '市场翻译',
-        grpLayout: '界面微调',
-        grpAdvanced: '进阶交互',
         grpTelemetry: '用量统计',
         grpNotify: '手机推送',
+        grpLabs: '实验室',
+        labsIntro: '实验功能持续打磨中，稳定后会迁入正式分组。',
+        labsGateTitle: '请先开启测试版本推送',
+        labsGateDesc: '实验室功能仅面向测试通道开放，\n开启「接受测试版本推送」后即可体验。',
+        labsGateBtn: '开启测试版本推送',
+        labsGateLink: '前往版本更新设置',
+        labsEmptyTitle: '暂无实验功能',
+        labsEmptyDesc: '当前暂无可体验的实验项，后续待验证的新功能会先放在这里。',
         countBadge: (n) => `${n} 项`,
         activeRatioBadge: (on, total) => `${on}/${total} 开启`,
         statsOnBadge: '已开启',
@@ -3327,21 +4142,28 @@
         items: {
           language: ['界面语言', '切换全局界面语言，自动保留代码与对话原文', [['zh-CN', '简体中文'], ['zh-TW', '繁體中文'], ['yue', '粵語'], ['en', 'English'], ['ja', '日本語']]],
           pluginPageTranslate: ['插件市场一键翻译', '在插件市场列表与详情页顶部嵌入谷歌翻译，点击即可翻译并支持切回原文（不消耗模型额度）'],
+          thoughtTranslate: ['思考摘要按需翻译', '在「思考了 X 秒」标题右侧显示快捷翻译按钮，点击后译为当前界面语言，默认不自动发请求'],
+          thoughtAutoTranslate: ['自动翻译思考摘要', '思考块展开且思考完成后自动翻译为当前界面语言'],
+          thoughtAutoExpand: ['默认展开思考过程', '保持思考过程展开，便于连续阅读译文'],
           homeLayout: ['首页布局', '新会话首页样式：用量看板 / 经典居中 / 原生', [['studio', '用量看板'], ['classic', '经典居中'], ['off', '原生首页']]],
           palette: ['主题配色', '直接选用浅色/深色主题（跨宿主明暗生效），或选跟随宿主保留原生配色', PALETTE_OPTS['zh-CN']],
           glassEffect: ['毛玻璃质感', '为输入框与浮层添加磨砂高光边框、看图悬浮胶囊及聚焦柔光环'],
-          logoInk: ['Logo 颜色', '左上角应用图标与首页标志显示为主色调或纯文字色', [['accent', '主题强调色'], ['foreground', '跟随文字色']]],
+          logoInk: ['Logo 颜色', '左上角应用图标与首页标志显示为主色调、文字色或原生图标', [['accent', '主题强调色'], ['foreground', '跟随文字色'], ['host', '原生图标']]],
           sidebarRestyle: ['侧边栏美化', '套用 Claude 风格侧栏行高与悬停高亮'],
           sidebarCompact: ['侧边栏紧凑模式', '同时收紧左侧列表与 Studio 面板间距，同屏显示更多内容'],
           composerRestyle: ['Claude 风格输入框', '采用 Claude 风格圆角输入框与极简底栏'],
+          stepTimelineStyle: ['步骤视觉与导引线', '为思考摘要与工具步骤添加语义图标，可选左导引线或卡片分隔样式', [['guide', '导引线'], ['card', '卡片'], ['off', '原生']]],
+          workedForSummary: ['折叠头步骤统计', '在「已运行 X 分钟」折叠头右侧补充工具步数、思考次数与进度摘要'],
           placeholderStyle: ['输入框引导语', '选择 Claude 风格引导语或保留原生提示', [['studio', 'Claude 风格'], ['host', '原生提示']]],
-          periodicSelector: ['Gemini 4 元素周期表', '在模型名旁添加四角星按钮，点击打开元素周期表选模型'],
+          periodicSelector: ['Gemini 4 元素周期表', '点击模型名直接打开元素周期表选模型'],
           orchestratorSwitch: ['编排模式快捷开关', '在底栏模型名旁添加独立开关，一键在标准模型与编排模式（Orchestrator）间切换'],
           fileLinkContextMenu: ['聊天文件右键菜单', '在对话中的本地文件链接上右键，可打开文件、在文件夹中显示或复制完整路径'],
           toolbarPluginPin: ['顶栏插件钉选', '允许在「⋮ → 插件」子菜单中将常用插件钉在对话顶栏，一键显隐切换'],
+          quotaAutoRetry: ['限额恢复自动重试', '触发限额提示时，在重试按钮旁显示「恢复后自动重试」勾选框'],
           geminiLoader: ['加载动效', 'Gemini发现了新玩具'],
+          compactEnhance: ['/compact 增强', '输入 /compact、/btw 时显示行内引导提示，并支持快捷填入预设文案'],
           compactPreset: [
-            '/compact 预设文案',
+            '预设文案',
             '点击 /compact 快捷按钮后自动填入的压缩要求（不会自动发送，可先改再回车）',
             [
               ['empty', '空白（手动输入）'],
@@ -3359,7 +4181,8 @@
           pinRightPane: ['常驻右侧边栏', '开启后常驻 Claude Studio 侧栏'],
           usageStatsEnabled: ['开启内置用量统计', '显示底栏统计、余量圆环及上下文进度条'],
           inlineStats: ['底栏统计与电量环', '在输入框底栏显示生成速度、缓存命中率与余量圆环'],
-          ringMode: ['右下角圆环指标', '切换右下角圆环显示上下文或模型配额的剩余 / 已用百分比', [['context', '上下文剩余'], ['context-used', '上下文已用'], ['quota', '模型配额剩余'], ['quota-used', '模型配额已用']]],
+          ringMode: ['右下角圆环指标', '选择 Studio 圆环显示模型配额的剩余 / 已用百分比，或关闭仅用原生', [['quota', '模型配额剩余'], ['quota-used', '模型配额已用'], ['off', '关闭（使用原生）']]],
+          nativeContextRing: ['互补双环', '保留原生上下文圆环，与配额圆环并排显示；关闭则仅显示单环'],
           turnBadges: ['每轮对话 #T 徽章', '在每轮 AI 回复底部显示模型名、Token 消耗与生成速度'],
           hudTopBar: ['顶部上下文条', '在输入框上方显示上下文占比进度条'],
           hudTopBarMode: ['上下文条显示模式', '切换顶部上下文进度条主数值显示剩余百分比或已用百分比', [['remaining', '剩余百分比'], ['used', '已用百分比']]],
@@ -3427,12 +4250,21 @@
         invalidToast: (k) => `設定項 ${k} 驗證失敗`,
         saveErrToast: (e) => `儲存失敗：${e}`,
         grpBasics: '基礎設定',
+        grpAppearance: '介面外觀',
+        grpMotion: '趣味動效',
+        grpEfficiency: '效率工具',
         grpTranslation: '語言與翻譯',
         pageTranslateOnShort: '市場翻譯',
-        grpLayout: '介面微調',
-        grpAdvanced: '進階互動',
         grpTelemetry: '用量統計',
         grpNotify: '手機推播',
+        grpLabs: '實驗室',
+        labsIntro: '實驗功能持續打磨中，穩定後會遷入正式分組。',
+        labsGateTitle: '請先開啟測試版本推送',
+        labsGateDesc: '實驗室功能僅面向測試通道開放，\n開啟「接受測試版本推送」後即可體驗。',
+        labsGateBtn: '開啟測試版本推送',
+        labsGateLink: '前往版本更新設定',
+        labsEmptyTitle: '暫無實驗功能',
+        labsEmptyDesc: '目前暫無可體驗的實驗項目，後續待驗證的新功能會先放在這裡。',
         countBadge: (n) => `${n} 項`,
         activeRatioBadge: (on, total) => `${on}/${total} 開啟`,
         statsOnBadge: '已開啟',
@@ -3496,21 +4328,28 @@
         items: {
           language: ['介面語言', '切換全域介面語言，自動保留程式碼與對話原文', [['zh-CN', '简体中文'], ['zh-TW', '繁體中文'], ['yue', '粵語'], ['en', 'English'], ['ja', '日本語']]],
           pluginPageTranslate: ['外掛市場一鍵翻譯', '在外掛市場列表與詳情頁頂部嵌入 Google 翻譯，點擊即可翻譯並切回原文（不消耗模型額度）'],
+          thoughtTranslate: ['思考摘要按需翻譯', '在「思考了 X 秒」標題右側顯示快捷翻譯按鈕，點擊後譯為目前介面語言，預設不自動發送請求'],
+          thoughtAutoTranslate: ['自動翻譯思考摘要', '思考區塊展開且思考完成後自動翻譯為目前介面語言'],
+          thoughtAutoExpand: ['預設展開思考過程', '保持思考過程展開，便於連續閱讀譯文'],
           homeLayout: ['首頁版面', '新對話首頁樣式：用量看板 / 經典置中 / 原生', [['studio', '用量看板'], ['classic', '經典置中'], ['off', '原生首頁']]],
           palette: ['主題配色', '直接選用淺色/深色主題（跨宿主明暗生效），或選跟隨宿主保留原生配色', PALETTE_OPTS['zh-TW']],
           glassEffect: ['毛玻璃質感', '為輸入框與浮層加上磨砂高光邊框、看圖懸浮膠囊及聚焦柔光環'],
-          logoInk: ['Logo 顏色', '左上角應用圖示與首頁標誌顯示為主色調或純文字色', [['accent', '主題強調色'], ['foreground', '跟隨文字色']]],
+          logoInk: ['Logo 顏色', '左上角應用圖示與首頁標誌顯示為主色調、文字色或原生圖示', [['accent', '主題強調色'], ['foreground', '跟隨文字色'], ['host', '原生圖示']]],
           sidebarRestyle: ['側邊欄美化', '套用 Claude 風格側欄行高與懸停高亮'],
           sidebarCompact: ['側邊欄緊湊模式', '同時收緊左側清單與 Studio 面板間距，同屏顯示更多內容'],
           composerRestyle: ['Claude 風格輸入框', '採用 Claude 風格圓角輸入框與極簡底列'],
+          stepTimelineStyle: ['步驟視覺與導引線', '為思考摘要與工具步驟加上語意圖示，可選左導引線或卡片分隔樣式', [['guide', '導引線'], ['card', '卡片'], ['off', '原生']]],
+          workedForSummary: ['摺疊頭步驟統計', '於「已執行 X 分鐘」摺疊頭右側補充工具步數、思考次數與進度摘要'],
           placeholderStyle: ['輸入框引導語', '選擇 Claude 風格引導語或保留原生提示', [['studio', 'Claude 風格'], ['host', '原生提示']]],
-          periodicSelector: ['Gemini 4 元素週期表', '在模型名旁加入四角星按鈕，點擊開啟元素週期表選模型'],
+          periodicSelector: ['Gemini 4 元素週期表', '點擊模型名直接開啟元素週期表選模型'],
           orchestratorSwitch: ['編排模式快捷開關', '在底列模型名旁加入獨立開關，一鍵切換標準模型與編排模式（Orchestrator）'],
           fileLinkContextMenu: ['對話檔案右鍵選單', '在對話中的本機檔案連結按右鍵，可開啟檔案、在資料夾中顯示或複製完整路徑'],
           toolbarPluginPin: ['頂欄外掛釘選', '允許在「⋮ → 外掛」子選單中將常用外掛釘在對話頂欄，一鍵切換顯示'],
+          quotaAutoRetry: ['限額恢復自動重試', '觸發限額提示時，在重試按鈕旁顯示「恢復後自動重試」勾選框'],
           geminiLoader: ['載入動效', 'Gemini 發現了新玩具'],
+          compactEnhance: ['/compact 增強', '輸入 /compact、/btw 時顯示行內引導提示，並支援快速填入預設文案'],
           compactPreset: [
-            '/compact 預設文案',
+            '預設文案',
             '點擊 /compact 快捷按鈕後自動填入的壓縮要求（不會自動送出，可先微調再按 Enter）',
             [
               ['empty', '空白（手動輸入）'],
@@ -3528,7 +4367,8 @@
           pinRightPane: ['常駐右側邊欄', '開啟後常駐 Claude Studio 側欄'],
           usageStatsEnabled: ['開啟內建用量統計', '顯示底列統計、餘量圓環與上下文進度條'],
           inlineStats: ['底列統計與電量環', '在輸入框底列顯示生成速度、快取命中率與餘量圓環'],
-          ringMode: ['右下角圓環指標', '切換右下角圓環顯示上下文或模型配額的剩餘 / 已用百分比', [['context', '上下文剩餘'], ['context-used', '上下文已用'], ['quota', '模型配額剩餘'], ['quota-used', '模型配額已用']]],
+          ringMode: ['右下角圓環指標', '選擇 Studio 圓環顯示模型配額的剩餘 / 已用百分比，或關閉僅用原生', [['quota', '模型配額剩餘'], ['quota-used', '模型配額已用'], ['off', '關閉（使用原生）']]],
+          nativeContextRing: ['互補雙環', '保留原生上下文圓環，與配額圓環並排顯示；關閉則僅顯示單環'],
           turnBadges: ['每輪對話 #T 徽章', '於每輪 AI 回覆底部顯示模型名、Token 消耗與生成速度'],
           hudTopBar: ['頂部上下文條', '在輸入框上方顯示上下文佔比進度條'],
           hudTopBarMode: ['上下文條顯示模式', '切換頂部上下文進度條主數值顯示剩餘百分比或已用百分比', [['remaining', '剩餘百分比'], ['used', '已用百分比']]],
@@ -3596,12 +4436,21 @@
         invalidToast: (k) => `設定項 ${k} 校驗失敗`,
         saveErrToast: (e) => `儲存失敗：${e}`,
         grpBasics: '基礎設定',
+        grpAppearance: '介面外觀',
+        grpMotion: '趣味動效',
+        grpEfficiency: '效率工具',
         grpTranslation: '語言與翻譯',
         pageTranslateOnShort: '市場翻譯',
-        grpLayout: '介面微調',
-        grpAdvanced: '進階互動',
         grpTelemetry: '用量統計',
         grpNotify: '手機推送',
+        grpLabs: '實驗室',
+        labsIntro: '實驗功能持續打磨緊，穩定之後會搬去正式分組。',
+        labsGateTitle: '請先開啟測試版本推送',
+        labsGateDesc: '實驗室功能只對測試通道開放，\n開咗「接收測試版本推送」即可體驗。',
+        labsGateBtn: '開啟測試版本推送',
+        labsGateLink: '前往版本更新設定',
+        labsEmptyTitle: '暫無實驗功能',
+        labsEmptyDesc: '依家暫時未有可試嘅實驗項目，之後新功能會先擺喺度。',
         countBadge: (n) => `${n} 項`,
         activeRatioBadge: (on, total) => `${on}/${total} 開緊`,
         statsOnBadge: '開咗',
@@ -3665,21 +4514,28 @@
         items: {
           language: ['介面語言', '切換全介面語言，自動保留代碼同對話原文', [['zh-CN', '简体中文'], ['zh-TW', '繁體中文'], ['yue', '粵語'], ['en', 'English'], ['ja', '日本語']]],
           pluginPageTranslate: ['外掛市場一鍵翻譯', '喺外掛市場列表同詳情頁頂部嵌入 Google 翻譯，撳一下就譯得仲可以切返原文（唔扣模型額度）'],
+          thoughtTranslate: ['思考摘要按需翻譯', '喺「思考了 X 秒」標題右邊顯示快捷翻譯掣，撳一下就譯成目前介面語言，預設唔會自動發請求'],
+          thoughtAutoTranslate: ['自動翻譯思考摘要', '思考區塊展開兼思考完成後自動譯成目前介面語言'],
+          thoughtAutoExpand: ['預設展開思考過程', '保持思考過程展開，方便連續睇譯文'],
           homeLayout: ['首頁版面', '新對話首頁樣式：用量看板 / 經典置中 / 原生', [['studio', '用量看板'], ['classic', '經典置中'], ['off', '原生首頁']]],
           palette: ['主題配色', '直接揀淺色/深色主題（跨宿主明暗生效），或者揀跟隨宿主保留原生配色', PALETTE_OPTS.yue],
           glassEffect: ['毛玻璃質感', '幫輸入框同浮層加磨砂高光邊框、睇圖懸浮膠囊同聚焦柔光環'],
-          logoInk: ['Logo 顏色', '左上角應用圖示同首頁標誌顯示為主色調定純文字色', [['accent', '主題強調色'], ['foreground', '跟隨文字色']]],
+          logoInk: ['Logo 顏色', '左上角應用圖示同首頁標誌顯示為主色調、文字色定原生圖示', [['accent', '主題強調色'], ['foreground', '跟隨文字色'], ['host', '原生圖示']]],
           sidebarRestyle: ['側邊欄美化', '套用 Claude 風格側欄行高同懸停高亮'],
           sidebarCompact: ['側邊欄緊湊模式', '一齊收窄左邊列表同 Studio 面板間距，一屏睇多啲內容'],
           composerRestyle: ['Claude 風格輸入框', '採用 Claude 風格圓角輸入框配極簡底欄'],
+          stepTimelineStyle: ['步驟視覺同導引線', '為思考摘要同工具步驟加上語意圖示，可揀左導引線或卡片分隔樣式', [['guide', '導引線'], ['card', '卡片'], ['off', '原生']]],
+          workedForSummary: ['摺疊頭步驟統計', '喺「已運行 X 分鐘」摺疊頭右邊補充工具步數、思考次數同進度摘要'],
           placeholderStyle: ['輸入框引導語', '揀 Claude 風格引導語定保留原版提示', [['studio', 'Claude 風格'], ['host', '原生提示']]],
-          periodicSelector: ['Gemini 4 元素週期表', '喺模型名隔離加粒四角星，撳開元素週期表揀模型'],
+          periodicSelector: ['Gemini 4 元素週期表', '撳模型名直接打開元素週期表揀模型'],
           orchestratorSwitch: ['編排模式快捷開關', '喺底欄模型名隔離加粒獨立開關，一鍵切換標準模型同編排模式（Orchestrator）'],
           fileLinkContextMenu: ['對話檔案右鍵選單', '喺對話入面嘅本機檔案連結撳右鍵，可以打開檔案、喺資料夾顯示或者複製完整路徑'],
           toolbarPluginPin: ['頂欄外掛釘選', '允許喺「⋮ → 外掛」子選單將常用外掛釘喺對話頂欄，一撳切換開關'],
+          quotaAutoRetry: ['限額恢復自動重試', '觸發限額提示時，喺重試掣旁邊顯示「恢復後自動重試」剔選框'],
           geminiLoader: ['載入動效', 'Gemini 發現咗新玩具'],
+          compactEnhance: ['/compact 增強', '輸入 /compact、/btw 時顯示行內引導提示，並支援快速填入預設文案'],
           compactPreset: [
-            '/compact 預設文案',
+            '預設文案',
             '撳 /compact 快捷掣之後自動填入嘅壓縮要求（唔會自動送出，可以改完再按 Enter）',
             [
               ['empty', '空白（手動輸入）'],
@@ -3697,7 +4553,8 @@
           pinRightPane: ['長駐右邊側欄', '開咗之後長駐 Claude Studio 側欄'],
           usageStatsEnabled: ['開啟內置用量統計', '顯示底欄統計、餘量圓環同上下文進度條'],
           inlineStats: ['底欄統計同電量環', '喺輸入框底欄顯示生成速度、快取命中率同餘量圓環'],
-          ringMode: ['右下角圓環指標', '切換右下角圓環顯示上下文定模型配額嘅剩餘 / 已用百分比', [['context', '上下文剩餘'], ['context-used', '上下文已用'], ['quota', '模型配額剩餘'], ['quota-used', '模型配額已用']]],
+          ringMode: ['右下角圓環指標', '揀 Studio 圓環顯示模型配額嘅剩餘 / 已用百分比，或者熄咗淨用原生', [['quota', '模型配額剩餘'], ['quota-used', '模型配額已用'], ['off', '關閉（用原生）']]],
+          nativeContextRing: ['互補雙環', '保留原生上下文圓環，同配額圓環並排顯示；熄咗就淨係顯示單環'],
           turnBadges: ['每輪對話 #T 徽章', '喺每輪 AI 回覆底部顯示模型名、Token 消耗同生成速度'],
           hudTopBar: ['頂部上下文條', '喺輸入框上面顯示上下文佔比進度條'],
           hudTopBarMode: ['上下文條顯示模式', '切換頂部上下文進度條主數值顯示剩餘百分比定已用百分比', [['remaining', '剩餘百分比'], ['used', '已用百分比']]],
@@ -3765,12 +4622,21 @@
         invalidToast: (k) => `Invalid value for ${k}`,
         saveErrToast: (e) => `Save failed: ${e}`,
         grpBasics: 'Basic Settings',
+        grpAppearance: 'Appearance',
+        grpMotion: 'Motion & Flair',
+        grpEfficiency: 'Productivity',
         grpTranslation: 'Language & Translation',
         pageTranslateOnShort: 'Market Translate',
-        grpLayout: 'Layout Tweaks',
-        grpAdvanced: 'Advanced & Extras',
         grpTelemetry: 'Usage Stats',
         grpNotify: 'Mobile Push',
+        grpLabs: 'Labs',
+        labsIntro: 'Experimental features in testing. Behavior may change before graduating to a standard section.',
+        labsGateTitle: 'Enable Pre-release Updates First',
+        labsGateDesc: 'Labs features require the beta channel.\nEnable pre-release updates to unlock.',
+        labsGateBtn: 'Enable Pre-release Updates',
+        labsGateLink: 'Open Updates Settings',
+        labsEmptyTitle: 'No experimental features yet',
+        labsEmptyDesc: 'There are currently no active experiments. Upcoming prototypes will appear here first.',
         countBadge: (n) => `${n}`,
         activeRatioBadge: (on, total) => `${on}/${total} on`,
         statsOnBadge: 'Enabled',
@@ -3834,21 +4700,28 @@
         items: {
           language: ['Interface Language', 'Global UI localization while keeping code and chat intact', [['zh-CN', '简体中文'], ['zh-TW', '繁體中文'], ['yue', '粵語'], ['en', 'English'], ['ja', '日本語']]],
           pluginPageTranslate: ['Marketplace Google Translate', 'Embed an on-demand Google Translate pill on Plugin Marketplace list & detail pages (zero model tokens)'],
+          thoughtTranslate: ['On-Demand Thought Translation', 'Show a compact translate button beside "Thought for Xs" headers to translate into the UI language on click'],
+          thoughtAutoTranslate: ['Auto-Translate Thought Summaries', 'Automatically translate expanded, completed thought blocks into the UI language'],
+          thoughtAutoExpand: ['Auto-Expand Thoughts', 'Keep thought summaries open for continuous translated reading'],
           homeLayout: ['Home Layout', 'New-chat home style: Usage Dashboard / Classic / Native', [['studio', 'Usage Dashboard'], ['classic', 'Classic'], ['off', 'Native']]],
           palette: ['Color Palette', 'Pick an explicit light or dark palette regardless of host theme, or keep Host Native', PALETTE_OPTS.en],
           glassEffect: ['Frosted Glass Effect', 'Frosted surfaces with 1px specular borders, floating media pills & focus halos'],
-          logoInk: ['Logo Color', 'Tint the top-left app icon and home mark with accent color or text color', [['accent', 'Accent Color'], ['foreground', 'Text Color']]],
+          logoInk: ['Logo Color', 'Tint the top-left app icon and home mark with accent, text color, or keep the native icon', [['accent', 'Accent Color'], ['foreground', 'Text Color'], ['host', 'Native Icon']]],
           sidebarRestyle: ['Claude Sidebar Style', 'Apply Claude-style sidebar row height and hover highlight'],
           sidebarCompact: ['Compact Sidebar', 'Tighter spacing for both the chat sidebar and Studio panel'],
           composerRestyle: ['Claude Composer Style', 'Use Claude-style rounded input card with a minimal footer'],
+          stepTimelineStyle: ['Step Timeline & Icons', 'Add semantic wireframe icons and vertical guide lines or thin-divider cards for thought & tool steps', [['guide', 'Guide Line'], ['card', 'Card'], ['off', 'Native']]],
+          workedForSummary: ['Worked-for Header Summary', 'Show compact tool, thought, and progress counts beside the native "Worked for" header'],
           placeholderStyle: ['Input Prompt Text', 'Show Claude-style prompt copy or keep the native prompt', [['studio', 'Claude Style'], ['host', 'Native']]],
-          periodicSelector: ['Gemini 4 Periodic Table', 'Add a sparkle button beside model name to pick from the Periodic Table'],
+          periodicSelector: ['Gemini 4 Periodic Table', 'Click the model name to pick from the Periodic Table'],
           orchestratorSwitch: ['Orchestrator Quick Switch', 'Add a compact switch beside the model selector to toggle Orchestrator mode in one click'],
           fileLinkContextMenu: ['Chat File Link Context Menu', 'Right-click local file links in chat to open the file, show it in its folder, or copy its full path'],
           toolbarPluginPin: ['Titlebar Plugin Pinning', 'Allow pinning UI sidecar plugins to the conversation titlebar from ⋮ → Plugins'],
+          quotaAutoRetry: ['Auto-Retry on Quota Reset', 'Show an opt-in auto-retry checkbox beside Retry when a quota limit banner appears'],
           geminiLoader: ['Loading Animation', 'Gemini found a new toy'],
+          compactEnhance: ['/compact Enhancements', 'Show inline guidance for /compact and /btw and enable quick preset fill'],
           compactPreset: [
-            '/compact Preset Prompt',
+            'Preset Prompt',
             'Optional compaction directive pre-filled after clicking /compact (never auto-sends)',
             [
               ['empty', 'Empty (Manual)'],
@@ -3866,7 +4739,8 @@
           pinRightPane: ['Pin Claude Studio Sidebar', 'Keep Claude Studio pinned on the right'],
           usageStatsEnabled: ['Built-in Usage Stats', 'Show footer stats, capacity ring, and context progress bar'],
           inlineStats: ['Footer Stats & Ring', 'Show generation speed, cache rate & capacity ring in the composer footer'],
-          ringMode: ['Ring Metric', 'Choose remaining or used % of context window or model quota for the bottom-right ring', [['context', 'Context Left'], ['context-used', 'Context Used'], ['quota', 'Quota Left'], ['quota-used', 'Quota Used']]],
+          ringMode: ['Ring Metric', 'Choose remaining or used % of model quota for the Studio ring, or turn off to use native only', [['quota', 'Quota Left'], ['quota-used', 'Quota Used'], ['off', 'Off (Use Native)']]],
+          nativeContextRing: ['Dual Rings', 'Keep native context ring beside the quota ring; turn off for single ring'],
           turnBadges: ['Per-Turn #T Badges', 'Show model name, token usage, and speed under each AI reply'],
           hudTopBar: ['Top Context Bar', 'Show a context usage bar above the input box'],
           hudTopBarMode: ['Context Bar Metric', 'Show remaining or used percentage as the primary readout on the top context bar', [['remaining', 'Remaining %'], ['used', 'Used %']]],
@@ -3934,12 +4808,21 @@
         invalidToast: (k) => `${k} の値が無効です`,
         saveErrToast: (e) => `保存エラー：${e}`,
         grpBasics: '基本設定',
+        grpAppearance: '外観スタイル',
+        grpMotion: 'モーション',
+        grpEfficiency: '効率化ツール',
         grpTranslation: '言語と翻訳',
         pageTranslateOnShort: '市場翻訳',
-        grpLayout: 'レイアウト調整',
-        grpAdvanced: '拡張インタラクション',
         grpTelemetry: '使用量統計',
         grpNotify: 'スマホ通知',
+        grpLabs: 'ラボ',
+        labsIntro: '検証中の実験的機能です。仕様は変更される場合があり、安定後に通常カテゴリへ移行されます。',
+        labsGateTitle: 'テスト版配信を有効にしてください',
+        labsGateDesc: 'ラボ機能はテスト版チャネル向けです。\nテスト版配信を有効にすると利用できます。',
+        labsGateBtn: 'テスト版配信を有効にする',
+        labsGateLink: 'バージョン更新設定を開く',
+        labsEmptyTitle: '実験機能はありません',
+        labsEmptyDesc: '現在お試しいただける実験機能はありません。今後の新機能は先にここへ追加されます。',
         countBadge: (n) => `${n} 件`,
         activeRatioBadge: (on, total) => `${on}/${total} 有効`,
         statsOnBadge: '有効',
@@ -4003,21 +4886,28 @@
         items: {
           language: ['表示言語', 'コードと本文を保護しつつ UI 全体を 5 言語化', [['zh-CN', '简体中文'], ['zh-TW', '繁體中文'], ['yue', '粵語'], ['en', 'English'], ['ja', '日本語']]],
           pluginPageTranslate: ['マーケットプレイス翻訳', 'プラグイン市場の一覧・詳細ページ上部に Google 翻訳ボタンを配置（クリック時のみ翻訳・トークン消費なし）'],
+          thoughtTranslate: ['思考サマリーオンデマンド翻訳', '「Thought for Xs」見出しの右側に翻訳ボタンを表示し、クリック時に現在の表示言語へ翻訳します'],
+          thoughtAutoTranslate: ['思考サマリー自動翻訳', '展開済みかつ完了した思考ブロックを自動的に表示言語へ翻訳します'],
+          thoughtAutoExpand: ['思考プロセスを自動展開', '思考サマリーを開いたままにし、訳文を続けて読みやすくします'],
           homeLayout: ['ホームレイアウト', '新規チャット画面：使用量ダッシュボード / クラシック / 標準', [['studio', '使用量ボード'], ['classic', 'クラシック'], ['off', '標準']]],
           palette: ['テーマ配色', 'ホストの明暗に関係なくライト／ダーク配色を直接指定、またはホスト標準を維持', PALETTE_OPTS.ja],
           glassEffect: ['すりガラス質感', '入力欄・浮遊パネルのすりガラス＆高光枠、画像プレビューカプセル、フォーカス光輪'],
-          logoInk: ['ロゴの色', '左上のアプリアイコンとホームロゴをアクセント色または文字色で表示', [['accent', 'アクセント色'], ['foreground', '文字色']]],
+          logoInk: ['ロゴの色', '左上のアプリアイコンとホームロゴをアクセント色・文字色・標準アイコンから選択', [['accent', 'アクセント色'], ['foreground', '文字色'], ['host', '標準アイコン']]],
           sidebarRestyle: ['サイドバー最適化', 'Claude 風の行高とホバーハイライトを適用'],
           sidebarCompact: ['コンパクトサイドバー', 'サイドバーと Studio パネルの余白を詰めてより多く表示'],
           composerRestyle: ['Claude 風入力欄', 'Claude 風の角丸入力欄とシンプルなフッターに調整'],
+          stepTimelineStyle: ['ステップ視覚・ガイド線', '思考ブロックとツール手順に意味アイコンを追加し、左ガイド線またはカード区切りを選択', [['guide', 'ガイド線'], ['card', 'カード'], ['off', '標準']]],
+          workedForSummary: ['折りたたみ見出し統計', '「Worked for」折りたたみ見出しの右側にツール数・思考回数・進捗を簡潔に表示'],
           placeholderStyle: ['入力欄ガイド文', 'Claude 風のガイド文または標準の案内文を選択', [['studio', 'Claude 風'], ['host', '標準']]],
-          periodicSelector: ['Gemini 4 元素周期表', 'モデル名横に星ボタンを追加し、周期表からモデルを選択'],
+          periodicSelector: ['Gemini 4 元素周期表', 'モデル名をクリックして周期表からモデルを選択'],
           orchestratorSwitch: ['Orchestrator クイック切替', 'モデル名横にスイッチを追加し、通常モデルと Orchestrator をワンクリック切替'],
           fileLinkContextMenu: ['チャット内ファイル右クリックメニュー', '会話内のローカルファイルリンクを右クリックして、ファイルを開く・フォルダに表示・パスをコピー'],
           toolbarPluginPin: ['タイトルバーへのプラグイン固定', '「⋮ → プラグイン」からサイドカープラグインを会話上部バーに固定してワンクリック切替'],
+          quotaAutoRetry: ['制限解除後に自動リトライ', '上限到達バナーの再試行ボタン横に「解除後に自動リトライ」チェックを表示'],
           geminiLoader: ['読み込みアニメ', 'Gemini が新しいおもちゃを見つけた'],
+          compactEnhance: ['/compact 強化', '/compact・/btw 入力時にインライン案内を表示し、プリセット挿入を有効化'],
           compactPreset: [
-            '/compact プリセット指示',
+            'プリセット指示',
             '/compact ボタン押下後に自動入力する圧縮指示（自動送信はせず、確認後に Enter）',
             [
               ['empty', '空（手動入力）'],
@@ -4035,7 +4925,8 @@
           pinRightPane: ['Claude Studio をサイドバー常駐', 'オンにすると Claude Studio を常時表示'],
           usageStatsEnabled: ['内蔵使用量統計を有効化', 'フッター統計・残量リング・コンテキストバーを表示します'],
           inlineStats: ['フッター統計＆残量リング', '入力欄フッターに生成速度・キャッシュ率・残量リングを表示します'],
-          ringMode: ['右下リング指標', 'コンテキストまたはモデルクォータの残量 / 使用率を選択', [['context', 'コンテキスト残量'], ['context-used', 'コンテキスト使用率'], ['quota', 'クォータ残量'], ['quota-used', 'クォータ使用率']]],
+          ringMode: ['右下リング指標', 'Studio リングでモデルクォータの残量 / 使用率を表示、またはオフにしてネイティブのみ使用', [['quota', 'クォータ残量'], ['quota-used', 'クォータ使用率'], ['off', 'オフ（ネイティブ）']]],
+          nativeContextRing: ['デュアルリング', 'ネイティブのコンテキストリングをクォータリングと並べて表示（オフでシングル表示）'],
           turnBadges: ['ターン毎 #T バッジ', '各応答の下にモデル名・Token 消費・生成速度を表示'],
           hudTopBar: ['上部コンテキストバー', '入力欄の上にコンテキスト使用率バーを表示'],
           hudTopBarMode: ['コンテキストバー表示', '上部コンテキストバーの主表示を残量 % または使用率 % に切替', [['remaining', '残量 %'], ['used', '使用率 %']]],
@@ -4048,6 +4939,7 @@
     const HUD_CHILD_KEYS = new Set([
       'inlineStats',
       'ringMode',
+      'nativeContextRing',
       'turnBadges',
       'hudTopBar',
       'hudTopBarMode',
@@ -4055,9 +4947,7 @@
       'hudRimProgress',
     ]);
 
-    const SUB_ROW_KEYS = new Set([
-      'hudTopBarMode',
-    ]);
+    const SUB_ROW_KEYS = new Set();
 
     const COMPACT_PRESET_COPY = {
       'zh-CN': {
@@ -4104,13 +4994,15 @@
 
     const SECTION_ICONS = {
       basics: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.2" fill="var(--bg)"/><circle cx="15" cy="17" r="2.2" fill="var(--bg)"/></svg>',
+      appearance: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/><path d="M9 12h12"/></svg>',
+      motion: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9Z"/><path d="M19 3v3"/><path d="M17.5 4.5h3"/></svg>',
+      efficiency: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3L4.5 14h6.5L10 21l9.5-11H13z"/></svg>',
       translation: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a13.5 13.5 0 0 1 0 18 13.5 13.5 0 0 1 0-18"/></svg>',
-      layout: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/><path d="M9 12h12"/></svg>',
-      advanced: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9Z"/><path d="M19 3v3"/><path d="M17.5 4.5h3"/></svg>',
       telemetry: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19v-5"/><path d="M12 19V5"/><path d="M19 19v-9"/></svg>',
       notify: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 9a5.5 5.5 0 0 1 11 0c0 5.5 2.5 7.5 2.5 7.5H4s2.5-2 2.5-7.5"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>',
       scripts: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m5 7 5 5-5 5"/><path d="M12 17h7"/></svg>',
       updates: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m8 11 4 4 4-4"/><path d="M5 19h14"/></svg>',
+      labs: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v5.5L4.8 18.2A2 2 0 0 0 6.5 21h11a2 2 0 0 0 1.7-2.8L14 8.5V3"/><path d="M7.8 14.5h8.4"/></svg>',
     };
 
     function setSectionTitle(el, iconKey, text) {
@@ -4137,32 +5029,47 @@
         keys: ['pinRightPane', 'palette', 'homeLayout'],
       },
       {
+        id: 'appearance',
+        iconKey: 'appearance',
+        titleKey: 'grpAppearance',
+        keys: ['glassEffect', 'composerRestyle', 'stepTimelineStyle', 'sidebarRestyle', 'sidebarCompact', 'placeholderStyle', 'logoInk', 'periodicSelector', 'effortSliderStyle', 'effortAccent'],
+      },
+      {
+        id: 'motion',
+        iconKey: 'motion',
+        titleKey: 'grpMotion',
+        keys: ['mascot', 'smoothCaret', 'homeRipple', 'geminiLoader'],
+      },
+      {
+        id: 'efficiency',
+        iconKey: 'efficiency',
+        titleKey: 'grpEfficiency',
+        keys: ['orchestratorSwitch', 'toolbarPluginPin', 'fileLinkContextMenu', 'workedForSummary', 'quotaAutoRetry', 'compactEnhance', 'compactPreset'],
+      },
+      {
         id: 'translation',
         iconKey: 'translation',
         titleKey: 'grpTranslation',
         keys: ['language', 'pluginPageTranslate'],
       },
       {
-        id: 'layout',
-        iconKey: 'layout',
-        titleKey: 'grpLayout',
-        keys: ['glassEffect', 'sidebarRestyle', 'sidebarCompact', 'placeholderStyle', 'logoInk', 'geminiLoader', 'smoothCaret', 'mascot', 'homeRipple'],
-      },
-      {
-        id: 'advanced',
-        iconKey: 'advanced',
-        titleKey: 'grpAdvanced',
-        keys: ['composerRestyle', 'periodicSelector', 'orchestratorSwitch', 'compactPreset', 'fileLinkContextMenu', 'toolbarPluginPin', 'effortSliderStyle', 'effortAccent'],
-      },
-      {
         id: 'telemetry',
         iconKey: 'telemetry',
         titleKey: 'grpTelemetry',
-        keys: ['usageStatsEnabled', 'inlineStats', 'ringMode', 'turnBadges', 'hudTopBar', 'hudTopBarMode', 'hudBottomBar', 'hudRimProgress'],
+        keys: ['usageStatsEnabled', 'inlineStats', 'ringMode', 'nativeContextRing', 'turnBadges', 'hudTopBar', 'hudTopBarMode', 'hudBottomBar', 'hudRimProgress'],
+      },
+      {
+        id: 'labs',
+        iconKey: 'labs',
+        titleKey: 'grpLabs',
+        keys: ['thoughtTranslate', 'thoughtAutoTranslate', 'thoughtAutoExpand'],
       },
     ];
 
-    const ALL_SETTINGS_GROUP_IDS = ['basics', 'translation', 'layout', 'advanced', 'telemetry', 'notify', 'updates'];
+    const ALL_SETTINGS_GROUP_IDS = ['basics', 'appearance', 'motion', 'efficiency', 'translation', 'telemetry', 'notify', 'updates', 'labs'];
+    const SETTINGS_RAIL_DIVIDER_BEFORE = new Set(['telemetry']);
+    const LEGACY_SETTINGS_GROUP_IDS = ['basics', 'translation', 'layout', 'advanced', 'telemetry', 'notify', 'updates'];
+    const LEGACY_GROUP_MAP = { layout: 'appearance', advanced: 'efficiency' };
     const SETTINGS_GROUP_SET = new Set(ALL_SETTINGS_GROUP_IDS);
     const DEFAULT_OPEN_SETTINGS_GROUP = 'updates';
 
@@ -4318,7 +5225,7 @@
         if (!migratedV3) {
           const parsed = raw ? JSON.parse(raw) : [];
           const nonSettings = Array.isArray(parsed)
-            ? parsed.filter((x) => typeof x === 'string' && !SETTINGS_GROUP_SET.has(x))
+            ? parsed.filter((x) => typeof x === 'string' && !SETTINGS_GROUP_SET.has(x) && x !== 'layout' && x !== 'advanced')
             : [];
           const initial = new Set([...nonSettings, ...defaultCollapsedSettingsIds()]);
           window.localStorage?.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify(Array.from(initial)));
@@ -4329,6 +5236,22 @@
         if (!raw) return new Set(defaultCollapsedSettingsIds());
         const arr = JSON.parse(raw);
         const set = new Set(Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : defaultCollapsedSettingsIds());
+        const hasLegacy = set.has('layout')
+          || set.has('advanced')
+          || (LEGACY_SETTINGS_GROUP_IDS.some((id) => set.has(id)) && !set.has('appearance') && !set.has('motion') && !set.has('efficiency'));
+        if (hasLegacy) {
+          const legacyOpenId = LEGACY_SETTINGS_GROUP_IDS.find((id) => !set.has(id)) || '';
+          const mappedOpen = LEGACY_GROUP_MAP[legacyOpenId]
+            || (SETTINGS_GROUP_SET.has(legacyOpenId) ? legacyOpenId : DEFAULT_OPEN_SETTINGS_GROUP);
+          set.delete('layout');
+          set.delete('advanced');
+          set.delete(mappedOpen);
+          enforceSettingsAccordion(set, mappedOpen);
+          try {
+            window.localStorage?.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify(Array.from(set)));
+          } catch {}
+          return set;
+        }
         return enforceSettingsAccordion(set);
       } catch {
         return new Set(defaultCollapsedSettingsIds());
@@ -4352,6 +5275,16 @@
         el.classList.toggle('is-collapsed', isCollapsed);
         const headEl = el.querySelector('.section-head');
         if (headEl) headEl.setAttribute('aria-expanded', String(!isCollapsed));
+      }
+      const rail = typeof document.getElementById === 'function' ? document.getElementById('settings-rail') : null;
+      if (rail && typeof rail.querySelectorAll === 'function') {
+        const railBtns = rail.querySelectorAll('button.settings-rail-btn[data-group-id]');
+        for (const btn of railBtns) {
+          const gid = btn.getAttribute('data-group-id');
+          const isOpen = Boolean(gid && !collapsedGroups.has(gid));
+          btn.classList.toggle('is-active', isOpen);
+          btn.setAttribute('aria-selected', String(isOpen));
+        }
       }
     }
 
@@ -4410,6 +5343,134 @@
       const lang = currentConfig?.language;
       const base = lang === 'en' || lang === 'ja' ? TEXTS.en : TEXTS['zh-CN'];
       return { ...base, ...(TEXTS[lang] || TEXTS['zh-CN']) };
+    }
+
+    const SETTINGS_RAIL_LABELS = {
+      'zh-CN': {
+        basics: '基础',
+        appearance: '外观',
+        motion: '动效',
+        efficiency: '效率',
+        translation: '语言',
+        telemetry: '用量',
+        notify: '推送',
+        updates: '更新',
+        labs: '实验',
+      },
+      'zh-TW': {
+        basics: '基礎',
+        appearance: '外觀',
+        motion: '動效',
+        efficiency: '效率',
+        translation: '語言',
+        telemetry: '用量',
+        notify: '推播',
+        updates: '更新',
+        labs: '實驗',
+      },
+      yue: {
+        basics: '基礎',
+        appearance: '外觀',
+        motion: '動效',
+        efficiency: '效率',
+        translation: '語言',
+        telemetry: '用量',
+        notify: '推送',
+        updates: '更新',
+        labs: '實驗',
+      },
+      en: {
+        basics: 'Basic',
+        appearance: 'Look',
+        motion: 'Motion',
+        efficiency: 'Tools',
+        translation: 'Lang',
+        telemetry: 'Stats',
+        notify: 'Push',
+        updates: 'Update',
+        labs: 'Labs',
+      },
+      ja: {
+        basics: '基本',
+        appearance: '外観',
+        motion: '動き',
+        efficiency: '効率',
+        translation: '言語',
+        telemetry: '統計',
+        notify: '通知',
+        updates: '更新',
+        labs: '実験',
+      },
+    };
+
+    function renderSettingsRail() {
+      const rail = document.getElementById('settings-rail');
+      if (!rail) return;
+      const lang = currentConfig?.language || 'zh-CN';
+      const t = getT();
+      const shortLabels = SETTINGS_RAIL_LABELS[lang] || SETTINGS_RAIL_LABELS['zh-CN'];
+      const fullTitles = {
+        basics: t.grpBasics,
+        appearance: t.grpAppearance,
+        motion: t.grpMotion,
+        efficiency: t.grpEfficiency,
+        translation: t.grpTranslation,
+        telemetry: t.grpTelemetry,
+        notify: t.grpNotify || t.notifyTitle,
+        updates: lang === 'ja' ? 'アップデート' : lang === 'en' ? 'Updates & Sync' : '版本更新',
+        labs: t.grpLabs,
+      };
+      rail.innerHTML = '';
+      for (const gid of ALL_SETTINGS_GROUP_IDS) {
+        if (SETTINGS_RAIL_DIVIDER_BEFORE.has(gid)) {
+          const sep = document.createElement('div');
+          sep.className = 'settings-rail-sep';
+          sep.setAttribute('role', 'separator');
+          sep.setAttribute('aria-hidden', 'true');
+          rail.appendChild(sep);
+        }
+        const isOpen = !collapsedGroups.has(gid);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'settings-rail-btn' + (isOpen ? ' is-active' : '');
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('data-group-id', gid);
+        btn.setAttribute('aria-selected', String(isOpen));
+        btn.title = fullTitles[gid] || shortLabels[gid] || gid;
+
+        const ico = document.createElement('span');
+        ico.className = 'settings-rail-ico';
+        ico.setAttribute('aria-hidden', 'true');
+        ico.innerHTML = SECTION_ICONS[gid] || '';
+
+        const lbl = document.createElement('span');
+        lbl.className = 'settings-rail-lbl';
+        lbl.textContent = shortLabels[gid] || gid;
+
+        btn.append(ico, lbl);
+
+        if (gid === 'notify' && notifyConfig?.enabled) {
+          const dot = document.createElement('span');
+          dot.className = 'settings-rail-dot';
+          dot.setAttribute('aria-hidden', 'true');
+          btn.appendChild(dot);
+        } else if (gid === 'updates' && lastUpdateCheck?.hasUpdate) {
+          const dot = document.createElement('span');
+          dot.className = 'settings-rail-dot is-accent';
+          dot.setAttribute('aria-hidden', 'true');
+          btn.appendChild(dot);
+        }
+
+        btn.addEventListener('click', () => {
+          setSettingsAccordionOpen(gid);
+          try {
+            window.scrollTo({ top: 0, behavior: 'instant' });
+          } catch {
+            window.scrollTo(0, 0);
+          }
+        });
+        rail.appendChild(btn);
+      }
     }
 
     function parseColorLuminance(raw) {
@@ -4493,12 +5554,35 @@
       }
     }
 
-    function showToast(msg) {
+    function showToast(msg, kind = 'ok') {
       const el = document.getElementById('toast');
+      if (!el) return;
       el.textContent = msg;
+      el.classList.toggle('is-err', kind === 'err');
       el.classList.add('show');
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    function getSettingDisplayName(key, t) {
+      const lang = currentConfig?.language || 'zh-CN';
+      const itemLabel = t?.items?.[key]?.[0];
+      if (itemLabel) return itemLabel;
+      if (key === 'receivePrerelease') {
+        return lang === 'zh-CN'
+          ? '接受测试版本推送'
+          : lang === 'zh-TW'
+          ? '接受測試版本推送'
+          : lang === 'yue'
+          ? '接收測試版本推送'
+          : lang === 'ja'
+          ? 'テスト版の配信を受け取る'
+          : 'Pre-release Updates';
+      }
+      if (key === 'thoughtTranslate' || key === 'thoughtAutoTranslate') {
+        return lang === 'en' ? 'Thought Translation' : lang === 'ja' ? '思考プロセス翻訳' : (lang === 'zh-TW' || lang === 'yue') ? '思考摘要翻譯' : '思考摘要翻译';
+      }
+      return key;
     }
 
     function isValidHttpUrlClient(raw) {
@@ -4896,6 +5980,7 @@
         renderNotifyCreds();
       }
       updateNotifyBadgesAndDirtyHint();
+      renderSettingsRail();
     }
 
     async function loadNotifyConfig() {
@@ -5170,6 +6255,7 @@
       const selfLbl = document.getElementById('btn-self-update-lbl');
       if (selfLbl) selfLbl.textContent = t.btnSelfUpdate;
       renderHeaderUpgradePill();
+      renderSettingsRail();
     }
 
     function renderStaticChrome() {
@@ -5282,10 +6368,16 @@
     }
 
     function isRowDimmed(key, cfg) {
+      if (key === 'placeholderStyle' && cfg?.composerRestyle === false) return true;
+      if (key === 'homeRipple' && cfg?.homeLayout === 'off') return true;
+      if (key === 'pluginPageTranslate' && cfg?.language === 'en') return true;
       if (key === 'effortAccent' && cfg.effortSliderStyle !== 'claude') return true;
+      if (key === 'compactPreset' && cfg.compactEnhance === false) return true;
       if (HUD_CHILD_KEYS.has(key) && !isUsageStatsOn(cfg)) return true;
       if (key === 'ringMode' && cfg.inlineStats === false) return true;
+      if (key === 'nativeContextRing' && (cfg.inlineStats === false || cfg.ringMode === 'off')) return true;
       if (key === 'hudTopBarMode' && cfg.hudTopBar !== true) return true;
+      if (key === 'thoughtAutoExpand' && (cfg.thoughtTranslate === false || !cfg.thoughtAutoTranslate)) return true;
       return false;
     }
 
@@ -5308,29 +6400,39 @@
         const showPageTr = langVal !== 'en' && cfg.pluginPageTranslate !== false && t.pageTranslateOnShort;
         return { text: showPageTr ? `${langLbl} · ${t.pageTranslateOnShort}` : langLbl, cls: '' };
       }
-      if (groupId === 'layout') {
+      if (groupId === 'appearance') {
         const flags = [
           cfg.glassEffect !== false,
+          Boolean(cfg.composerRestyle),
+          cfg.stepTimelineStyle !== 'off',
           Boolean(cfg.sidebarRestyle),
           Boolean(cfg.sidebarCompact),
           cfg.placeholderStyle !== 'host',
-          cfg.logoInk !== 'foreground',
-          cfg.geminiLoader !== false,
-          Boolean(cfg.smoothCaret),
-          cfg.mascot === 'crab',
-          Boolean(cfg.homeRipple),
+          cfg.logoInk !== 'host',
+          Boolean(cfg.periodicSelector),
+          cfg.effortSliderStyle === 'off' ? false : cfg.effortSliderStyle === 'claude' ? Boolean(cfg.effortAccent) : true,
         ];
         const on = flags.filter(Boolean).length;
         return { text: t.activeRatioBadge(on, flags.length), cls: '' };
       }
-      if (groupId === 'advanced') {
+      if (groupId === 'motion') {
         const flags = [
-          Boolean(cfg.composerRestyle),
-          Boolean(cfg.periodicSelector),
+          cfg.mascot === 'crab',
+          Boolean(cfg.smoothCaret),
+          Boolean(cfg.homeRipple),
+          cfg.geminiLoader !== false,
+        ];
+        const on = flags.filter(Boolean).length;
+        return { text: t.activeRatioBadge(on, flags.length), cls: '' };
+      }
+      if (groupId === 'efficiency') {
+        const flags = [
           cfg.orchestratorSwitch !== false,
-          cfg.fileLinkContextMenu !== false,
           cfg.toolbarPluginPin !== false,
-          cfg.effortSliderStyle === 'off' ? false : cfg.effortSliderStyle === 'claude' ? Boolean(cfg.effortAccent) : true,
+          cfg.fileLinkContextMenu !== false,
+          cfg.workedForSummary !== false,
+          cfg.quotaAutoRetry !== false,
+          cfg.compactEnhance !== false,
         ];
         const on = flags.filter(Boolean).length;
         return { text: t.activeRatioBadge(on, flags.length), cls: '' };
@@ -5340,11 +6442,749 @@
           ? { text: t.statsOnBadge, cls: 'is-compat' }
           : { text: t.statsOffBadge, cls: '' };
       }
+      if (groupId === 'labs') {
+        const labsDef = GROUP_DEFS.find((g) => g.id === 'labs');
+        if (!labsDef || labsDef.keys.length === 0) {
+          return { text: t.countBadge(0), cls: '' };
+        }
+        const flags = [
+          cfg.thoughtTranslate !== false,
+          cfg.thoughtTranslate !== false && Boolean(cfg.thoughtAutoTranslate) && Boolean(cfg.thoughtAutoExpand),
+        ];
+        const on = cfg?.receivePrerelease ? flags.filter(Boolean).length : 0;
+        return { text: t.activeRatioBadge(on, flags.length), cls: '' };
+      }
       return { text: t.countBadge(0), cls: '' };
     }
 
     let lastFormRenderKey = '';
     let compactDraftDirty = false;
+    let i18nPacksExpanded = false;
+
+    const AI_TR_DEFAULT_MODELS = [
+      { id: 'gemma-4-26b-a4b-it', label: 'Gemma 4 26B MoE' },
+      { id: 'gemma-4-31b-it', label: 'Gemma 4 31B' },
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite' },
+      { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite' },
+    ];
+
+    function getAiTrModelNote(modelId, lang = currentConfig.language || 'zh-CN') {
+      const table = {
+        'gemma-4-26b-a4b-it': {
+          'zh-CN': '约1.4万次/天 · 极速均衡',
+          'zh-TW': '約1.4萬次/天 · 極速均衡',
+          yue: '約1.4萬次/天 · 極速均衡',
+          en: '~14.4K/day · Fast & Balanced',
+          ja: '約1.4万回/日 · 高速バランス',
+        },
+        'gemma-4-31b-it': {
+          'zh-CN': '约1.4万次/天 · 精翻高质',
+          'zh-TW': '約1.4萬次/天 · 精翻高質',
+          yue: '約1.4萬次/天 · 精翻高質',
+          en: '~14.4K/day · High Quality',
+          ja: '約1.4万回/日 · 高精度',
+        },
+        'gemini-3.5-flash-lite': {
+          'zh-CN': '约500次/天 · 长文稳健',
+          'zh-TW': '約500次/天 · 長文穩健',
+          yue: '約500次/天 · 長文穩健',
+          en: '~500/day · Long-Text Solid',
+          ja: '約500回/日 · 長文安定',
+        },
+        'gemini-3.1-flash-lite': {
+          'zh-CN': '约500次/天 · 轻量备选',
+          'zh-TW': '約500次/天 · 輕量備選',
+          yue: '約500次/天 · 輕量備選',
+          en: '~500/day · Lightweight',
+          ja: '約500回/日 · 軽量予備',
+        },
+      };
+      const entry = table[String(modelId || '').trim()];
+      if (!entry) return '';
+      return entry[lang] || entry['zh-CN'] || '';
+    }
+
+    const aiTrState = {
+      loaded: false,
+      loading: false,
+      open: false,
+      saving: false,
+      testing: false,
+      dirty: false,
+      keyRevealed: false,
+      apiKeyInput: '',
+      config: {
+        hasKey: false,
+        keyMasked: '',
+        hasEnvKey: false,
+        model: 'gemma-4-26b-a4b-it',
+        fallbackModel: 'gemma-4-31b-it',
+        longTextModel: 'gemini-3.5-flash-lite',
+        customPrompt: '',
+        autoTranslateThoughts: false,
+      },
+      models: AI_TR_DEFAULT_MODELS.slice(),
+      testResult: null,
+    };
+
+    function getAiTrCopy(lang = currentConfig.language || 'zh-CN') {
+      if (lang === 'en') {
+        return {
+          title: 'AI Studio Engine',
+          sub: 'Optional key for higher-quality translation; uses Google Translate when unset',
+          pillKey: 'Key Saved',
+          pillEnv: 'Env Key',
+          pillFallback: 'Google Translate',
+          keyLabel: 'API Key',
+          keyHint: 'Local only',
+          keyEnvHint: 'Using env key',
+          keyPlaceholderNew: 'AIzaSy...',
+          keyPlaceholderSaved: 'Enter new key to replace',
+          primaryModel: 'Primary Model',
+          fallbackModel: 'Fallback Model',
+          fallbackNone: 'None (Google Translate)',
+          longTextModel: 'Long-Text Model',
+          longTextHint: 'Changelogs',
+          chainLabel: 'Fallback: ',
+          chainGoogle: 'Google Translate',
+          customPromptLabel: 'Style Prompt',
+          customPromptHint: 'Optional',
+          customPromptPlaceholder: 'e.g. Concise dev tone; keep library names in English',
+          presetsLabel: 'Presets:',
+          presets: [
+            ['Frontend / UI', 'Use concise frontend and UI engineering phrasing; keep DOM, CSS, SVG, component names, and code identifiers intact; render visual hierarchy, spacing, motion, and interaction details naturally.'],
+            ['Academic', 'Formal academic style; preserve standard domain terminology and equations accurately.'],
+            ['Casual', 'Plain, conversational phrasing; avoid stiff literal translation.'],
+          ],
+          btnTest: 'Test',
+          btnTesting: 'Testing...',
+          btnSave: 'Save',
+          btnSaving: 'Saving...',
+          btnClearKey: 'Clear Key',
+          savedToast: 'AI Studio settings saved',
+          clearedToast: 'API key cleared',
+          saveErr: (msg) => `Save failed: ${msg}`,
+          testErr: (msg) => `Test failed: ${msg}`,
+          samplePrefix: 'Sample: ',
+          outputPrefix: 'Output: ',
+        };
+      }
+      if (lang === 'ja') {
+        return {
+          title: 'AI Studio 精翻エンジン',
+          sub: '未設定時は Google 翻訳を自動で使用します',
+          pillKey: 'Key 設定済',
+          pillEnv: '環境変数',
+          pillFallback: 'Google 翻訳',
+          keyLabel: 'API Key',
+          keyHint: 'ローカル保存',
+          keyEnvHint: '環境変数を使用中',
+          keyPlaceholderNew: 'AIzaSy...',
+          keyPlaceholderSaved: '新しい Key を入力して更新',
+          primaryModel: '主力モデル',
+          fallbackModel: '代替モデル',
+          fallbackNone: 'なし（Google 翻訳へ）',
+          longTextModel: '長文モデル',
+          longTextHint: '更新履歴向け',
+          chainLabel: 'フォールバック：',
+          chainGoogle: 'Google 翻訳',
+          customPromptLabel: '翻訳スタイル',
+          customPromptHint: '任意',
+          customPromptPlaceholder: '例：簡潔な開発者向け表現、専門用語は英語のまま',
+          presetsLabel: '例：',
+          presets: [
+            ['フロント・UI', '簡潔で自然なフロントエンド・UI開発向け表現にし、DOM・CSS・SVG・コンポーネント名やコード識別子は英語のまま残し、視覚階層・余白・インタラクションの手触りを自然に訳す。'],
+            ['学術・論文', '正確で落ち着いた学術調で訳し、専門用語の訳語を統一する。'],
+            ['やさしい口調', '硬い直訳を避け、わかりやすく自然な話し言葉寄りで訳す。'],
+          ],
+          btnTest: '接続テスト',
+          btnTesting: 'テスト中...',
+          btnSave: '保存',
+          btnSaving: '保存中...',
+          btnClearKey: 'Key 削除',
+          savedToast: 'AI Studio 設定を保存しました',
+          clearedToast: 'API Key を削除しました',
+          saveErr: (msg) => `保存失敗: ${msg}`,
+          testErr: (msg) => `テスト失敗: ${msg}`,
+          samplePrefix: '原文: ',
+          outputPrefix: '訳文: ',
+        };
+      }
+      if (lang === 'zh-TW' || lang === 'yue') {
+        return {
+          title: 'AI Studio 精翻引擎',
+          sub: '未配置時自動使用 Google 翻譯',
+          pillKey: '已配置 Key',
+          pillEnv: '環境變數',
+          pillFallback: 'Google 翻譯',
+          keyLabel: 'API Key',
+          keyHint: '僅存本機',
+          keyEnvHint: '已使用環境變數',
+          keyPlaceholderNew: 'AIzaSy...',
+          keyPlaceholderSaved: '輸入新 Key 以替換',
+          primaryModel: '主力模型',
+          fallbackModel: '備選模型',
+          fallbackNone: '不設 AI 備選',
+          longTextModel: '長文模型',
+          longTextHint: '更新日誌',
+          chainLabel: '回退順序：',
+          chainGoogle: 'Google 翻譯',
+          customPromptLabel: '風格提示',
+          customPromptHint: '可選',
+          customPromptPlaceholder: '例：簡潔研發口語，保留常見英文技術詞',
+          presetsLabel: '示例：',
+          presets: [
+            ['前端 / UI', '採用簡潔自然的前端與 UI 開發中文表達；DOM、CSS、SVG、元件名、程式碼識別符與常見技術術語保留英文；將視覺層級、留白、互動動效與排版手感譯得貼切地道，避免生硬直譯。'],
+            ['學術科研', '保持嚴謹準確的學術論文風格，專有名詞首次出現可附英文原詞。'],
+            ['輕鬆口語', '用直白好懂的日常口語意譯，避免書面腔和生硬直譯。'],
+          ],
+          btnTest: '測試連接',
+          btnTesting: '測試中...',
+          btnSave: '儲存',
+          btnSaving: '儲存中...',
+          btnClearKey: '清除 Key',
+          savedToast: 'AI Studio 設定已儲存',
+          clearedToast: '已清除 API Key',
+          saveErr: (msg) => `儲存失敗：${msg}`,
+          testErr: (msg) => `測試失敗：${msg}`,
+          samplePrefix: '範例：',
+          outputPrefix: '譯文：',
+        };
+      }
+      return {
+        title: 'AI Studio 精翻引擎',
+        sub: '未配置时自动使用 Google 翻译',
+        pillKey: '已配置 Key',
+        pillEnv: '环境变量',
+        pillFallback: 'Google 翻译',
+        keyLabel: 'API Key',
+        keyHint: '仅存本机',
+        keyEnvHint: '已使用环境变量',
+        keyPlaceholderNew: 'AIzaSy...',
+        keyPlaceholderSaved: '输入新 Key 以替换',
+        primaryModel: '主力模型',
+        fallbackModel: '备选模型',
+        fallbackNone: '不设 AI 备选',
+        longTextModel: '长文模型',
+        longTextHint: '更新日志',
+        chainLabel: '回退顺序：',
+        chainGoogle: 'Google 翻译',
+        customPromptLabel: '风格提示',
+        customPromptHint: '可选',
+        customPromptPlaceholder: '例：简洁研发口语，保留常见英文技术词',
+        presetsLabel: '示例：',
+        presets: [
+          ['前端 / UI', '采用简洁自然的前端与 UI 开发中文表达；DOM、CSS、SVG、组件名、代码标识符与常见技术术语保留英文；将视觉层级、留白、交互动效与排版手感译得贴切地道，避免生硬直译。'],
+          ['学术科研', '保持严谨准确的学术论文风格，专业术语译法统一，必要时保留英文原词。'],
+          ['轻松口语', '用直白好懂的日常口语意译，避免生硬的翻译腔和冗余表述。'],
+        ],
+        btnTest: '测试连接',
+        btnTesting: '测试中...',
+        btnSave: '保存',
+        btnSaving: '保存中...',
+        btnClearKey: '清除 Key',
+        savedToast: 'AI Studio 设置已保存',
+        clearedToast: '已清除 API Key',
+        saveErr: (msg) => `保存失败：${msg}`,
+        testErr: (msg) => `测试失败：${msg}`,
+        samplePrefix: '示例：',
+        outputPrefix: '译文：',
+      };
+    }
+
+    function normalizeAiTrModels(rawModels) {
+      const seen = new Set();
+      const out = [];
+      const addItem = (item) => {
+        const id = typeof item === 'string' ? item : String(item?.id || '').trim();
+        if (!id || seen.has(id)) return;
+        seen.add(id);
+        const label = typeof item === 'object' && item?.label ? String(item.label) : id;
+        out.push({ id, label });
+      };
+      if (Array.isArray(rawModels)) rawModels.forEach(addItem);
+      AI_TR_DEFAULT_MODELS.forEach(addItem);
+      return out;
+    }
+
+    function refreshAiTranslateCardInPlace() {
+      const existing = document.querySelector('#sections .ai-tr-card');
+      if (!existing || !existing.parentElement) return;
+      const nextCard = buildAiTranslateCard();
+      existing.parentElement.replaceChild(nextCard, existing);
+    }
+
+    async function loadAiTranslateConfig({ silent = true } = {}) {
+      if (aiTrState.loading) return;
+      aiTrState.loading = true;
+      try {
+        const res = await apiFetch('/api/ai-translate/read', { body: '{}' });
+        const data = await res.json();
+        if (data && data.config) {
+          aiTrState.config = {
+            ...aiTrState.config,
+            ...data.config,
+          };
+        }
+        if (Array.isArray(data?.models) && data.models.length) {
+          aiTrState.models = normalizeAiTrModels(data.models);
+        }
+        aiTrState.loaded = true;
+        refreshAiTranslateCardInPlace();
+      } catch (err) {
+        if (!silent) showToast(getAiTrCopy().saveErr(err.message));
+      } finally {
+        aiTrState.loading = false;
+      }
+    }
+
+    async function saveAiTranslateConfig({ clearKey = false } = {}) {
+      if (aiTrState.saving) return;
+      const copy = getAiTrCopy();
+      aiTrState.saving = true;
+      refreshAiTranslateCardInPlace();
+      try {
+        const payload = {
+          apiKey: clearKey ? '' : aiTrState.apiKeyInput.trim(),
+          clearKey: Boolean(clearKey),
+          model: aiTrState.config.model || 'gemma-4-26b-a4b-it',
+          fallbackModel: typeof aiTrState.config.fallbackModel === 'string' ? aiTrState.config.fallbackModel : '',
+          longTextModel: aiTrState.config.longTextModel || 'gemini-3.5-flash-lite',
+          customPrompt: typeof aiTrState.config.customPrompt === 'string' ? aiTrState.config.customPrompt : '',
+          autoTranslateThoughts: Boolean(aiTrState.config.autoTranslateThoughts),
+        };
+        const res = await apiFetch('/api/ai-translate/save', { body: JSON.stringify(payload) });
+        const data = await res.json();
+        if (!data || data.ok === false) {
+          throw new Error(data?.error || 'save_failed');
+        }
+        if (data.config) {
+          aiTrState.config = { ...aiTrState.config, ...data.config };
+        }
+        aiTrState.apiKeyInput = '';
+        aiTrState.dirty = false;
+        aiTrState.loaded = true;
+        showToast(clearKey ? copy.clearedToast : copy.savedToast);
+      } catch (err) {
+        showToast(copy.saveErr(err.message || 'unknown'));
+      } finally {
+        aiTrState.saving = false;
+        refreshAiTranslateCardInPlace();
+      }
+    }
+
+    async function testAiTranslateConfig() {
+      if (aiTrState.testing) return;
+      const copy = getAiTrCopy();
+      aiTrState.testing = true;
+      aiTrState.testResult = null;
+      refreshAiTranslateCardInPlace();
+      try {
+        const payload = {
+          apiKey: aiTrState.apiKeyInput.trim(),
+          model: aiTrState.config.model || 'gemma-4-26b-a4b-it',
+          fallbackModel: typeof aiTrState.config.fallbackModel === 'string' ? aiTrState.config.fallbackModel : '',
+          customPrompt: typeof aiTrState.config.customPrompt === 'string' ? aiTrState.config.customPrompt : '',
+        };
+        const res = await apiFetch('/api/ai-translate/test', { body: JSON.stringify(payload) });
+        const data = await res.json();
+        if (!data || data.ok === false) {
+          aiTrState.testResult = {
+            ok: false,
+            error: String(data?.error || 'test_failed'),
+          };
+        } else {
+          aiTrState.testResult = {
+            ok: true,
+            provider: String(data.provider || 'ai-studio'),
+            modelUsed: String(data.modelUsed || data.model || payload.model),
+            latencyMs: Number(data.latencyMs || 0),
+            sampleText: String(data.sampleOriginal || data.sampleText || data.sourceText || ''),
+            translatedText: String(data.sampleTranslated || data.translatedText || ''),
+            fallbackReason: String(data.fallbackReason || ''),
+          };
+        }
+      } catch (err) {
+        aiTrState.testResult = {
+          ok: false,
+          error: String(err?.message || 'network_error'),
+        };
+      } finally {
+        aiTrState.testing = false;
+        refreshAiTranslateCardInPlace();
+      }
+    }
+
+    function buildAiTranslateCard() {
+      const copy = getAiTrCopy();
+      const card = document.createElement('div');
+      card.className = 'ai-tr-card';
+
+      const head = document.createElement('div');
+      head.className = 'ai-tr-head';
+
+      const headTop = document.createElement('div');
+      headTop.className = 'ai-tr-head-top';
+
+      const title = document.createElement('div');
+      title.className = 'ai-tr-title';
+      title.textContent = copy.title;
+
+      const headRight = document.createElement('div');
+      headRight.className = 'ai-tr-head-right';
+      const pill = document.createElement('span');
+      pill.className = 'ai-tr-status-pill';
+      if (aiTrState.config.hasKey) {
+        pill.classList.add('is-ready');
+        pill.textContent = copy.pillKey;
+      } else if (aiTrState.config.hasEnvKey) {
+        pill.classList.add('is-ready');
+        pill.textContent = copy.pillEnv;
+      } else {
+        pill.textContent = copy.pillFallback;
+      }
+      headRight.appendChild(pill);
+      headTop.append(title, headRight);
+
+      const sub = document.createElement('div');
+      sub.className = 'ai-tr-sub';
+      sub.textContent = copy.sub;
+
+      head.append(headTop, sub);
+
+      const body = document.createElement('div');
+      body.className = 'ai-tr-body';
+
+      // API Key input with inline masked status & eye toggle
+      const keyField = document.createElement('div');
+      keyField.className = 'ai-tr-field';
+      const keyHead = document.createElement('div');
+      keyHead.className = 'ai-tr-field-head';
+      const keyLbl = document.createElement('label');
+      keyLbl.className = 'ai-tr-field-label';
+      keyLbl.setAttribute('for', 'ai-tr-api-key');
+      keyLbl.textContent = copy.keyLabel;
+      const keyHint = document.createElement('span');
+      keyHint.className = 'ai-tr-field-hint' + (aiTrState.config.hasKey ? ' is-mono' : '');
+      keyHint.textContent = aiTrState.config.hasKey
+        ? (aiTrState.config.keyMasked || '****')
+        : aiTrState.config.hasEnvKey
+        ? copy.keyEnvHint
+        : copy.keyHint;
+      keyHead.append(keyLbl, keyHint);
+
+      const inputWrap = document.createElement('div');
+      inputWrap.className = 'notify-input-wrap has-eye';
+      const inp = document.createElement('input');
+      inp.id = 'ai-tr-api-key';
+      inp.className = 'notify-input';
+      inp.type = aiTrState.keyRevealed ? 'text' : 'password';
+      inp.autocomplete = 'off';
+      inp.spellcheck = false;
+      inp.placeholder = aiTrState.config.hasKey ? copy.keyPlaceholderSaved : copy.keyPlaceholderNew;
+      inp.value = aiTrState.apiKeyInput;
+      inp.addEventListener('input', () => {
+        aiTrState.apiKeyInput = inp.value;
+        aiTrState.dirty = true;
+      });
+      inp.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          void saveAiTranslateConfig({ clearKey: false });
+        }
+      });
+
+      const eye = document.createElement('button');
+      eye.type = 'button';
+      eye.className = 'notify-eye-btn';
+      eye.title = 'Show / Hide';
+      const syncEye = () => {
+        eye.innerHTML = aiTrState.keyRevealed
+          ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>'
+          : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+      };
+      syncEye();
+      eye.addEventListener('click', () => {
+        aiTrState.keyRevealed = !aiTrState.keyRevealed;
+        inp.type = aiTrState.keyRevealed ? 'text' : 'password';
+        syncEye();
+      });
+      inputWrap.append(inp, eye);
+      keyField.append(keyHead, inputWrap);
+      body.appendChild(keyField);
+
+      // Model selectors (clean single-column stack)
+      const modelGrid = document.createElement('div');
+      modelGrid.className = 'ai-tr-model-grid';
+
+      const closeAllAiPickers = (exceptEl = null) => {
+        document.querySelectorAll('.ai-tr-picker.is-open').forEach((el) => {
+          if (el === exceptEl) return;
+          el.classList.remove('is-open');
+          const tr = el.querySelector('.ai-tr-picker-trigger');
+          if (tr) tr.setAttribute('aria-expanded', 'false');
+        });
+      };
+
+      const buildModelField = (id, labelText, currentVal, onChange, { allowEmpty = false, emptyLabel = '' } = {}) => {
+        let selectedVal = String(currentVal || '');
+        const f = document.createElement('div');
+        f.className = 'ai-tr-field';
+        const fh = document.createElement('div');
+        fh.className = 'ai-tr-field-head';
+        const l = document.createElement('label');
+        l.className = 'ai-tr-field-label';
+        l.setAttribute('for', id);
+        l.textContent = labelText;
+        const h = document.createElement('span');
+        h.className = 'ai-tr-field-hint';
+        const syncHint = (val) => {
+          const note = getAiTrModelNote(val);
+          h.textContent = note;
+          h.style.display = note ? '' : 'none';
+        };
+        syncHint(selectedVal);
+        fh.append(l, h);
+
+        const list = normalizeAiTrModels(aiTrState.models);
+        if (selectedVal && !list.some((m) => m.id === selectedVal)) {
+          list.unshift({ id: selectedVal, label: selectedVal });
+        }
+        const entries = [];
+        if (allowEmpty) {
+          entries.push({ id: '', label: emptyLabel || copy.fallbackNone, note: '' });
+        }
+        for (const m of list) {
+          entries.push({ id: m.id, label: m.label, note: getAiTrModelNote(m.id) });
+        }
+
+        const picker = document.createElement('div');
+        picker.className = 'ai-tr-picker';
+
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.id = id;
+        trigger.className = 'ai-tr-picker-trigger';
+        trigger.setAttribute('aria-haspopup', 'listbox');
+        trigger.setAttribute('aria-expanded', 'false');
+        const valSpan = document.createElement('span');
+        valSpan.className = 'ai-tr-picker-val';
+        const chev = document.createElement('span');
+        chev.className = 'ai-tr-picker-chev';
+        chev.setAttribute('aria-hidden', 'true');
+        chev.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+        trigger.append(valSpan, chev);
+
+        const menu = document.createElement('div');
+        menu.className = 'ai-tr-picker-menu';
+        menu.setAttribute('role', 'listbox');
+
+        const renderOptions = () => {
+          const curEntry = entries.find((e) => e.id === selectedVal) || entries[0];
+          valSpan.textContent = curEntry ? curEntry.label : selectedVal;
+          menu.innerHTML = '';
+          for (const e of entries) {
+            const isSel = e.id === selectedVal;
+            const optBtn = document.createElement('button');
+            optBtn.type = 'button';
+            optBtn.className = 'ai-tr-picker-opt' + (isSel ? ' is-selected' : '');
+            optBtn.setAttribute('role', 'option');
+            optBtn.setAttribute('aria-selected', String(isSel));
+            const main = document.createElement('span');
+            main.className = 'ai-tr-picker-opt-main';
+            const nameEl = document.createElement('span');
+            nameEl.className = 'ai-tr-picker-opt-name';
+            nameEl.textContent = e.label;
+            main.appendChild(nameEl);
+            if (e.note) {
+              const metaEl = document.createElement('span');
+              metaEl.className = 'ai-tr-picker-opt-meta';
+              metaEl.textContent = e.note;
+              main.appendChild(metaEl);
+            }
+            optBtn.appendChild(main);
+            if (isSel) {
+              const chk = document.createElement('span');
+              chk.className = 'ai-tr-picker-check';
+              chk.setAttribute('aria-hidden', 'true');
+              chk.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+              optBtn.appendChild(chk);
+            }
+            optBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              selectedVal = e.id;
+              picker.classList.remove('is-open');
+              trigger.setAttribute('aria-expanded', 'false');
+              onChange(selectedVal);
+              syncHint(selectedVal);
+              renderOptions();
+              aiTrState.dirty = true;
+              updateChainPreview();
+            });
+            menu.appendChild(optBtn);
+          }
+        };
+        renderOptions();
+
+        trigger.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const willOpen = !picker.classList.contains('is-open');
+          closeAllAiPickers(picker);
+          picker.classList.toggle('is-open', willOpen);
+          trigger.setAttribute('aria-expanded', String(willOpen));
+        });
+
+        picker.append(trigger, menu);
+        f.append(fh, picker);
+        return f;
+      };
+
+      const chainBox = document.createElement('div');
+      chainBox.className = 'ai-tr-chain-note';
+
+      const getModelDisplayLabel = (modelId) => {
+        const hit = normalizeAiTrModels(aiTrState.models).find((m) => m.id === modelId);
+        return hit ? hit.label : modelId;
+      };
+
+      const updateChainPreview = () => {
+        const primary = aiTrState.config.model || 'gemma-4-26b-a4b-it';
+        const fb = typeof aiTrState.config.fallbackModel === 'string' ? aiTrState.config.fallbackModel.trim() : '';
+        const steps = [getModelDisplayLabel(primary)];
+        if (fb && fb !== primary) steps.push(getModelDisplayLabel(fb));
+        steps.push(copy.chainGoogle);
+        chainBox.textContent = copy.chainLabel + steps.join(' → ');
+      };
+
+      modelGrid.append(
+        buildModelField('ai-tr-model-primary', copy.primaryModel, aiTrState.config.model, (val) => {
+          aiTrState.config.model = val;
+        }),
+        buildModelField(
+          'ai-tr-model-fallback',
+          copy.fallbackModel,
+          typeof aiTrState.config.fallbackModel === 'string' ? aiTrState.config.fallbackModel : '',
+          (val) => {
+            aiTrState.config.fallbackModel = val;
+          },
+          { allowEmpty: true, emptyLabel: copy.fallbackNone }
+        )
+      );
+      updateChainPreview();
+      body.append(modelGrid, chainBox);
+
+      // Optional custom translation style prompt
+      const promptField = document.createElement('div');
+      promptField.className = 'ai-tr-field';
+      const promptHead = document.createElement('div');
+      promptHead.className = 'ai-tr-field-head';
+      const promptLbl = document.createElement('label');
+      promptLbl.className = 'ai-tr-field-label';
+      promptLbl.setAttribute('for', 'ai-tr-custom-prompt');
+      promptLbl.textContent = copy.customPromptLabel;
+      const promptHint = document.createElement('span');
+      promptHint.className = 'ai-tr-field-hint';
+      promptHint.textContent = copy.customPromptHint;
+      promptHead.append(promptLbl, promptHint);
+
+      const promptArea = document.createElement('textarea');
+      promptArea.id = 'ai-tr-custom-prompt';
+      promptArea.className = 'ai-tr-prompt-input';
+      promptArea.maxLength = 500;
+      promptArea.placeholder = copy.customPromptPlaceholder;
+      promptArea.value = typeof aiTrState.config.customPrompt === 'string' ? aiTrState.config.customPrompt : '';
+      promptArea.addEventListener('input', () => {
+        aiTrState.config.customPrompt = promptArea.value;
+        aiTrState.dirty = true;
+      });
+
+      const presetsRow = document.createElement('div');
+      presetsRow.className = 'ai-tr-presets';
+      const presetsLbl = document.createElement('span');
+      presetsLbl.className = 'ai-tr-presets-label';
+      presetsLbl.textContent = copy.presetsLabel;
+      presetsRow.appendChild(presetsLbl);
+      (copy.presets || []).forEach(([pName, pText]) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'ai-tr-preset-chip';
+        chip.textContent = pName;
+        chip.title = pText;
+        chip.addEventListener('click', () => {
+          aiTrState.config.customPrompt = pText;
+          promptArea.value = pText;
+          aiTrState.dirty = true;
+          promptArea.focus();
+        });
+        presetsRow.appendChild(chip);
+      });
+      promptField.append(promptHead, promptArea, presetsRow);
+      body.appendChild(promptField);
+
+      // Action buttons
+      const actions = document.createElement('div');
+      actions.className = 'ai-tr-actions';
+
+      const testBtn = document.createElement('button');
+      testBtn.type = 'button';
+      testBtn.className = 'ai-tr-btn';
+      testBtn.disabled = aiTrState.testing || aiTrState.saving;
+      testBtn.textContent = aiTrState.testing ? copy.btnTesting : copy.btnTest;
+      testBtn.addEventListener('click', () => void testAiTranslateConfig());
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'ai-tr-btn primary';
+      saveBtn.disabled = aiTrState.saving || aiTrState.testing;
+      saveBtn.textContent = aiTrState.saving ? copy.btnSaving : copy.btnSave;
+      saveBtn.addEventListener('click', () => void saveAiTranslateConfig({ clearKey: false }));
+
+      actions.append(saveBtn, testBtn);
+
+      if (aiTrState.config.hasKey) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'ai-tr-btn danger';
+        clearBtn.disabled = aiTrState.saving || aiTrState.testing;
+        clearBtn.textContent = copy.btnClearKey;
+        clearBtn.addEventListener('click', () => void saveAiTranslateConfig({ clearKey: true }));
+        actions.appendChild(clearBtn);
+      }
+      body.appendChild(actions);
+
+      // Test result box
+      if (aiTrState.testResult) {
+        const resBox = document.createElement('div');
+        resBox.className = 'ai-tr-test-res ' + (aiTrState.testResult.ok ? 'is-ok' : 'is-err');
+        if (aiTrState.testResult.ok) {
+          const meta = document.createElement('div');
+          meta.className = 'ai-tr-test-meta';
+          const parts = [aiTrState.testResult.provider, aiTrState.testResult.modelUsed];
+          if (aiTrState.testResult.latencyMs > 0) parts.push(`${aiTrState.testResult.latencyMs}ms`);
+          if (aiTrState.testResult.fallbackReason) parts.push(`fallback: ${aiTrState.testResult.fallbackReason}`);
+          meta.textContent = parts.filter(Boolean).join(' · ');
+          resBox.appendChild(meta);
+          if (aiTrState.testResult.sampleText) {
+            const sample = document.createElement('div');
+            sample.className = 'ai-tr-test-sample';
+            sample.textContent = `${copy.samplePrefix}${aiTrState.testResult.sampleText}`;
+            resBox.appendChild(sample);
+          }
+          if (aiTrState.testResult.translatedText) {
+            const out = document.createElement('div');
+            out.className = 'ai-tr-test-out';
+            out.textContent = `${copy.outputPrefix}${aiTrState.testResult.translatedText}`;
+            resBox.appendChild(out);
+          }
+        } else {
+          resBox.textContent = copy.testErr(aiTrState.testResult.error || 'unknown');
+        }
+        body.appendChild(resBox);
+      }
+
+      card.append(head, body);
+      return card;
+    }
 
     function buildFormRenderKey(cfg) {
       const packs = Array.isArray(lastStatus?.i18nPack?.packs) ? lastStatus.i18nPack.packs : null;
@@ -5364,6 +7204,9 @@
         if (nextKey === lastFormRenderKey) return;
         const activeCompactInput = container.querySelector('.compact-preset-input');
         if (activeCompactInput && (document.activeElement === activeCompactInput || compactDraftDirty)) {
+          return;
+        }
+        if (document.activeElement?.closest?.('.ai-tr-card') || aiTrState.dirty) {
           return;
         }
       }
@@ -5406,12 +7249,192 @@
         const body = document.createElement('div');
         body.className = 'section-body';
 
-        for (const key of group.keys) {
+        let renderKeys = group.keys;
+        if (group.id === 'labs') {
+          const betaEnabled = Boolean(cfg?.receivePrerelease);
+          if (!betaEnabled) {
+            renderKeys = [];
+            const gate = document.createElement('div');
+            gate.className = 'labs-empty labs-gate';
+            const ico = document.createElement('span');
+            ico.className = 'labs-empty-ico';
+            ico.setAttribute('aria-hidden', 'true');
+            ico.innerHTML = SECTION_ICONS.labs;
+            const title = document.createElement('div');
+            title.className = 'labs-empty-title';
+            title.textContent = t.labsGateTitle || '';
+            const desc = document.createElement('div');
+            desc.className = 'labs-empty-desc';
+            desc.textContent = t.labsGateDesc || '';
+            const actions = document.createElement('div');
+            actions.className = 'labs-empty-actions';
+            const enableBtn = document.createElement('button');
+            enableBtn.type = 'button';
+            enableBtn.className = 'labs-enable-btn';
+            enableBtn.textContent = t.labsGateBtn || '';
+            enableBtn.addEventListener('click', async () => {
+              enableBtn.disabled = true;
+              try {
+                await saveOne('receivePrerelease', true);
+                await checkUpdateSilently({ force: true });
+              } finally {
+                enableBtn.disabled = false;
+              }
+            });
+            const goUpdateBtn = document.createElement('button');
+            goUpdateBtn.type = 'button';
+            goUpdateBtn.className = 'labs-link-btn';
+            goUpdateBtn.textContent = t.labsGateLink || '';
+            goUpdateBtn.addEventListener('click', () => {
+              setSettingsAccordionOpen('updates');
+            });
+            actions.append(enableBtn, goUpdateBtn);
+            gate.append(ico, title, desc, actions);
+            body.appendChild(gate);
+          } else if (group.keys.length > 0 && t.labsIntro) {
+            const intro = document.createElement('div');
+            intro.className = 'labs-intro';
+            intro.textContent = t.labsIntro;
+            body.appendChild(intro);
+          } else if (group.keys.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'labs-empty';
+            const ico = document.createElement('span');
+            ico.className = 'labs-empty-ico';
+            ico.setAttribute('aria-hidden', 'true');
+            ico.innerHTML = SECTION_ICONS.labs;
+            const title = document.createElement('div');
+            title.className = 'labs-empty-title';
+            title.textContent = t.labsEmptyTitle || '';
+            const desc = document.createElement('div');
+            desc.className = 'labs-empty-desc';
+            desc.textContent = t.labsEmptyDesc || '';
+            empty.append(ico, title, desc);
+            body.appendChild(empty);
+          }
+        }
+
+        for (const key of renderKeys) {
+          if (key === 'thoughtAutoTranslate') continue;
           const itemDef = t.items[key];
           if (!itemDef) continue;
           const [labelText, rawDescText, options] = itemDef;
           const descText = rawDescText;
           const dimmed = isRowDimmed(key, cfg);
+
+          if (key === 'thoughtTranslate') {
+            const uiLang = currentConfig.language || 'zh-CN';
+            const mode = cfg.thoughtTranslate === false ? 'off' : (cfg.thoughtAutoTranslate ? 'auto' : 'manual');
+            const segMeta = uiLang === 'en'
+              ? {
+                  title: 'Thought Translation',
+                  descs: {
+                    off: 'Keep original text and hide translate controls',
+                    manual: 'Click the button beside a thought header to translate',
+                    auto: 'Automatically translate expanded thought summaries',
+                  },
+                  opts: [['off', 'Off'], ['manual', 'On Demand'], ['auto', 'Auto']],
+                  warn: 'Auto mode sends frequent requests. Adding an AI Studio key below helps avoid rate limits.',
+                }
+              : uiLang === 'ja'
+              ? {
+                  title: '思考サマリー翻訳',
+                  descs: {
+                    off: '原文のみを表示し、翻訳ボタンを隠します',
+                    manual: '思考見出し横のボタンを押したときに翻訳します',
+                    auto: '展開された思考サマリーを自動で翻訳します',
+                  },
+                  opts: [['off', 'オフ'], ['manual', '手動'], ['auto', '自動']],
+                  warn: '自動モードはリクエスト頻度が高いため、下の AI Studio Key 設定をおすすめします',
+                }
+              : uiLang === 'zh-TW'
+              ? {
+                  title: '思考摘要翻譯',
+                  descs: {
+                    off: '僅保留原文，不顯示翻譯入口',
+                    manual: '點擊思考標題旁的按鈕後再翻譯',
+                    auto: '展開思考過程時自動呈現譯文',
+                  },
+                  opts: [['off', '關閉'], ['manual', '按需'], ['auto', '自動']],
+                  warn: '自動模式請求較頻繁，建議配置下方 AI Studio Key 以免觸發限流',
+                }
+              : uiLang === 'yue'
+              ? {
+                  title: '思考摘要翻譯',
+                  descs: {
+                    off: '只保留原文，唔顯示翻譯掣',
+                    manual: '撳思考標題隔籬個掣先至翻譯',
+                    auto: '展開思考過程時自動顯示譯文',
+                  },
+                  opts: [['off', '關閉'], ['manual', '按需'], ['auto', '自動']],
+                  warn: '自動模式請求比較密，建議配置下方 AI Studio Key 以免觸發限流',
+                }
+              : {
+                  title: '思考摘要翻译',
+                  descs: {
+                    off: '仅保留原文，不显示翻译入口',
+                    manual: '点击思考标题旁的按钮后再翻译',
+                    auto: '展开思考过程时自动呈现译文',
+                  },
+                  opts: [['off', '关闭'], ['manual', '按需'], ['auto', '自动']],
+                  warn: '自动模式请求较频繁，建议配置下方 AI Studio Key 以免触发限流',
+                };
+
+            const segRow = document.createElement('div');
+            segRow.className = 'row is-stacked';
+            segRow.setAttribute('data-row-key', 'thoughtTranslate');
+            const segLabel = document.createElement('div');
+            segLabel.className = 'row-label';
+            const segName = document.createElement('div');
+            segName.className = 'row-name';
+            segName.textContent = segMeta.title;
+            const segDesc = document.createElement('div');
+            segDesc.className = 'row-desc';
+            segDesc.textContent = segMeta.descs[mode] || segMeta.descs.manual;
+            segLabel.append(segName, segDesc);
+
+            const segCtrl = document.createElement('div');
+            segCtrl.className = 'seg-control';
+            segCtrl.setAttribute('role', 'radiogroup');
+            segCtrl.setAttribute('aria-label', segMeta.title);
+            for (const [mVal, mLbl] of segMeta.opts) {
+              const b = document.createElement('button');
+              b.type = 'button';
+              b.className = 'seg-btn' + (mode === mVal ? ' is-active' : '') + (mVal === 'auto' ? ' is-warn-mode' : '');
+              b.setAttribute('role', 'radio');
+              b.setAttribute('aria-checked', String(mode === mVal));
+              b.textContent = mLbl;
+              b.addEventListener('click', () => {
+                if (mVal === mode) return;
+                if (mVal === 'off') {
+                  void saveMany({ thoughtTranslate: false, thoughtAutoTranslate: false }, 'thoughtTranslate');
+                } else if (mVal === 'auto') {
+                  void saveMany({ thoughtTranslate: true, thoughtAutoTranslate: true }, 'thoughtAutoTranslate');
+                } else {
+                  void saveMany({ thoughtTranslate: true, thoughtAutoTranslate: false }, 'thoughtTranslate');
+                }
+              });
+              segCtrl.appendChild(b);
+            }
+            segRow.append(segLabel, segCtrl);
+            body.appendChild(segRow);
+
+            if (mode === 'auto') {
+              const warn = document.createElement('div');
+              warn.className = 'ai-tr-warn-banner';
+              const icon = document.createElement('span');
+              icon.className = 'ai-tr-warn-banner-icon';
+              icon.setAttribute('aria-hidden', 'true');
+              icon.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12.5"/><circle cx="12" cy="16" r="0.6" fill="currentColor"/></svg>';
+              const msg = document.createElement('span');
+              msg.textContent = segMeta.warn;
+              warn.append(icon, msg);
+              body.appendChild(warn);
+            }
+
+            continue;
+          }
+
           const row = document.createElement('div');
           row.className = 'row';
           row.setAttribute('data-row-key', key);
@@ -5436,12 +7459,14 @@
             const cb = document.createElement('input');
             cb.type = 'checkbox';
             cb.checked =
-              key === 'glassEffect' || key === 'orchestratorSwitch' || key === 'pluginPageTranslate' || key === 'fileLinkContextMenu' || key === 'toolbarPluginPin' || key === 'geminiLoader'
+              key === 'glassEffect' || key === 'orchestratorSwitch' || key === 'pluginPageTranslate' || key === 'thoughtTranslate' || key === 'fileLinkContextMenu' || key === 'toolbarPluginPin' || key === 'workedForSummary' || key === 'quotaAutoRetry' || key === 'compactEnhance' || key === 'geminiLoader'
                 ? cfg[key] !== false
                 : key === 'mascot'
                 ? cfg[key] === 'crab'
                 : key === 'pinRightPane'
                 ? getEffectivePinRightPane(cfg) === 'studio'
+                : key === 'nativeContextRing'
+                ? cfg[key] !== 'hide'
                 : key === 'usageStatsEnabled'
                 ? statsOn
                 : Boolean(cfg[key]);
@@ -5453,6 +7478,8 @@
                   ? (cb.checked ? 'crab' : 'off')
                   : key === 'pinRightPane'
                   ? (cb.checked ? 'studio' : 'off')
+                  : key === 'nativeContextRing'
+                  ? (cb.checked ? 'auto' : 'hide')
                   : cb.checked
               )
             );
@@ -5467,10 +7494,12 @@
             const currentVal =
               key === 'compactPreset'
                 ? cfg.compactPreset || 'clean'
+                : key === 'stepTimelineStyle'
+                ? cfg.stepTimelineStyle || 'card'
                 : key === 'hudTopBarMode'
                 ? cfg.hudTopBarMode || 'remaining'
                 : key === 'ringMode'
-                ? cfg.ringMode || 'context'
+                ? (cfg.ringMode === 'quota' || cfg.ringMode === 'quota-used' || cfg.ringMode === 'off' ? cfg.ringMode : 'quota')
                 : cfg[key];
             for (const [val, text] of options) {
               const opt = document.createElement('option');
@@ -5492,25 +7521,79 @@
           }
           body.appendChild(row);
 
+          if (key === 'thoughtAutoExpand') {
+            body.appendChild(buildAiTranslateCard());
+          }
+
           if (key === 'language' && Array.isArray(lastStatus?.i18nPack?.packs) && lastStatus.i18nPack.packs.length) {
             const uiLang = currentConfig.language || 'zh-CN';
             const isEnUi = uiLang === 'en';
             const isJaUi = uiLang === 'ja';
             const isTradUi = uiLang === 'zh-TW' || uiLang === 'yue';
+            const packsArr = lastStatus.i18nPack.packs;
+            const installedCnt = packsArr.filter((p) => p.installed).length;
+            const hasPackUpdate = packsArr.some((p) => p.installed && p.hasRemoteUpdate);
+
             const box = document.createElement('div');
-            box.className = 'i18n-packs-box';
+            box.className = 'i18n-packs-box' + (i18nPacksExpanded ? ' is-open' : '');
+
+            const toggleBtn = document.createElement('button');
+            toggleBtn.type = 'button';
+            toggleBtn.className = 'i18n-packs-toggle';
+            toggleBtn.setAttribute('aria-expanded', String(i18nPacksExpanded));
+
+            const sumSpan = document.createElement('span');
+            sumSpan.className = 'i18n-packs-summary';
+            const sumTitle = document.createElement('span');
+            sumTitle.textContent = isEnUi ? 'Language Packs' : isJaUi ? '言語パック' : isTradUi ? '多語種詞庫' : '多语种词库';
+            const sumCount = document.createElement('span');
+            sumCount.className = 'i18n-packs-summary-count';
+            sumCount.textContent = `${installedCnt}/${packsArr.length}`;
+            sumSpan.append(sumTitle, sumCount);
+            if (hasPackUpdate) {
+              const updTag = document.createElement('span');
+              updTag.className = 'i18n-pack-tag is-update';
+              updTag.textContent = isEnUi ? 'Update' : isJaUi ? '更新あり' : '可更新';
+              sumSpan.appendChild(updTag);
+            }
+
+            const rightSpan = document.createElement('span');
+            rightSpan.className = 'i18n-packs-toggle-right';
+            const rightLbl = document.createElement('span');
+            const syncToggleLbl = () => {
+              rightLbl.textContent = i18nPacksExpanded
+                ? (isEnUi ? 'Hide' : isJaUi ? '閉じる' : '收起')
+                : (isEnUi ? 'Manage' : isJaUi ? '管理' : '管理');
+            };
+            syncToggleLbl();
+            const chev = document.createElement('span');
+            chev.className = 'i18n-packs-chev';
+            chev.setAttribute('aria-hidden', 'true');
+            chev.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+            rightSpan.append(rightLbl, chev);
+            toggleBtn.append(sumSpan, rightSpan);
+            toggleBtn.addEventListener('click', () => {
+              i18nPacksExpanded = !i18nPacksExpanded;
+              box.classList.toggle('is-open', i18nPacksExpanded);
+              toggleBtn.setAttribute('aria-expanded', String(i18nPacksExpanded));
+              syncToggleLbl();
+            });
+            box.appendChild(toggleBtn);
+
+            const listEl = document.createElement('div');
+            listEl.className = 'i18n-packs-list';
             const head = document.createElement('div');
             head.className = 'i18n-packs-head';
             head.textContent = isEnUi
-              ? 'Language Packs (Simplified Chinese & English built-in; others download on demand from GitHub)'
+              ? 'Simplified Chinese & English built-in; others download on demand from GitHub.'
               : isJaUi
-              ? '言語パック（簡体中国語・英語は内蔵、その他は GitHub からオンデマンド取得）'
+              ? '簡体中国語・英語は内蔵。その他は GitHub からオンデマンド取得できます。'
               : isTradUi
-              ? '多語種詞庫（預設內建簡中 + 英文，其他語言按需從 GitHub 下載）'
-              : '多语种词库（默认内置简中 + 英文，其他语种按需从 GitHub 手动下载）';
-            box.appendChild(head);
+              ? '預設內建簡中 + 英文，其他語言按需從 GitHub 下載。'
+              : '默认内置简中 + 英文，其他语种按需从 GitHub 手动下载。';
+            listEl.appendChild(head);
 
-            for (const pack of lastStatus.i18nPack.packs) {
+            for (const pack of packsArr) {
               const pRow = document.createElement('div');
               pRow.className = 'i18n-pack-row';
               const info = document.createElement('div');
@@ -5581,14 +7664,15 @@
 
               pRow.appendChild(info);
               pRow.appendChild(btns);
-              box.appendChild(pRow);
+              listEl.appendChild(pRow);
             }
+            box.appendChild(listEl);
             body.appendChild(box);
           }
 
           if (key === 'compactPreset') {
             const presetMode = cfg.compactPreset || 'clean';
-            if (presetMode !== 'empty') {
+            if (cfg.compactEnhance !== false && presetMode !== 'empty') {
               const cpCopy = COMPACT_PRESET_COPY[currentConfig.language] || COMPACT_PRESET_COPY['zh-CN'];
               const initialText =
                 presetMode === 'clean'
@@ -5644,6 +7728,7 @@
         container.appendChild(sec);
       }
       renderNotifySection({ rebuildCreds: !notifyDirty });
+      renderSettingsRail();
     }
 
     async function saveMany(updates, toastKey) {
@@ -5657,9 +7742,10 @@
         renderStaticChrome();
         renderForm(currentConfig, { force: true });
         const t = getT();
-        showToast(data.ok ? t.savedToast(toastKey) : t.invalidToast(toastKey));
+        const label = getSettingDisplayName(toastKey, t);
+        showToast(data.ok ? t.savedToast(label) : t.invalidToast(label), data.ok ? 'ok' : 'err');
       } catch (err) {
-        showToast(getT().saveErrToast(err.message));
+        showToast(getT().saveErrToast(err.message), 'err');
       }
     }
 
@@ -5674,9 +7760,10 @@
         renderStaticChrome();
         renderForm(currentConfig, { force: true });
         const t = getT();
-        showToast(data.ok ? t.savedToast(key) : t.invalidToast(key));
+        const label = getSettingDisplayName(key, t);
+        showToast(data.ok ? t.savedToast(label) : t.invalidToast(label), data.ok ? 'ok' : 'err');
       } catch (err) {
-        showToast(getT().saveErrToast(err.message));
+        showToast(getT().saveErrToast(err.message), 'err');
       }
     }
 
@@ -5692,6 +7779,9 @@
         renderForm(currentConfig);
         if (!notifyLoaded && !notifyDirty) {
           void loadNotifyConfig();
+        }
+        if (!aiTrState.loaded && !aiTrState.dirty) {
+          void loadAiTranslateConfig({ silent: true });
         }
       } catch (err) {
         const t = getT();
@@ -5733,12 +7823,20 @@
     }
 
     window.addEventListener('message', (ev) => {
-      if (ev.data?.type === 'theme-change') {
-        const bg = ev.data?.payload?.cssVariables?.['--background'];
-        syncHostThemeAttr(bg);
-        if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(() => syncHostThemeAttr());
-        }
+      if (ev.source !== window.parent) return;
+      if (!isAllowedParentOrigin(ev.origin)) return;
+      const msg = ev.data;
+      if (!msg || typeof msg !== 'object' || msg.type !== 'theme-change') return;
+      const payload = msg.payload;
+      if (payload !== undefined && (!payload || typeof payload !== 'object' || Array.isArray(payload))) return;
+      const cssVars = payload?.cssVariables;
+      if (cssVars !== undefined && (!cssVars || typeof cssVars !== 'object' || Array.isArray(cssVars))) return;
+      const rawBg = cssVars?.['--background'];
+      if (rawBg !== undefined && typeof rawBg !== 'string') return;
+      const bg = typeof rawBg === 'string' ? rawBg.trim().slice(0, 64) : undefined;
+      syncHostThemeAttr(bg);
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => syncHostThemeAttr());
       }
     });
     if (typeof window.matchMedia === 'function') {
@@ -5931,6 +8029,7 @@
       notifyHeadEl.addEventListener('click', () => toggleGroupCollapse('notify', notifySecEl, notifyHeadEl));
     }
     syncSettingsAccordionDom();
+    renderSettingsRail();
 
     const ovNotifySecEl = document.getElementById('overview-notify-card');
     const ovNotifyHeadEl = document.getElementById('ov-notify-head');
@@ -7881,6 +9980,12 @@
       closeEnvPopover();
     });
     document.addEventListener('click', (e) => {
+      document.querySelectorAll('.ai-tr-picker.is-open').forEach((el) => {
+        if (el.contains(e.target)) return;
+        el.classList.remove('is-open');
+        const tr = el.querySelector('.ai-tr-picker-trigger');
+        if (tr) tr.setAttribute('aria-expanded', 'false');
+      });
       if (!envPopoverKind) return;
       const pop = document.getElementById('cd-env-popover');
       if (pop && pop.contains(e.target)) return;
@@ -7889,6 +9994,11 @@
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        document.querySelectorAll('.ai-tr-picker.is-open').forEach((el) => {
+          el.classList.remove('is-open');
+          const tr = el.querySelector('.ai-tr-picker-trigger');
+          if (tr) tr.setAttribute('aria-expanded', 'false');
+        });
         hideBranchTooltip();
         if (envPopoverKind) closeEnvPopover({ restoreFocus: true });
       }
@@ -7932,6 +10042,7 @@
     void refreshStatus();
     void checkUpdateSilently();
     void loadNotifyConfig();
+    void loadAiTranslateConfig({ silent: true });
     void loadConversationInspector();
     void loadLiveTasks();
     void loadScripts();

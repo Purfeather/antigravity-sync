@@ -76,7 +76,7 @@ namespace AgyClaudeStudio.Installer
 
     internal static class InstallerCore
     {
-        internal const string FallbackVersion = "2.3.1";
+        internal const string FallbackVersion = "2.4.0";
         private const string UninstallRegSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AGYClaudeStudio";
         private const string LegacyStyleUninstallRegSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AGYClaudeStyle";
         private const string LauncherLnkName = "Antigravity (Claude Studio).lnk";
@@ -1397,20 +1397,37 @@ namespace AgyClaudeStudio.Installer
         {
             string selfExe = Assembly.GetExecutingAssembly().Location;
             if (string.IsNullOrEmpty(selfExe) || string.IsNullOrEmpty(dirToDelete)) return;
-            string escapedExe = selfExe.Replace("'", "''");
-            string escapedDir = dirToDelete.Replace("'", "''");
-            string psScript = string.Format(
-                "$e='{0}';$d='{1}';for($i=0;$i -lt 12;$i++){{Start-Sleep -Milliseconds 350;if(Test-Path -LiteralPath $e){{Remove-Item -LiteralPath $e -Force -ErrorAction SilentlyContinue}};if(Test-Path -LiteralPath $d){{Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue}};if(-not (Test-Path -LiteralPath $d)){{exit 0}}}}",
-                escapedExe,
-                escapedDir
-            );
-            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(psScript));
-            ProcessStartInfo psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + encoded);
-            psi.WorkingDirectory = Path.GetTempPath();
-            psi.CreateNoWindow = true;
-            psi.UseShellExecute = false;
-            psi.WindowStyle = ProcessWindowStyle.Hidden;
-            try { Process.Start(psi); } catch { }
+            char[] forbidden = new char[] { '"', '\r', '\n' };
+            if (selfExe.IndexOfAny(forbidden) >= 0 || dirToDelete.IndexOfAny(forbidden) >= 0) return;
+            // Plain cmd.exe helper with /v:off + setlocal disabledelayedexpansion: avoids base64
+            // PowerShell AV heuristics, blocks !VAR! delayed expansion, and safely handles '%' in paths.
+            try
+            {
+                string tmpCmd = Path.Combine(Path.GetTempPath(), "agy-cs-cleanup-" + Guid.NewGuid().ToString("N") + ".cmd");
+                if (tmpCmd.IndexOfAny(new char[] { '"', '%', '\r', '\n' }) >= 0) return;
+                string safeExe = selfExe.Replace("%", "%%");
+                string safeDir = dirToDelete.Replace("%", "%%");
+                string batch =
+                    "@echo off\r\n" +
+                    "chcp 65001 >nul\r\n" +
+                    "setlocal disabledelayedexpansion\r\n" +
+                    "for /l %%i in (1,1,12) do (\r\n" +
+                    "  ping -n 2 127.0.0.1 >nul\r\n" +
+                    "  del /f /q \"" + safeExe + "\" >nul 2>&1\r\n" +
+                    "  rmdir /s /q \"" + safeDir + "\" >nul 2>&1\r\n" +
+                    "  if not exist \"" + safeDir + "\" goto done\r\n" +
+                    ")\r\n" +
+                    ":done\r\n" +
+                    "(goto) 2>nul & del /f /q \"%~f0\"\r\n";
+                File.WriteAllText(tmpCmd, batch, new UTF8Encoding(false));
+                ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/d /v:off /s /c \"\"" + tmpCmd + "\"\"");
+                psi.WorkingDirectory = Path.GetTempPath();
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                Process.Start(psi);
+            }
+            catch { }
         }
     }
 
@@ -1764,7 +1781,9 @@ namespace AgyClaudeStudio.Installer
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
-            AutoScaleMode = AutoScaleMode.Font;
+            SuspendLayout();
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Microsoft YaHei UI", 9.2f, FontStyle.Regular);
             ClientSize = new Size(640, 594);
             BackColor = bgIvory;
@@ -2074,6 +2093,8 @@ namespace AgyClaudeStudio.Installer
             Controls.Add(_openDirBtn);
             Controls.Add(_launchAgBtn);
             Controls.Add(_closeBtn);
+            ResumeLayout(false);
+            PerformLayout();
 
             if (legacy.Items.Count > 0)
             {

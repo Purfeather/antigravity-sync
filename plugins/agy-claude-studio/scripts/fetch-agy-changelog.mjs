@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Antigravity Official Changelog & Version (ver) Fetcher (MIT, zero external dependencies).
 // Usage:
-//   node scripts/fetch-agy-changelog.mjs [--all] [--json] [--push] [--raw]
+//   node scripts/fetch-agy-changelog.mjs [--all] [--limit N] [--json] [--push] [--raw]
 // Fetches https://antigravity.google/docs/changelog for the latest Antigravity App releases,
-// caches & auto-translates release notes to Simplified Chinese (Google Translate + MyMemory fallback),
-// and compares against PLUGIN_DATA/agy-changelog-state.json.
+// caches & auto-translates release notes with batched requests, 429 circuit-breaking, and
+// Antigravity domain terminology cleanup, then renders a Markdown overview table + structured details.
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -20,13 +20,49 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const CHANGELOG_URL = 'https://antigravity.google/docs/changelog';
 const GOOGLE_TRANSLATE_URL = 'https://translate.googleapis.com/translate_a/single';
 const MYMEMORY_TRANSLATE_URL = 'https://api.mymemory.translated.net/get';
-const TRANSLATED_CACHE_VERSION = 2;
+const TRANSLATED_CACHE_VERSION = 3;
+const BATCH_MAX_CHARS = 3500;
+const BATCH_MAX_LINES = 24;
 
-const args = new Set(process.argv.slice(2));
-const shouldPush = args.has('--push');
-const showAll = args.has('--all');
-const asJson = args.has('--json');
-const rawOnly = args.has('--raw') || args.has('--en');
+const CATEGORY_LABELS = {
+  features: { zh: '新功能', en: 'Features', shortZh: '新功能', shortEn: 'features' },
+  improvements: { zh: '改进', en: 'Improvements', shortZh: '改进', shortEn: 'improvements' },
+  fixes: { zh: '修复', en: 'Fixes', shortZh: '修复', shortEn: 'fixes' },
+  performance: { zh: '性能', en: 'Performance', shortZh: '性能', shortEn: 'performance' },
+  security: { zh: '安全', en: 'Security', shortZh: '安全', shortEn: 'security' },
+  changes: { zh: '变更', en: 'Changes', shortZh: '变更', shortEn: 'changes' },
+};
+
+const ZH_TO_CATEGORY_KEY = {
+  新功能: 'features',
+  改进: 'improvements',
+  修复: 'fixes',
+  性能: 'performance',
+  安全: 'security',
+  变更: 'changes',
+};
+
+function parseCliArgs(argv) {
+  const out = {
+    push: false,
+    showAll: false,
+    asJson: false,
+    rawOnly: false,
+    limit: null,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === '--push') out.push = true;
+    else if (a === '--all') out.showAll = true;
+    else if (a === '--json') out.asJson = true;
+    else if (a === '--raw' || a === '--en') out.rawOnly = true;
+    else if ((a === '--limit' || a === '-n') && argv[i + 1]) {
+      const n = Number.parseInt(argv[++i], 10);
+      if (Number.isFinite(n) && n > 0) out.limit = Math.max(1, Math.min(15, n));
+    }
+  }
+  return out;
+}
 
 function resolveDataDir() {
   return (
@@ -70,26 +106,21 @@ function cleanBulletLine(raw) {
   let line = String(raw || '').trim();
   // Separate merged category headers like "Fixes(1)Fixed an issue..." or "Improvements(2)Added..."
   line = line.replace(/^(Improvements|Fixes|Features|Changes|Security|Performance)\s*\((\d+)\)\s*/i, (_, cat, cnt) => {
-    const labelMap = {
-      improvements: '改进',
-      fixes: '修复',
-      features: '新功能',
-      changes: '变更',
-      security: '安全',
-      performance: '性能',
-    };
-    const zhCat = labelMap[cat.toLowerCase()] || cat;
+    const meta = CATEGORY_LABELS[cat.toLowerCase()];
+    const zhCat = meta ? meta.zh : cat;
     return `【${zhCat} (${cnt})】`;
   });
   return line;
 }
 
 const CATEGORY_HEADING_RE = /^(?:Improvements|Fixes|Features|Changes|Security|Performance)(?:(?:\s*\(\d+\))?:?$|\s*\(\d+\))/i;
+const PARSED_ZH_CAT_RE = /^【(新功能|改进|修复|性能|安全|变更)(?:\s*\((\d+)\))?】\s*(.*)$/;
+const STANDALONE_EN_CAT_RE = /^(Improvements|Fixes|Features|Changes|Security|Performance)(?:\s*\((\d+)\))?:?$/i;
 
-function parseLatestReleases(text, limit = 2) {
+function parseLatestReleases(text, limit = 5) {
   const start = text.indexOf('Antigravity App\nv');
   if (start < 0) return [];
-  const slice = text.slice(start, start + 32000);
+  const slice = text.slice(start, start + 96000);
   const lines = slice.split('\n').map((l) => l.trim()).filter(Boolean);
   const releases = [];
   let current = null;
@@ -112,7 +143,7 @@ function parseLatestReleases(text, limit = 2) {
     }
     if (CATEGORY_HEADING_RE.test(line)) {
       seenCategory = true;
-      if (current.bullets.length < 16) {
+      if (current.bullets.length < 120) {
         current.bullets.push(cleanBulletLine(line));
       }
       continue;
@@ -121,12 +152,104 @@ function parseLatestReleases(text, limit = 2) {
       current.headline = line;
       continue;
     }
-    if (current.bullets.length < 16) {
+    if (current.bullets.length < 120) {
       current.bullets.push(cleanBulletLine(line));
     }
   }
   if (current && releases.length < limit) releases.push(current);
   return releases;
+}
+
+function matchCategoryBullet(line) {
+  const trimmed = String(line || '').trim();
+  const zhMatch = trimmed.match(PARSED_ZH_CAT_RE);
+  if (zhMatch) {
+    const key = ZH_TO_CATEGORY_KEY[zhMatch[1]] || 'changes';
+    return {
+      key,
+      declaredCount: zhMatch[2] ? Number.parseInt(zhMatch[2], 10) : null,
+      rest: zhMatch[3].trim(),
+    };
+  }
+  const enMatch = trimmed.match(STANDALONE_EN_CAT_RE);
+  if (enMatch) {
+    return {
+      key: enMatch[1].toLowerCase(),
+      declaredCount: enMatch[2] ? Number.parseInt(enMatch[2], 10) : null,
+      rest: '',
+    };
+  }
+  return null;
+}
+
+function structureRelease(rel, { useTranslated = true } = {}) {
+  const bullets =
+    useTranslated && Array.isArray(rel?.bulletsZh) && rel.bulletsZh.length > 0
+      ? rel.bulletsZh
+      : Array.isArray(rel?.bullets)
+      ? rel.bullets
+      : [];
+  const rawBullets = Array.isArray(rel?.bullets) ? rel.bullets : bullets;
+  const hasAnyCategory =
+    rawBullets.some((b) => Boolean(matchCategoryBullet(b))) || bullets.some((b) => Boolean(matchCategoryBullet(b)));
+
+  const summaryParts = [];
+  const sections = [];
+  let currentSection = null;
+
+  for (let i = 0; i < bullets.length; i += 1) {
+    const line = String(bullets[i] || '').trim();
+    if (!line) continue;
+    const cat = matchCategoryBullet(line) || matchCategoryBullet(rawBullets[i]);
+    if (cat) {
+      const meta = CATEGORY_LABELS[cat.key] || { zh: cat.key, en: cat.key };
+      currentSection = {
+        key: cat.key,
+        labelZh: meta.zh,
+        labelEn: meta.en,
+        declaredCount: cat.declaredCount,
+        items: [],
+      };
+      sections.push(currentSection);
+      const displayMatch = matchCategoryBullet(line);
+      const body = displayMatch ? displayMatch.rest : '';
+      if (body) currentSection.items.push(body);
+      continue;
+    }
+    if (!currentSection) {
+      if (hasAnyCategory) {
+        summaryParts.push(line);
+      } else {
+        currentSection = {
+          key: 'general',
+          labelZh: '更新内容',
+          labelEn: 'Highlights',
+          declaredCount: null,
+          items: [line],
+        };
+        sections.push(currentSection);
+      }
+      continue;
+    }
+    currentSection.items.push(line);
+  }
+
+  const counts = {};
+  for (const sec of sections) {
+    const effectiveCount = Math.max(sec.declaredCount || 0, sec.items.length);
+    if (effectiveCount > 0) {
+      counts[sec.key] = (counts[sec.key] || 0) + effectiveCount;
+    }
+  }
+
+  return {
+    version: rel?.version || '',
+    date: rel?.date || '',
+    headline: useTranslated ? rel?.headlineZh || rel?.headline || '' : rel?.headline || '',
+    summary: summaryParts.join(' '),
+    sections,
+    counts,
+  };
 }
 
 function formatDateZh(enDate) {
@@ -141,10 +264,92 @@ function formatDateZh(enDate) {
   return `${m[3]}-${String(mo).padStart(2, '0')}-${String(Number(m[2])).padStart(2, '0')}`;
 }
 
+function escapeMdCell(text) {
+  return String(text ?? '')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\|/g, '\\|')
+    .trim();
+}
+
+function formatCountsBadge(counts, { rawOnly = false } = {}) {
+  const order = ['features', 'improvements', 'fixes', 'performance', 'security', 'changes'];
+  const parts = [];
+  for (const key of order) {
+    const n = Number(counts?.[key] || 0);
+    if (n <= 0) continue;
+    const meta = CATEGORY_LABELS[key];
+    parts.push(rawOnly ? `${n} ${meta.shortEn}` : `${n} ${meta.shortZh}`);
+  }
+  if (parts.length > 0) return parts.join(' / ');
+  const general = Number(counts?.general || 0);
+  if (general > 0) return rawOnly ? `${general} items` : `${general} 项变更`;
+  return '—';
+}
+
+function preprocessTranslationText(rawBody) {
+  return String(rawBody || '')
+    .replace(/\bfloating composer pill\b/gi, 'floating input pill')
+    .replace(/\bfloating composer\b/gi, 'floating input box')
+    .replace(/\bcomposer\b/gi, 'input box')
+    .replace(/\bremote agents\b/gi, 'remote AI agents')
+    .replace(/\bremote agent\b/gi, 'remote AI agent')
+    .replace(/\b(the|a|single)\s+agent\b/gi, '$1 AI agent')
+    .replace(/\bagent (progress|selector|replies|turns)\b/gi, 'AI agent $1')
+    .replace(/\bwhile a turn is running\b/gi, 'while a conversation turn is running')
+    .replace(/\bduring a turn\b/gi, 'during a conversation turn')
+    .replace(/\bduring active turns\b/gi, 'during active conversation turns')
+    .replace(/\bsubsequent turns\b/gi, 'subsequent conversation turns')
+    .replace(/\blong-running turns\b/gi, 'long-running conversation turns')
+    .replace(/\bAI agent turns\b/gi, 'AI agent conversation turns')
+    .replace(/\bshortcut\b/gi, 'keyboard shortcut');
+}
+
+function postprocessTranslationText(translated, rawSource, targetLang) {
+  let out = String(translated || '').trim();
+  if (!/^zh/i.test(String(targetLang || ''))) return out;
+  const src = String(rawSource || '');
+  out = out
+    .replace(/浮动作曲家药丸|浮动输入框药丸|浮动输入药丸|浮動作曲家藥丸|浮動輸入框藥丸/g, '浮动输入胶囊')
+    .replace(/浮动作曲家|浮動作曲家/g, '浮动输入框')
+    .replace(/作曲家/g, '输入框')
+    .replace(/在线客服|客服人员|在線客服|客服人員/g, '代理')
+    .replace(/AI\s*代理/g, '代理');
+  if (/\bpill\b/i.test(src)) {
+    out = out.replace(/药丸|藥丸/g, '胶囊');
+  }
+  if (/\bshortcut\b/i.test(src)) {
+    out = out.replace(/捷径|捷徑/g, '快捷键');
+  }
+  if (/\bturns?\b/i.test(src)) {
+    out = out.replace(/回合/g, '对话轮次');
+  }
+  return out;
+}
+
+function splitLinePrefix(line) {
+  const str = String(line || '');
+  const prefixMatch = str.match(/^(【[^】]+】)\s*/);
+  const prefix = prefixMatch ? prefixMatch[1] : '';
+  const rawBody = prefixMatch ? str.slice(prefixMatch[0].length).trim() : str.trim();
+  return { prefix, rawBody };
+}
+
+function isRateLimitError(err) {
+  const msg = String(err?.message || err || '');
+  return /(?:429|403|quota)/i.test(msg);
+}
+
 async function translateViaGoogle(text, targetLang, fetchFn = fetch) {
-  const url = `${GOOGLE_TRANSLATE_URL}?client=gtx&sl=en&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(text)}`;
+  const url = `${GOOGLE_TRANSLATE_URL}?client=gtx&sl=en&tl=${encodeURIComponent(targetLang)}&dt=t`;
+  const body = new URLSearchParams({ q: String(text || '') }).toString();
   const res = await fetchFn(url, {
-    headers: { 'User-Agent': 'Mozilla/5.0' },
+    method: 'POST',
+    credentials: 'omit',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+      'User-Agent': 'Mozilla/5.0',
+    },
+    body,
     signal: AbortSignal.timeout(8000),
   });
   if (!res.ok) throw new Error(`google_http_${res.status}`);
@@ -160,6 +365,7 @@ async function translateViaMyMemory(text, targetLang, fetchFn = fetch) {
   const trimmed = text.length > 460 ? text.slice(0, 460) : text;
   const url = `${MYMEMORY_TRANSLATE_URL}?q=${encodeURIComponent(trimmed)}&langpair=en|${encodeURIComponent(mmLang)}`;
   const res = await fetchFn(url, {
+    credentials: 'omit',
     headers: { 'User-Agent': 'Mozilla/5.0' },
     signal: AbortSignal.timeout(8000),
   });
@@ -173,28 +379,114 @@ async function translateViaMyMemory(text, targetLang, fetchFn = fetch) {
   return out;
 }
 
-async function translateLineDetailed(line, targetLang, { fetchFn = fetch } = {}) {
+async function translateLineDetailed(line, targetLang, { fetchFn = fetch, providerState = null } = {}) {
   if (!line || !/[A-Za-z]{2,}/.test(line)) return { text: line, failed: false };
-  // Preserve leading Chinese category prefix such as 【修复 (1)】
-  const prefixMatch = line.match(/^(【[^】]+】)\s*/);
-  const prefix = prefixMatch ? prefixMatch[1] : '';
-  const rawBody = prefixMatch ? line.slice(prefixMatch[0].length).trim() : line;
+  const { prefix, rawBody } = splitLinePrefix(line);
   if (!rawBody) return { text: line, failed: false };
-  // Clarify Antigravity domain terms so machine translation avoids literal puns (e.g. "turn" -> "转弯")
-  const body = rawBody
-    .replace(/\bwhile a turn is running\b/gi, 'while a conversation turn is running')
-    .replace(/\bduring a turn\b/gi, 'during a conversation turn');
-  try {
-    const zh = await translateViaGoogle(body, targetLang, fetchFn);
-    return { text: prefix + zh, failed: false };
-  } catch {
+  const body = preprocessTranslationText(rawBody);
+
+  if (!providerState?.googleTripped) {
     try {
-      const zh = await translateViaMyMemory(body, targetLang, fetchFn);
-      return { text: prefix + zh, failed: false };
-    } catch {
-      return { text: line, failed: true };
+      const translated = await translateViaGoogle(body, targetLang, fetchFn);
+      return { text: prefix + postprocessTranslationText(translated, rawBody, targetLang), failed: false };
+    } catch (err) {
+      if (providerState && isRateLimitError(err)) {
+        providerState.googleTripped = true;
+      }
     }
   }
+
+  if (!providerState?.myMemoryTripped) {
+    try {
+      const translated = await translateViaMyMemory(body, targetLang, fetchFn);
+      return { text: prefix + postprocessTranslationText(translated, rawBody, targetLang), failed: false };
+    } catch (err) {
+      if (providerState && isRateLimitError(err)) {
+        providerState.myMemoryTripped = true;
+      }
+    }
+  }
+
+  return { text: line, failed: true };
+}
+
+async function translateLinesBatched(lines, targetLang, { fetchFn = fetch, providerState = null } = {}) {
+  const results = lines.map((line) => ({ text: line, failed: false }));
+  const pending = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = String(lines[i] || '');
+    if (!line || !/[A-Za-z]{2,}/.test(line)) continue;
+    const { prefix, rawBody } = splitLinePrefix(line);
+    if (!rawBody) continue;
+    pending.push({
+      index: i,
+      line,
+      prefix,
+      rawBody,
+      body: preprocessTranslationText(rawBody).replace(/\r?\n+/g, ' ').trim(),
+    });
+  }
+  if (!pending.length) return results;
+
+  // Group into safe ~3500-char POST chunks so a typical release translates in 1 HTTP call
+  const chunks = [];
+  let curChunk = [];
+  let curLen = 0;
+  for (const item of pending) {
+    const addLen = item.body.length + 1;
+    if (curChunk.length > 0 && (curChunk.length >= BATCH_MAX_LINES || curLen + addLen > BATCH_MAX_CHARS)) {
+      chunks.push(curChunk);
+      curChunk = [];
+      curLen = 0;
+    }
+    curChunk.push(item);
+    curLen += addLen;
+  }
+  if (curChunk.length > 0) chunks.push(curChunk);
+
+  for (const chunk of chunks) {
+    if (!providerState?.googleTripped) {
+      let chunkDone = false;
+      for (let attempt = 0; attempt < 2 && !chunkDone && !providerState?.googleTripped; attempt += 1) {
+        try {
+          const joined = chunk.map((it) => it.body).join('\n');
+          const translatedBlock = await translateViaGoogle(joined, targetLang, fetchFn);
+          const parts = translatedBlock
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (parts.length === chunk.length) {
+            for (let k = 0; k < chunk.length; k += 1) {
+              const it = chunk[k];
+              results[it.index] = {
+                text: it.prefix + postprocessTranslationText(parts[k], it.rawBody, targetLang),
+                failed: false,
+              };
+            }
+            chunkDone = true;
+            break;
+          }
+          break;
+        } catch (err) {
+          if (providerState && isRateLimitError(err)) {
+            providerState.googleTripped = true;
+            break;
+          }
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 350));
+          }
+        }
+      }
+      if (chunkDone) continue;
+    }
+
+    // Fallback per-line (respects circuit breakers immediately when both providers are rate-limited)
+    for (const it of chunk) {
+      results[it.index] = await translateLineDetailed(it.line, targetLang, { fetchFn, providerState });
+    }
+  }
+
+  return results;
 }
 
 async function translateLine(line, targetLang) {
@@ -214,20 +506,46 @@ function buildTranslationCacheKey(rel, targetLang) {
   return `${rel.version}:${targetLang}:${buildReleaseContentHash(rel)}`;
 }
 
-async function translateReleasesWithCache(releases, targetLang, state, { translateLineFn = translateLineDetailed } = {}) {
+async function translateReleasesWithCache(
+  releases,
+  targetLang,
+  state,
+  { translateLineFn = translateLineDetailed, fetchFn = fetch, detailCount = Infinity } = {}
+) {
+  const prevCacheVersion = state.translatedCacheVersion;
+  const previousFullCache =
+    typeof prevCacheVersion === 'number' &&
+    prevCacheVersion >= 2 &&
+    prevCacheVersion !== TRANSLATED_CACHE_VERSION &&
+    state.translatedCache &&
+    typeof state.translatedCache === 'object'
+      ? { ...state.translatedCache }
+      : null;
+
   if (
     !state.translatedCache ||
     typeof state.translatedCache !== 'object' ||
     state.translatedCacheVersion !== TRANSLATED_CACHE_VERSION
   ) {
     state.translatedCache = {};
+    state.translatedHeadlineCache = {};
     state.translatedCacheVersion = TRANSLATED_CACHE_VERSION;
   }
+  if (!state.translatedHeadlineCache || typeof state.translatedHeadlineCache !== 'object') {
+    state.translatedHeadlineCache = {};
+  }
+
+  const useDefaultBatched = translateLineFn === translateLineDetailed;
+  const providerState = { googleTripped: false, myMemoryTripped: false };
   const translated = [];
-  for (const rel of releases) {
+
+  for (let idx = 0; idx < releases.length; idx += 1) {
+    const rel = releases[idx];
+    const needFull = idx < detailCount;
     const contentHash = buildReleaseContentHash(rel);
     const cacheKey = `${rel.version}:${targetLang}:${contentHash}`;
     const cached = state.translatedCache[cacheKey];
+
     if (
       cached &&
       cached.contentHash === contentHash &&
@@ -240,20 +558,70 @@ async function translateReleasesWithCache(releases, targetLang, state, { transla
         ...rel,
         headlineZh: cached.headlineZh || rel.headline,
         bulletsZh: cached.bullets,
+        translationFailed: false,
       });
       continue;
     }
 
-    let anyFailed = false;
-    const headlineRes = await translateLineFn(rel.headline, targetLang);
-    const headlineZh = typeof headlineRes === 'string' ? headlineRes : headlineRes.text;
-    if (typeof headlineRes === 'object' && headlineRes?.failed) anyFailed = true;
+    if (!needFull) {
+      const headlineHash = createHash('sha256').update(String(rel.headline || ''), 'utf8').digest('hex').slice(0, 16);
+      const hKey = `${rel.version}:${targetLang}:${headlineHash}`;
+      const cachedHeadline = state.translatedHeadlineCache[hKey];
+      if (cachedHeadline && cachedHeadline.headlineSrc === rel.headline && cachedHeadline.headlineZh) {
+        translated.push({
+          ...rel,
+          headlineZh: cachedHeadline.headlineZh,
+          bulletsZh: rel.bullets,
+          translationFailed: false,
+        });
+        continue;
+      }
+      const headlineRes = useDefaultBatched
+        ? await translateLineDetailed(rel.headline, targetLang, { fetchFn, providerState })
+        : await translateLineFn(rel.headline, targetLang);
+      const headlineZh = typeof headlineRes === 'string' ? headlineRes : headlineRes.text;
+      const failed = typeof headlineRes === 'object' && Boolean(headlineRes?.failed);
+      if (!failed && headlineZh) {
+        state.translatedHeadlineCache[hKey] = {
+          targetLang,
+          headlineSrc: rel.headline,
+          headlineZh,
+        };
+        const hKeys = Object.keys(state.translatedHeadlineCache);
+        if (hKeys.length > 24) {
+          for (const oldKey of hKeys.slice(0, hKeys.length - 24)) {
+            delete state.translatedHeadlineCache[oldKey];
+          }
+        }
+      }
+      translated.push({ ...rel, headlineZh, bulletsZh: rel.bullets, translationFailed: failed });
+      continue;
+    }
 
-    const bulletsZh = [];
-    for (const b of rel.bullets) {
-      const bulletRes = await translateLineFn(b, targetLang);
-      bulletsZh.push(typeof bulletRes === 'string' ? bulletRes : bulletRes.text);
-      if (typeof bulletRes === 'object' && bulletRes?.failed) anyFailed = true;
+    let anyFailed = false;
+    let headlineZh = rel.headline;
+    let bulletsZh = rel.bullets;
+
+    if (useDefaultBatched) {
+      const allLines = [rel.headline, ...rel.bullets];
+      const batchRes = await translateLinesBatched(allLines, targetLang, { fetchFn, providerState });
+      headlineZh = batchRes[0]?.text ?? rel.headline;
+      if (batchRes[0]?.failed) anyFailed = true;
+      bulletsZh = batchRes.slice(1).map((r, bi) => {
+        if (r?.failed) anyFailed = true;
+        return r?.text ?? rel.bullets[bi];
+      });
+    } else {
+      const headlineRes = await translateLineFn(rel.headline, targetLang);
+      headlineZh = typeof headlineRes === 'string' ? headlineRes : headlineRes.text;
+      if (typeof headlineRes === 'object' && headlineRes?.failed) anyFailed = true;
+
+      bulletsZh = [];
+      for (const b of rel.bullets) {
+        const bulletRes = await translateLineFn(b, targetLang);
+        bulletsZh.push(typeof bulletRes === 'string' ? bulletRes : bulletRes.text);
+        if (typeof bulletRes === 'object' && bulletRes?.failed) anyFailed = true;
+      }
     }
 
     if (!anyFailed) {
@@ -271,15 +639,122 @@ async function translateReleasesWithCache(releases, targetLang, state, { transla
           delete state.translatedCache[oldKey];
         }
       }
+      translated.push({ ...rel, headlineZh, bulletsZh, translationFailed: false });
     } else {
       delete state.translatedCache[cacheKey];
+      // Graceful migration fallback: reuse previous v2+ cached entry with glossary cleanup if available
+      const prevFallback = previousFullCache
+        ? Object.values(previousFullCache).find(
+            (entry) =>
+              entry &&
+              entry.targetLang === targetLang &&
+              entry.headlineSrc === rel.headline &&
+              Array.isArray(entry.bullets) &&
+              entry.bullets.length === rel.bullets.length
+          )
+        : null;
+      if (prevFallback) {
+        headlineZh = postprocessTranslationText(prevFallback.headlineZh, rel.headline, targetLang);
+        bulletsZh = prevFallback.bullets.map((b, bi) => {
+          const { prefix, rawBody } = splitLinePrefix(b);
+          return prefix + postprocessTranslationText(rawBody, rel.bullets[bi], targetLang);
+        });
+      }
+      translated.push({ ...rel, headlineZh, bulletsZh, translationFailed: !prevFallback });
     }
-    translated.push({ ...rel, headlineZh, bulletsZh });
   }
   return translated;
 }
 
+function formatChangelogReport({
+  releases,
+  prevVersion = '',
+  isNew = false,
+  showAll = false,
+  rawOnly = false,
+  translationFallback = false,
+}) {
+  const structured = releases.map((rel) => structureRelease(rel, { useTranslated: !rawOnly }));
+  const latest = structured[0];
+  const latestDate = rawOnly ? latest.date || 'Unknown' : formatDateZh(latest.date);
+  const latestCountsText = formatCountsBadge(latest.counts, { rawOnly });
+
+  const statusTag = isNew
+    ? `🆕 发现 Antigravity 新版本 ${latest.version}（上次 ${prevVersion}）`
+    : prevVersion
+    ? `✅ Antigravity 最新 ${latest.version}（无新版本）`
+    : `📌 Antigravity 最新 ${latest.version}`;
+
+  const lines = [
+    `${statusTag} · ${latestDate}${latestCountsText !== '—' ? ` · ${latestCountsText}` : ''}`,
+  ];
+
+  if (translationFallback && !rawOnly) {
+    lines.push('注：公共翻译接口当前限流，部分内容暂以英文展示，稍后重跑会自动补齐中文缓存。');
+  }
+
+  lines.push(
+    '',
+    '### 最近版本总览（Antigravity App）',
+    '| 版本 | 发布日期 | 改动规模 | 核心主题 |',
+    '| --- | --- | ---: | --- |'
+  );
+
+  for (let i = 0; i < structured.length; i += 1) {
+    const item = structured[i];
+    const verCell = i === 0 ? `\`${escapeMdCell(item.version)}\` **最新**` : `\`${escapeMdCell(item.version)}\``;
+    const dateCell = rawOnly ? item.date || '—' : formatDateZh(item.date);
+    const scaleCell = formatCountsBadge(item.counts, { rawOnly });
+    const topicCell = escapeMdCell(item.headline || '—');
+    lines.push(`| ${verCell} | ${dateCell} | ${scaleCell} | ${topicCell} |`);
+  }
+
+  const detailLimit = showAll ? Math.min(3, structured.length) : 1;
+  const perSectionCap = showAll ? 120 : 30;
+  let anyTruncated = false;
+
+  for (let i = 0; i < detailLimit; i += 1) {
+    const item = structured[i];
+    const dateLabel = rawOnly ? item.date || 'Unknown' : formatDateZh(item.date);
+    lines.push('');
+    lines.push(`### ${item.version} 更新详情（${dateLabel}）`);
+    if (item.headline) lines.push(`**${item.headline}**`);
+    if (item.summary) lines.push(item.summary);
+
+    for (const sec of item.sections) {
+      const total = Math.max(sec.declaredCount || 0, sec.items.length);
+      const secTitle = rawOnly ? `${sec.labelEn} (${total})` : `${sec.labelZh}（${total} 项）`;
+      lines.push('');
+      lines.push(`#### ${secTitle}`);
+      const shown = sec.items.slice(0, perSectionCap);
+      for (const entry of shown) {
+        lines.push(`- ${entry}`);
+      }
+      const omitted = Math.max(0, total - shown.length);
+      if (omitted > 0) {
+        anyTruncated = true;
+        lines.push(`- … 其余 ${omitted} 项可加 \`--all\` 参数查看完整内容`);
+      }
+    }
+  }
+
+  if (!showAll) {
+    lines.push('');
+    lines.push(
+      anyTruncated
+        ? '提示：加 `--all` 查看完整条目并展开最近 3 个版本详情，加 `--raw` 查看英文原文。'
+        : '提示：加 `--all` 展开最近 3 个版本详情，加 `--raw` 查看英文原文。'
+    );
+  }
+
+  return lines.join('\n');
+}
+
 async function main() {
+  const cli = parseCliArgs(process.argv.slice(2));
+  const fetchLimit = cli.limit || (cli.showAll ? 8 : 5);
+  const detailCount = cli.showAll ? 3 : 1;
+
   const res = await fetch(CHANGELOG_URL, {
     headers: { 'User-Agent': 'ClaudeStudioChangelog/1.0' },
     signal: AbortSignal.timeout(12000),
@@ -289,7 +764,7 @@ async function main() {
   }
   const html = await res.text();
   const text = stripHtml(html);
-  const rawReleases = parseLatestReleases(text, showAll ? 5 : 2);
+  const rawReleases = parseLatestReleases(text, fetchLimit);
   if (!rawReleases.length) {
     throw new Error('Could not parse Antigravity App releases from changelog');
   }
@@ -297,42 +772,31 @@ async function main() {
   const dataDir = resolveDataDir();
   const userCfg = readJsonSafe(path.join(dataDir, 'config.json'));
   const lang = String(userCfg.language || 'zh-CN');
-  const shouldTranslate = !rawOnly && lang !== 'en';
+  const shouldTranslate = !cli.rawOnly && lang !== 'en';
   const targetLang = lang === 'zh-TW' || lang === 'yue' ? 'zh-TW' : lang === 'ja' ? 'ja' : 'zh-CN';
 
   const statePath = path.join(dataDir, 'agy-changelog-state.json');
   const state = readJsonSafe(statePath);
   const releases = shouldTranslate
-    ? await translateReleasesWithCache(rawReleases, targetLang, state)
-    : rawReleases.map((r) => ({ ...r, headlineZh: r.headline, bulletsZh: r.bullets }));
+    ? await translateReleasesWithCache(rawReleases, targetLang, state, { detailCount })
+    : rawReleases.map((r) => ({ ...r, headlineZh: r.headline, bulletsZh: r.bullets, translationFailed: false }));
 
   const latest = releases[0];
   const prevVersion = state.lastAgyVersion || '';
   const isNew = Boolean(prevVersion && prevVersion !== latest.version);
+  const translationFallback = shouldTranslate && releases.some((r) => r.translationFailed);
 
-  const statusTag = isNew
-    ? `🆕 发现新版本 ${latest.version}（上次记录：${prevVersion}）`
-    : prevVersion
-    ? `✅ 当前最新 ${latest.version}（无新版本）`
-    : `📌 当前最新 ${latest.version}`;
+  const report = formatChangelogReport({
+    releases,
+    prevVersion,
+    isNew,
+    showAll: cli.showAll,
+    rawOnly: cli.rawOnly,
+    translationFallback,
+  });
 
-  const lines = [
-    `${statusTag} · ${formatDateZh(latest.date)}`,
-    `标题：${latest.headlineZh || latest.headline || '—'}`,
-  ];
-
-  for (const rel of releases) {
-    lines.push('');
-    lines.push(`### ${rel.version}（${formatDateZh(rel.date)}）`);
-    if (rel.headlineZh) lines.push(`**${rel.headlineZh}**`);
-    const list = (rel.bulletsZh || rel.bullets).slice(0, showAll ? 12 : 8);
-    for (const b of list) {
-      lines.push(`- ${b}`);
-    }
-  }
-
-  const report = lines.join('\n');
-  if (asJson) {
+  if (cli.asJson) {
+    const structured = releases.map((rel) => structureRelease(rel, { useTranslated: !cli.rawOnly }));
     console.log(
       JSON.stringify(
         {
@@ -340,10 +804,13 @@ async function main() {
           latestVersion: latest.version,
           previousVersion: prevVersion || null,
           isNew,
+          translationFallback,
           date: latest.date || null,
           headline: latest.headlineZh || latest.headline || '',
           headlineEn: latest.headline || '',
+          counts: structured[0]?.counts || {},
           releases,
+          structured,
         },
         null,
         2
@@ -357,7 +824,7 @@ async function main() {
   state.lastAgyCheckAt = new Date().toISOString();
   writeJsonSafe(statePath, state);
 
-  if (shouldPush && isNew) {
+  if (cli.push && isNew) {
     try {
       const notifyCore = require(path.join(REPO_ROOT, 'src', 'notify-core.js'));
       const cfg = notifyCore.readNotifyConfig(dataDir);
@@ -371,7 +838,7 @@ async function main() {
           terminationReason: 'CHANGELOG_CHECK',
           timestamp: new Date().toISOString(),
         });
-        if (!asJson) {
+        if (!cli.asJson) {
           console.log(`\n[Push] ${pushRes.ok ? '已推送' : '推送失败: ' + (pushRes.error || pushRes.status)}`);
         }
       }
@@ -382,13 +849,21 @@ async function main() {
 }
 
 export {
+  TRANSLATED_CACHE_VERSION,
+  parseCliArgs,
   stripHtml,
   cleanBulletLine,
   parseLatestReleases,
+  structureRelease,
+  formatCountsBadge,
+  formatChangelogReport,
+  preprocessTranslationText,
+  postprocessTranslationText,
   buildReleaseContentHash,
   buildTranslationCacheKey,
   translateLine,
   translateLineDetailed,
+  translateLinesBatched,
   translateViaGoogle,
   translateViaMyMemory,
   translateReleasesWithCache,

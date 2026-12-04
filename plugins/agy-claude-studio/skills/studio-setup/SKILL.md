@@ -20,23 +20,25 @@ description: >-
 
 调用 `ask_question` 向用户呈现 3 个简洁问题（如果用户用英文/日文沟通，对应切换提问语言）：
 
-1. **外观与质感（单选）**：
-   - `(Recommended) Claude 暖灰 + 毛玻璃质感` → `palette: "claude"`, `glassEffect: true`, `homeLayout: "studio"`
-   - `黑曜石暗夜 + 毛玻璃质感` → `palette: "obsidian"`, `glassEffect: true`, `homeLayout: "studio"`
+1. **外观与质感（单选，5 套对称亮暗配色）**：
+   - `(Recommended) Claude 暖灰（浅色）+ 毛玻璃质感` → `palette: "claude"`, `glassEffect: true`, `homeLayout: "studio"`
+   - `Claude 暖灰（深色）+ 毛玻璃质感` → `palette: "claude-dark"`, `glassEffect: true`, `homeLayout: "studio"`
+   - `黑曜石（浅色）+ 毛玻璃质感` → `palette: "obsidian"`, `glassEffect: true`, `homeLayout: "studio"`
+   - `黑曜石（深色）+ 毛玻璃质感` → `palette: "obsidian-dark"`, `glassEffect: true`, `homeLayout: "studio"`
    - `保留 Antigravity 官方原色（只用汉化与效率功能）` → `palette: "host"`, `glassEffect: false`, `homeLayout: "off"`
-2. **界面语言与翻译（单选）**：
-   - `(Recommended) 简体中文 + 插件市场谷歌一键翻译` → `language: "zh-CN"`, `pluginPageTranslate: true`
-   - `繁體中文 + 插件市場一鍵翻譯` → `language: "zh-TW"`, `pluginPageTranslate: true`
-   - `粵語 + 插件市場一鍵翻譯` → `language: "yue"`, `pluginPageTranslate: true`
-   - `日本語 + マーケットプレイス翻訳` → `language: "ja"`, `pluginPageTranslate: true`
+2. **界面语言与翻译（单选，简中/英文内置，繁中/粤语/日语按需从云端下载）**：
+   - `(Recommended) 简体中文 + 技能与插件市场一键翻译` → `language: "zh-CN"`, `pluginPageTranslate: true`
+   - `繁體中文 + 技能與插件市場一鍵翻譯` → `language: "zh-TW"`, `pluginPageTranslate: true`
+   - `粵語 + 技能與插件市場一鍵翻譯` → `language: "yue"`, `pluginPageTranslate: true`
+   - `日本語 + スキル・マーケットプレイス翻訳` → `language: "ja"`, `pluginPageTranslate: true`
    - `English（保持英文原版）` → `language: "en"`, `pluginPageTranslate: false`
 3. **想要开启哪些增强功能？（多选 `is_multi_select: true`，每个选项相互独立，不勾选即保持极简）**：
-   - `(Recommended) 编排模式快捷开关 + 元素周期表选模型` → 勾选：`orchestratorSwitch: true`, `periodicSelector: true`；未勾选：`orchestratorSwitch: false`, `periodicSelector: false`
-   - `(Recommended) /compact 一键压缩预设（精简降噪）` → 勾选：`compactPreset: "clean"`；未勾选：`compactPreset: "empty"`
+   - `(Recommended) 协作模式快捷开关 + 元素周期表选模型` → 勾选：`orchestratorSwitch: true`, `periodicSelector: true`；未勾选：`orchestratorSwitch: false`, `periodicSelector: false`
+   - `(Recommended) /compact 一键压缩预设（精简降噪）+ 独立三栏常驻侧栏与顶栏插件钉选` → 勾选：`compactPreset: "clean"`, `pinRightPane: "studio"`, `toolbarPluginPin: true`；未勾选：`compactPreset: "empty"`, `pinRightPane: "off"`, `toolbarPluginPin: false`
    - `像素螃蟹 Clawd + 丝滑光标 + 首页波纹` → 勾选：`mascot: "crab"`, `smoothCaret: true`, `homeRipple: true`；未勾选：`mascot: "off"`, `smoothCaret: false`, `homeRipple: false`（即极简无装饰）
    - `任务完成时手机推送提醒（稍后引导配置）` → 勾选：标记待衔接 `studio-notify`
 
-> 注意：以上 4 项均为正向独立开关，禁止在同一多选题内放入互斥选项；若用户全部不选（或选「其他」说明只要极简），则按上述未勾选值写入极简配置。
+> 注意：以上 4 项均为正向独立开关，禁止在同一多选题内放入互斥选项；若用户全部不选（或选「其他」说明只要极简），则按上述未勾选值写入极简配置。若用户选择了 `zh-TW`、`yue` 或 `ja`，提示其在右侧控制室「设置 → 版本更新」可按需一键下载对应云端语言包。
 
 ### 第二步：定位插件目录并批量写入配置
 
@@ -49,7 +51,7 @@ description: >-
 向用户简洁总结：
 - 已生效的核心偏好（配色、语言、开启的功能）；
 - 3 个平时最顺手的入口：
-  1. 右侧边栏打开 **Claude Studio**（`对话` 页看上下文与实时运行状态、`工具` 页管快捷推送与本地脚本、`设置` 页随时微调各项开关和右侧栏常驻目标）；
-  2. 插件市场页面顶部点击 **「翻译此页」** 可按需一键调用谷歌翻译并秒切原文；
-  3. 遇到其他插件被误翻，随时说「帮我把 XX 加入翻译保护名单」（触发 `studio-translation-protect`）；遇到样式没生效随时说「帮我诊断 Claude Studio」（触发 `studio-doctor`）。
+  1. 最右侧独立常驻 **Claude Studio** 控制室（`对话` 页看工作区、上下文与 `/btw` 旁支、`工具` 页跑本地脚本与快捷推送、`设置` 页微调各项开关并支持顶栏原地升级）；在对话右上角 `⋮ → 插件` 点击任意插件旁的 `📌` 还可钉选到顶栏一键三态切换；
+  2. 在**插件市场**和**「设置 → 技能」**页面顶部点击 **「翻译此页」** 可按需一键翻译并秒切原文；
+  3. 遇到其他插件被误翻，随时说「帮我把 XX 加入翻译保护名单」（触发 `studio-translation-protect`）；遇到样式没生效、更新超时或非 TUN 代理问题，随时说「帮我诊断 Claude Studio」（触发 `studio-doctor`）。
 - 若用户在第 3 题勾选了「手机推送提醒」，立即询问是否现在接着用 `studio-notify` 配好手机推送。

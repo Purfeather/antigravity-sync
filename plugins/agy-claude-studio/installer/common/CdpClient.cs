@@ -48,7 +48,7 @@ namespace AgyClaudeStudio
             string manifestPath = Path.Combine(baseDir, "manifest.json");
             Dictionary<string, object> raw = MiniJson.ParseObject(File.ReadAllText(manifestPath, Encoding.UTF8));
             PluginManifest m = new PluginManifest();
-            m.Version = GetString(raw, "version", "2.3.1");
+            m.Version = GetString(raw, "version", "2.4.0");
             m.StyleId = GetString(raw, "styleId", "ag-claude-studio-css");
             m.SettingBinding = GetString(raw, "settingBinding", "__agClaudeStudioSetting");
             m.RemoveExpression = GetString(raw, "removeExpression", "");
@@ -444,8 +444,14 @@ namespace AgyClaudeStudio
             Uri uri;
             if (page.Type != "page" || !Uri.TryCreate(raw, UriKind.Absolute, out uri) ||
                 raw.IndexOf("sharedProcess.html", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                raw.IndexOf("wcvBrowser", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                raw.StartsWith("agy-browser:", StringComparison.OrdinalIgnoreCase) ||
+                raw.StartsWith("blob:", StringComparison.OrdinalIgnoreCase) ||
+                raw.StartsWith("view-source:", StringComparison.OrdinalIgnoreCase) ||
                 Regex.IsMatch(uri.AbsolutePath, @"/sidecars?/", RegexOptions.IgnoreCase)) return false;
-            if (Regex.IsMatch(page.Title.Trim(), @"^(?:(?:AGY\s+)?Claude\s+Studio|AGY\s+Claude\s+Style(?:\s+Studio)?|Antigravity\s+UI\s+(?:增强|增強|Enhanced|強化)|(?:Antigravity\s+)?Usage\s+Monitor|Swarm\s+Board)\s*\z", RegexOptions.IgnoreCase) &&
+            string trimmedTitle = (page.Title ?? "").Trim();
+            if (trimmedTitle.IndexOf("wcvBrowser", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            if (Regex.IsMatch(trimmedTitle, @"^(?:(?:AGY\s+)?Claude\s+Studio|AGY\s+Claude\s+Style(?:\s+Studio)?|Antigravity\s+UI\s+(?:增强|增強|Enhanced|強化)|(?:Antigravity\s+)?Usage\s+Monitor|Swarm\s+Board)\s*\z", RegexOptions.IgnoreCase) &&
                 !Regex.IsMatch(uri.AbsolutePath, @"/c/[0-9a-f-]{36}(?:/|$)", RegexOptions.IgnoreCase)) return false;
             if (uri.Scheme == "http" || uri.Scheme == "https")
                 return Array.IndexOf(new[] { "127.0.0.1", "localhost", "::1", "[::1]" }, uri.Host.ToLowerInvariant()) >= 0;
@@ -1389,10 +1395,51 @@ namespace AgyClaudeStudio
             }
         }
 
+        public static bool TryCloseBrowserViaCdp(int? overridePort)
+        {
+            int? activePort = ReadPort(overridePort);
+            if (!activePort.HasValue || activePort.Value <= 0) return false;
+            try
+            {
+                string verUrl = string.Format("http://127.0.0.1:{0}/json/version", activePort.Value);
+                Task<string> verTask = SharedHttp.GetStringAsync(verUrl);
+                if (!verTask.Wait(1500)) return false;
+                Dictionary<string, object> info = MiniJson.ParseObject(verTask.Result);
+                object wsObj;
+                string wsUrl = info != null && info.TryGetValue("webSocketDebuggerUrl", out wsObj) ? wsObj as string : null;
+                Uri wsUri;
+                if (string.IsNullOrEmpty(wsUrl) || !Uri.TryCreate(wsUrl, UriKind.Absolute, out wsUri)) return false;
+                if (!string.Equals(wsUri.Scheme, "ws", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(wsUri.Scheme, "wss", StringComparison.OrdinalIgnoreCase)) return false;
+                string host = (wsUri.Host ?? "").ToLowerInvariant();
+                if (host != "127.0.0.1" && host != "localhost" && host != "::1" && host != "[::1]") return false;
+
+                Task<CdpSession> connTask = CdpSession.ConnectAsync(wsUrl, 1500);
+                if (!connTask.Wait(1800)) return false;
+                using (CdpSession session = connTask.Result)
+                {
+                    try
+                    {
+                        Task<Dictionary<string, object>> sendTask = session.SendAsync("Browser.close", null, 1500);
+                        sendTask.Wait(1800);
+                    }
+                    catch { }
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static bool RelaunchAntigravityWithCdp(string exePath, int port, int waitMs)
         {
             string target = !string.IsNullOrEmpty(exePath) ? exePath : FindAntigravityExePath();
             if (string.IsNullOrEmpty(target) || !File.Exists(target)) return false;
+
+            // Prefer graceful loopback CDP Browser.close so v2.35+ runInBackground:"true" actually quits.
+            TryCloseBrowserViaCdp(null);
 
             try
             {

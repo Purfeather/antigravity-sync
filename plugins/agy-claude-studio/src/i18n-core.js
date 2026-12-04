@@ -139,6 +139,8 @@
     '.pdf-sdk-root .textLayer',
     '.pdf-viewport .textLayer',
     '[data-testid="artifact-pdf-view"] .textLayer',
+    '.pdfViewer',
+    '.code-line',
   ].join(', ');
   // Code / editing surfaces: text is untouched, but nested toolbar buttons (e.g. "Copy code") are UI.
   const HARD = [
@@ -158,13 +160,17 @@
     '.monaco-editor',
     '.xterm',
     '.font-mono',
+    '.file-viewer-root',
   ].join(',');
   // Conversation content containers: prose/user messages untouched except interactive controls inside.
   const CONTENT = [
     '[data-testid="planner-response-text"]',
+    '[data-testid="agent-response"] .select-text',
     '[data-testid="user-message-content"]',
     '[data-testid="user-input-step"] .bg-card',
     '[class*="_code:not(pre_code)"]',
+    '[class*="_code:not(pre>code)"]',
+    '.md-divider-spacing',
     '.prose',
     '.markdown',
     '.markdown-alert',
@@ -247,7 +253,15 @@
     let compiledRules = [];
     let compiledTimeRules = [];
     let allZone2Rules = [];
+    const REGEX_CACHE_LIMIT = 2048;
     let regexCache = new Map();
+    function setRegexCache(key, val) {
+      if (!regexCache.has(key) && regexCache.size >= REGEX_CACHE_LIMIT) {
+        const oldest = regexCache.keys().next().value;
+        if (oldest !== undefined) regexCache.delete(oldest);
+      }
+      regexCache.set(key, val);
+    }
     let sentenceMap = new Map();
     let fragmentSet = new Set();
     let origHtmlLang = null;
@@ -394,16 +408,14 @@
           if (applied.contextDependent) sawContextDep = true;
           if (applied.value != null) {
             if (!sawContextDep) {
-              if (regexCache.size >= 1024) regexCache.clear();
-              regexCache.set(cacheKey, applied.value);
+              setRegexCache(cacheKey, applied.value);
             }
             return applied.value;
           }
         }
       }
       if (!sawContextDep) {
-        if (regexCache.size >= 1024) regexCache.clear();
-        regexCache.set(cacheKey, null);
+        setRegexCache(cacheKey, null);
       }
       return null;
     }

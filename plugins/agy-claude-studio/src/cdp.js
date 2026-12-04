@@ -7,11 +7,15 @@ const { execFileSync, spawn } = require('child_process');
 
 const STYLE_ID = 'ag-claude-studio-css';
 const LEGACY_STYLE_ID = 'ag-claude-style-css';
-const PLUGIN_VERSION = '2.3.1';
+const PLUGIN_VERSION = '2.4.0';
 const SETTING_BINDING = '__agClaudeStudioSetting';
 const STARTUP_GRACE_SECONDS = 90;
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
+
+function parseJsonText(raw) {
+  return JSON.parse(String(raw).replace(/^\uFEFF/, ''));
+}
 
 function resolveHostPluginConfigPath({ env = process.env, homeDir = os.homedir() } = {}) {
   const override = String(env.AGY_CLAUDE_STUDIO_ANTIGRAVITY_CONFIG || env.AGY_CLAUDE_STYLE_ANTIGRAVITY_CONFIG || '').trim();
@@ -23,7 +27,7 @@ function createWatcherEnabledReader(configPath = resolveHostPluginConfigPath()) 
   return () => {
     if (!configPath) return true;
     try {
-      const config = JSON.parse(fs.readFileSync(configPath, 'utf8').replace(/^\uFEFF/, ''));
+      const config = parseJsonText(fs.readFileSync(configPath, 'utf8'));
       if (config && typeof config === 'object' && !Array.isArray(config)) {
         enabled = config.plugins?.['agy-claude-studio']?.enabled !== false;
       }
@@ -141,12 +145,15 @@ const DEFAULT_CONFIG = {
   homeLayout: 'studio',
   homeRipple: true,
   composerRestyle: true,
+  stepTimelineStyle: 'card',
+  workedForSummary: true,
   mascot: 'crab',
   logoInk: 'accent',
   pinRightPane: 'studio',
   usageStatsEnabled: true,
   inlineStats: true,
-  ringMode: 'context',
+  ringMode: 'quota',
+  nativeContextRing: 'auto',
   turnBadges: true,
   hudTopBar: true,
   hudTopBarMode: 'remaining',
@@ -158,17 +165,22 @@ const DEFAULT_CONFIG = {
   sidebarRestyle: true,
   sidebarCompact: true,
   placeholderStyle: 'studio',
+  compactEnhance: true,
   compactPreset: 'clean',
   compactCustomText: '',
   periodicSelector: true,
   orchestratorSwitch: true,
   pluginPageTranslate: true,
   fileLinkContextMenu: true,
+  thoughtTranslate: true,
+  thoughtAutoTranslate: true,
+  thoughtAutoExpand: true,
   toolbarPluginPin: true,
+  quotaAutoRetry: true,
   geminiLoader: true,
   receivePrerelease: false,
   i18nIgnoreSelectors: [],
-  pinnedToolbarPlugins: [],
+  pinnedToolbarPlugins: ['agy-claude-studio/studio', 'swarm/swarm_board'],
   autoRelaunchWithCdp: true,
   exitOnHostClose: false,
   pollIntervalMs: 2500,
@@ -182,12 +194,15 @@ const CONFIG_VALIDATORS = {
   homeLayout: ['studio', 'classic', 'off'],
   homeRipple: 'boolean',
   composerRestyle: 'boolean',
+  stepTimelineStyle: ['guide', 'card', 'off'],
+  workedForSummary: 'boolean',
   mascot: ['crab', 'off'],
-  logoInk: ['accent', 'foreground'],
+  logoInk: ['accent', 'foreground', 'host'],
   pinRightPane: ['off', 'studio'],
   usageStatsEnabled: 'boolean',
   inlineStats: 'boolean',
-  ringMode: ['context', 'context-used', 'quota', 'quota-used'],
+  ringMode: ['quota', 'quota-used', 'off'],
+  nativeContextRing: ['hide', 'auto'],
   turnBadges: 'boolean',
   hudTopBar: 'boolean',
   hudTopBarMode: ['remaining', 'used'],
@@ -199,12 +214,17 @@ const CONFIG_VALIDATORS = {
   sidebarRestyle: 'boolean',
   sidebarCompact: 'boolean',
   placeholderStyle: ['studio', 'host'],
+  compactEnhance: 'boolean',
   compactPreset: ['empty', 'clean', 'dev', 'continue', 'custom'],
   periodicSelector: 'boolean',
   orchestratorSwitch: 'boolean',
   pluginPageTranslate: 'boolean',
   fileLinkContextMenu: 'boolean',
+  thoughtTranslate: 'boolean',
+  thoughtAutoTranslate: 'boolean',
+  thoughtAutoExpand: 'boolean',
   toolbarPluginPin: 'boolean',
+  quotaAutoRetry: 'boolean',
   geminiLoader: 'boolean',
   receivePrerelease: 'boolean',
   autoRelaunchWithCdp: 'boolean',
@@ -293,7 +313,11 @@ function writeFileAtomic(filePath, content) {
 }
 
 function sanitizeConfig(raw) {
-  const out = { ...DEFAULT_CONFIG };
+  const out = {
+    ...DEFAULT_CONFIG,
+    i18nIgnoreSelectors: [...DEFAULT_CONFIG.i18nIgnoreSelectors],
+    pinnedToolbarPlugins: [...DEFAULT_CONFIG.pinnedToolbarPlugins],
+  };
   if (!raw || typeof raw !== 'object') return out;
   for (const key of Object.keys(DEFAULT_CONFIG)) {
     if (Object.prototype.hasOwnProperty.call(raw, key) && raw[key] !== undefined) {
@@ -322,14 +346,29 @@ function sanitizeConfig(raw) {
   }
   out.i18nIgnoreSelectors = sanitizeSelectorList(out.i18nIgnoreSelectors);
   out.pinnedToolbarPlugins = sanitizePinnedToolbarPlugins(out.pinnedToolbarPlugins);
-  if (!CONFIG_VALIDATORS.ringMode.includes(out.ringMode)) {
-    out.ringMode = DEFAULT_CONFIG.ringMode;
+  if (out.ringMode === 'context') {
+    out.ringMode = 'quota';
+  } else if (out.ringMode === 'context-used') {
+    out.ringMode = 'quota-used';
   }
-  if (!CONFIG_VALIDATORS.hudTopBarMode.includes(out.hudTopBarMode)) {
-    out.hudTopBarMode = DEFAULT_CONFIG.hudTopBarMode;
+  if (out.nativeContextRing === true) {
+    out.nativeContextRing = 'auto';
+  } else if (out.nativeContextRing === false) {
+    out.nativeContextRing = 'hide';
   }
-  if (!CONFIG_VALIDATORS.compactPreset.includes(out.compactPreset)) {
-    out.compactPreset = DEFAULT_CONFIG.compactPreset;
+  for (const [key, rule] of Object.entries(CONFIG_VALIDATORS)) {
+    if (rule === 'boolean') {
+      if (typeof out[key] !== 'boolean') {
+        out[key] = DEFAULT_CONFIG[key];
+      }
+    } else if (Array.isArray(rule)) {
+      if (typeof out[key] !== 'string' || !rule.includes(out[key])) {
+        out[key] = DEFAULT_CONFIG[key];
+      }
+    }
+  }
+  if (!Number.isInteger(out.pollIntervalMs) || out.pollIntervalMs < 250 || out.pollIntervalMs > 60000) {
+    out.pollIntervalMs = DEFAULT_CONFIG.pollIntervalMs;
   }
   out.compactCustomText =
     typeof out.compactCustomText === 'string' ? out.compactCustomText.replace(/\0/g, '').slice(0, 600) : '';
@@ -384,7 +423,7 @@ function readI18nCompatData(pluginDataDir = PLUGIN_DATA_DIR) {
   let bundled = { version: 1, updatedAt: '', protocol: [], plugins: [] };
   try {
     if (fs.existsSync(I18N_COMPAT_FILE)) {
-      const parsed = parseI18nCompatJson(JSON.parse(fs.readFileSync(I18N_COMPAT_FILE, 'utf8')));
+      const parsed = parseI18nCompatJson(parseJsonText(fs.readFileSync(I18N_COMPAT_FILE, 'utf8')));
       if (parsed) bundled = parsed;
     }
   } catch {}
@@ -393,7 +432,7 @@ function readI18nCompatData(pluginDataDir = PLUGIN_DATA_DIR) {
   const remoteFile = pluginDataDir ? path.join(pluginDataDir, 'i18n-compat-remote.json') : '';
   try {
     if (remoteFile && fs.existsSync(remoteFile)) {
-      remote = parseI18nCompatJson(JSON.parse(fs.readFileSync(remoteFile, 'utf8')));
+      remote = parseI18nCompatJson(parseJsonText(fs.readFileSync(remoteFile, 'utf8')));
     }
   } catch {}
 
@@ -515,7 +554,7 @@ function ensureMigratedPluginConfig({
     try {
       if (!fs.existsSync(cand)) continue;
       const raw = fs.readFileSync(cand, 'utf8');
-      const { config: upgraded } = upgradePersistedConfig(JSON.parse(raw));
+      const { config: upgraded } = upgradePersistedConfig(parseJsonText(raw));
       atomicWriteFileSync(configFile, JSON.stringify(upgraded, null, 2) + '\n');
       return true;
     } catch {
@@ -530,7 +569,7 @@ function readConfig(configPath = CONFIG_FILE) {
     ensureMigratedPluginConfig();
   }
   try {
-    const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    const raw = parseJsonText(fs.readFileSync(configPath, 'utf8'));
     const { config, migrated } = upgradePersistedConfig(raw);
     if (migrated) {
       try {
@@ -545,14 +584,69 @@ function readConfig(configPath = CONFIG_FILE) {
   }
 }
 
+function backupCorruptConfig(configPath) {
+  try {
+    const raw = fs.readFileSync(configPath, 'utf8');
+    if (!raw.trim()) return false;
+    try {
+      parseJsonText(raw);
+      return false;
+    } catch {
+      fs.writeFileSync(configPath + '.corrupt.bak', raw);
+      return true;
+    }
+  } catch {
+    return false;
+  }
+}
+
 function updateConfigSetting(key, value, configPath = CONFIG_FILE) {
   if (!validateConfigSetting(key, value)) return false;
   if (path.resolve(configPath) === path.resolve(CONFIG_FILE)) {
     ensureMigratedPluginConfig();
   }
+  backupCorruptConfig(configPath);
   const next = { ...readConfig(configPath), [key]: value };
   writeFileAtomic(configPath, JSON.stringify(next, null, 2) + '\n');
   return true;
+}
+
+const LOOPBACK_NO_PROXY_ENTRIES = ['localhost', '127.0.0.1', '::1', '[::1]'];
+
+// Append missing loopback hosts to NO_PROXY / no_proxy without clobbering user entries.
+function ensureLoopbackNoProxy(env = process.env) {
+  for (const key of ['NO_PROXY', 'no_proxy']) {
+    const current = String(env[key] || '');
+    const have = new Set(current.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+    const missing = LOOPBACK_NO_PROXY_ENTRIES.filter((h) => !have.has(h));
+    if (missing.length === 0) continue;
+    const base = current.replace(/[\s,]+$/, '');
+    env[key] = base ? base + ',' + missing.join(',') : missing.join(',');
+  }
+  return env;
+}
+
+// Long-running background processes must not pin the plugin directory as their cwd
+// (a locked cwd blocks in-place upgrades on Windows). Call from entrypoints only.
+function prepareBackgroundProcess({ stateDir = STATE_DIR, env = process.env, chdir = process.chdir.bind(process), createDir = true, fallbackDir = os.tmpdir() } = {}) {
+  let changedDir = false;
+  try {
+    const resolvedRoot = path.resolve(ROOT_DIR);
+    let targetDir = '';
+    if (stateDir && path.resolve(stateDir) !== resolvedRoot) {
+      if (createDir) fs.mkdirSync(stateDir, { recursive: true });
+      if (fs.existsSync(stateDir)) targetDir = stateDir;
+    }
+    if (!targetDir && fallbackDir && path.resolve(fallbackDir) !== resolvedRoot && fs.existsSync(fallbackDir)) {
+      targetDir = fallbackDir;
+    }
+    if (targetDir) {
+      chdir(targetDir);
+      changedDir = true;
+    }
+  } catch {}
+  ensureLoopbackNoProxy(env);
+  return { changedDir };
 }
 
 function resolvePortCandidates() {
@@ -635,8 +729,9 @@ function isAntigravityPageTarget(t) {
   const url = String(t.url || '').trim();
   const title = String(t.title || '').trim();
   if (!url) return false;
-  if (/^(?:devtools|chrome|chrome-extension|data|about|vscode-webview|plugin|agy-favicon):/i.test(url)) return false;
+  if (/^(?:devtools|chrome|chrome-extension|data|about|blob|view-source|vscode-webview|plugin|agy-favicon|agy-browser):/i.test(url)) return false;
   if (/sharedProcess\.html/i.test(url)) return false;
+  if (/(?:^|[/?#&=._-])wcvbrowser(?:[/?#&=._-]|$)/i.test(url) || /\bwcvbrowser\b/i.test(title)) return false;
   let pathname = url;
   try {
     pathname = new URL(url).pathname || '';
@@ -805,7 +900,7 @@ function readCss() {
   return fs.readFileSync(path.join(__dirname, 'style.css'), 'utf8');
 }
 
-const RUNTIME_PARTS = ['i18n-locales.js', 'i18n-core.js', 'sidecar-core.js', 'usage-core.js', 'ripple-core.js', 'mascot-core.js', 'crab-assets.js', 'effort-core.js', 'periodic-core.js', 'ui-runtime.js'];
+const RUNTIME_PARTS = ['i18n-locales.js', 'i18n-core.js', 'sidecar-core.js', 'usage-core.js', 'ripple-core.js', 'mascot-core.js', 'crab-assets.js', 'effort-core.js', 'periodic-core.js', 'quota-retry-core.js', 'stream-steps-core.js', 'ui-runtime.js'];
 
 function readRuntimeBundle() {
   return RUNTIME_PARTS.map((f) => fs.readFileSync(path.join(__dirname, f), 'utf8')).join('\n');
@@ -856,7 +951,7 @@ function readPluginLogoDataUri(pluginName, { pluginRoots } = {}) {
     try {
       const manifestPath = path.join(realPluginDir, 'plugin.json');
       if (fs.existsSync(manifestPath)) {
-        const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        const parsed = parseJsonText(fs.readFileSync(manifestPath, 'utf8'));
         if (typeof parsed?.logo === 'string' && parsed.logo.trim()) {
           logoRel = parsed.logo.trim();
         }
@@ -1064,14 +1159,13 @@ function buildConfigScriptExpression(customConfig, expectedCodeHash) {
   const periodicOverride = readPeriodicOverride();
   const cloudPack = readCloudLocalePackOverride(config.language);
   const pinnedPluginIcons = readPinnedPluginIcons(config.pinnedToolbarPlugins);
-  const payload = { ...config, binding: SETTING_BINDING, codeHash: expectedHash };
+  const payload = { ...config, codeHash: expectedHash };
   delete payload.configSchemaVersion;
   delete payload.autoRelaunchWithCdp;
   delete payload.exitOnHostClose;
-  delete payload.receivePrerelease;
-  if (extraOptOut.length) payload.i18nOptOutSelectors = extraOptOut;
-  if (periodicOverride) payload.periodicOverride = periodicOverride;
-  if (Object.keys(pinnedPluginIcons).length) payload.pinnedPluginIcons = pinnedPluginIcons;
+  payload.i18nOptOutSelectors = Array.isArray(extraOptOut) ? extraOptOut : [];
+  payload.periodicOverride = periodicOverride || null;
+  payload.pinnedPluginIcons = pinnedPluginIcons && typeof pinnedPluginIcons === 'object' ? pinnedPluginIcons : {};
   if (cloudPack && cloudPack.pack) {
     payload.i18nPackOverride = cloudPack.pack;
     payload.i18nPackHash = cloudPack.hash || '';
@@ -1079,7 +1173,7 @@ function buildConfigScriptExpression(customConfig, expectedCodeHash) {
     payload.i18nPackOverride = null;
     payload.i18nPackHash = '';
   }
-  return `(()=>{${FRAME_EARLY_SKIP_GUARD_JS}if(_agSkip)return null;const c=${JSON.stringify(payload)},h=${JSON.stringify(expectedHash)},a=window.__agClaudeStudio;globalThis.__agCsOverrideConfig=c;if(a?.refreshConfig&&(!h||a.codeHash===h)){a.refreshConfig(c);return{version:${JSON.stringify(PLUGIN_VERSION)},status: 'refreshed',state:a.getState?.()||null}}return null})()`;
+  return `(()=>{${FRAME_EARLY_SKIP_GUARD_JS}if(_agSkip)return null;const c=${JSON.stringify(payload)},h=c.codeHash,a=window.__agClaudeStudio;globalThis.__agCsOverrideConfig=c;if(a?.refreshConfig&&(!h||a.codeHash===h)){a.refreshConfig(c);return{version:${JSON.stringify(PLUGIN_VERSION)},status: 'refreshed',state:a.getState?.()||null}}return null})()`;
 }
 
 function buildRefreshExpression(customConfig, expectedCodeHash) {
@@ -1087,10 +1181,10 @@ function buildRefreshExpression(customConfig, expectedCodeHash) {
 }
 
 const REMOVE_EXPRESSION = `(() => {
-  for (const cancel of globalThis.__agCsPendingReady || []) cancel();
+  for (const cancel of globalThis.__agCsPendingReady || []) { try { cancel(); } catch {} }
   delete globalThis.__agCsPendingReady;
   if (Array.isArray(globalThis.__agCsCleanups)) {
-    while (globalThis.__agCsCleanups.length) {
+    while (globalThis.__agCsCleanups?.length) {
       const fn = globalThis.__agCsCleanups.pop();
       try {
         if (typeof fn === 'function') fn();
@@ -1109,9 +1203,7 @@ const REMOVE_EXPRESSION = `(() => {
       window.__agClaudeStyle.destroy();
     }
   } catch (e) {}
-  if (window.__agCsI18n && typeof window.__agCsI18n.destroy === 'function') {
-    window.__agCsI18n.destroy();
-  }
+  try { window.__agCsI18n?.destroy?.(); } catch {}
   delete window.__agClaudeStudio;
   delete window.__agClaudeStyle;
   delete window.__agCsI18n;
@@ -1123,89 +1215,24 @@ const REMOVE_EXPRESSION = `(() => {
   delete globalThis.__agCsEffortCore;
   delete globalThis.__agCsCustomThemes;
   delete globalThis.__agCsPeriodicCore;
+  delete globalThis.__agCsQuotaRetryCore;
+  delete globalThis.__agCsStreamStepsCore;
   delete globalThis.__agCsI18nCore;
   delete globalThis.__agCsSidecarCore;
   delete globalThis.__agCsLocales;
+  delete window.__agCsOnPeriodicSyncResult;
+  try { globalThis[Symbol.for('ag-cs.pdf-measure-guard')]?.(); } catch {}
+  const removed = (${require('./ui-runtime.js').clearRuntimeDom})();
   const root = document.documentElement;
   if (root) {
-    root.removeAttribute('data-ag-cs-effort-slider');
-    root.removeAttribute('data-ag-cs-effort-accent');
-    root.removeAttribute('data-ag-cs-periodic');
-    root.removeAttribute('data-ag-cs-glass');
-    root.removeAttribute('data-ag-cs-in-home');
-    root.removeAttribute('data-ag-cs-fx-glass');
-    root.removeAttribute('data-ag-cs-fx-scrollbar');
-    root.removeAttribute('data-ag-cs-fx-voice');
-    root.removeAttribute('data-ag-cs-fx-media');
-    root.removeAttribute('data-ag-cs-fx-glow');
-    root.removeAttribute('data-ag-cs-fx-terminal');
-    root.removeAttribute('data-ag-cs-lang');
-    root.removeAttribute('data-ag-cs-cjk');
     root.removeAttribute('data-ag-custom-theme');
     root.removeAttribute('data-aux-pane-maximized');
-    root.removeAttribute('data-ag-cs-dock-dragging');
-    if (root.style && typeof root.style.removeProperty === 'function') {
-      root.style.removeProperty('--antigravity-active-theme-id');
-    }
+    root.style?.removeProperty?.('--antigravity-active-theme-id');
     if (root.getAttribute('data-ag-cjk') === '1') root.removeAttribute('data-ag-cjk');
   }
-  document.querySelectorAll('[data-ag-cs-effort], .ag-cs-effort-badge').forEach((el) => {
-    el.removeAttribute('data-ag-cs-effort');
-    el.classList.remove('ag-cs-effort-badge');
-  });
-  document.querySelectorAll('[data-ag-cs-has-effort]').forEach((el) => {
-    el.removeAttribute('data-ag-cs-has-effort');
-    el.style?.removeProperty?.('--ag-cs-effort-cut');
-  });
-  document.querySelectorAll('[data-ag-cs-inline-model-wrap]').forEach((el) => {
-    el.removeAttribute('data-ag-cs-inline-model-wrap');
-  });
-  document.querySelectorAll('[data-ag-cs-gemini-loader-host]').forEach((el) => {
-    el.removeAttribute('data-ag-cs-gemini-loader-host');
-  });
-  document.querySelectorAll('[data-ag-cs-glass-search]').forEach((el) => {
-    el.removeAttribute('data-ag-cs-glass-search');
-  });
-  document.querySelectorAll('[data-ag-cs-home-sheet]').forEach((el) => {
-    el.removeAttribute('data-ag-cs-home-sheet');
-  });
-  document.querySelectorAll('[data-ag-cs-home-crab-tips]').forEach((el) => {
-    el.removeAttribute('data-ag-cs-home-crab-tips');
-  });
-  document.querySelectorAll('[data-ag-cs-crab-tucked]').forEach((el) => {
-    el.removeAttribute('data-ag-cs-crab-tucked');
-  });
-  document.querySelectorAll('[data-ag-cs-convo-crab]').forEach((el) => {
-    el.removeAttribute('data-ag-cs-convo-crab');
-  });
-  document.querySelectorAll('[data-ag-cs-dock-open], [data-ag-cs-dock-solo], [data-ag-cs-dock-aux-max]').forEach((el) => {
-    el.removeAttribute('data-ag-cs-dock-open');
-    el.removeAttribute('data-ag-cs-dock-solo');
-    el.removeAttribute('data-ag-cs-dock-aux-max');
-    el.style?.removeProperty?.('--ag-cs-dock-w');
-    el.style?.removeProperty?.('--ag-cs-dock-solo-pr');
-  });
-  document.querySelectorAll('[data-ag-cs-docked-slot], [data-ag-cs-dock-hidden]').forEach((slot) => {
-    slot.removeAttribute('data-ag-cs-docked-slot');
-    slot.removeAttribute('data-ag-cs-dock-hidden');
-    const ov = slot.parentElement;
-    if (ov?.style?.removeProperty) {
-      ov.style.removeProperty('--ag-cs-dock-slot-left');
-      ov.style.removeProperty('--ag-cs-dock-slot-top');
-      ov.style.removeProperty('--ag-cs-dock-slot-width');
-      ov.style.removeProperty('--ag-cs-dock-slot-height');
-    }
-  });
-  const nodes = document.querySelectorAll(
-    'style#${STYLE_ID}, style#${LEGACY_STYLE_ID}, style#ag-cs-aurora-theme-css, style#ag-token-hud-style, .ag-cs-pinned-dock, .ag-cs-dock-toolbar-btn, .ag-cs-toolbar-pin-group, .ag-cs-toolbar-pin-btn, .ag-cs-menu-pin-btn, .ag-cs-home-panel-seat, .ag-cs-ripple-host, .ag-cs-ripple-canvas, .ag-cs-crab, .ag-cs-inline-stats, .ag-cs-periodic-trigger, .ag-cs-orch-switch, .ag-cs-ps-backdrop, .ag-cs-ps-drawer, .ag-cs-context-ring, .ag-cs-um-ctx-proxy, .ag-cs-ctx-popover, .ag-cs-effort-popover, .ag-cs-smooth-caret, .ag-cs-compact-hint, .ag-cs-turn-bar, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-rim-progress, .ag-cs-hud-footer-chip, #ag-cs-settings-sec, #ag-cs-theme-selector, #ag-cs-theme-dropdown, .ag-th-top-bar, .ag-th-bottom-bar, .ag-th-rim-progress, .ag-th-footer-chip, .ag-th-popover, .ag-th-turn-bar, .ag-th-reopen-pill'
-  );
-  nodes.forEach((n) => n.remove());
-  try {
-    const umSr = document.getElementById('ag-usage-monitor-capsule')?.shadowRoot;
-    const umSplit = umSr && (typeof umSr.getElementById === 'function' ? umSr.getElementById('ag-cs-um-split-css') : umSr.querySelector('#ag-cs-um-split-css'));
-    if (umSplit) umSplit.remove();
-  } catch {}
-  return { removed: nodes.length };
+  const styles = document.querySelectorAll('style#${STYLE_ID}, style#${LEGACY_STYLE_ID}');
+  styles.forEach(n => n.remove());
+  return { removed: removed + styles.length };
 })()`;
 
 function detectAntigravityProcess() {
@@ -1935,6 +1962,28 @@ async function ensureAntigravityWithCdp(opts = {}) {
   return { ok: false, action: 'executable-not-found' };
 }
 
+// Ask the browser itself to exit over loopback CDP. Unlike a window-close request,
+// Browser.close also works when Antigravity keeps running in the background.
+async function closeBrowserViaCdp(port, { timeoutMs = 2500, fetchFn = fetch, connect = CdpSession.connect } = {}) {
+  if (!Number.isInteger(port) || port <= 0) return false;
+  try {
+    const res = await fetchFn(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(timeoutMs) });
+    const info = await res.json();
+    const wsUrl = String(info && info.webSocketDebuggerUrl || '');
+    if (!/^wss?:\/\//i.test(wsUrl) || !LOOPBACK_HOSTS.has(new URL(wsUrl.replace(/^ws/i, 'http')).hostname.toLowerCase())) return false;
+    const session = await connect(wsUrl, timeoutMs);
+    try {
+      await session.send('Browser.close', {}, timeoutMs);
+    } catch {
+      // The socket usually drops while the browser is exiting.
+    }
+    try { session.close(); } catch {}
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function relaunchAntigravityWithCdp(opts = {}) {
   const waitMs = Number.isInteger(opts.waitMs) && opts.waitMs > 0 ? opts.waitMs : 8000;
   const detectFn = typeof opts.detectProcess === 'function' ? opts.detectProcess : detectAntigravityProcess;
@@ -1988,8 +2037,28 @@ async function relaunchAntigravityWithCdp(opts = {}) {
     return { relaunched: false, reason: 'executable-not-found' };
   }
 
+  const closeBrowserFn =
+    typeof opts.closeBrowser === 'function'
+      ? opts.closeBrowser
+      : typeof opts.terminate === 'function'
+      ? null
+      : closeBrowserViaCdp;
+  let closedGracefully = false;
+  if (closeBrowserFn && initialProc && initialProc.running !== false) {
+    try {
+      const activePort = typeof opts.readPort === 'function' ? opts.readPort() : readPort();
+      if (activePort && (await closeBrowserFn(activePort))) {
+        const closeDeadline = Date.now() + Math.min(waitMs, 3000);
+        while (Date.now() < closeDeadline && detectFn().running) {
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        closedGracefully = !detectFn().running;
+      }
+    } catch {}
+  }
+
   try {
-    killFn(initialPids);
+    if (!closedGracefully) killFn(initialPids);
   } catch {}
 
   const deadline = Date.now() + waitMs;
@@ -2371,6 +2440,10 @@ module.exports = {
   activateAntigravityWindow,
   launchAntigravityWithCdp,
   relaunchAntigravityWithCdp,
+  closeBrowserViaCdp,
+  parseJsonText,
+  ensureLoopbackNoProxy,
+  prepareBackgroundProcess,
   ensureAntigravityWithCdp,
   formatCdpUnavailableMessage,
   SAFE_OPEN_FILE_EXTS,

@@ -115,6 +115,31 @@
     noToolOutputs: ['暂无工具执行输出数据', '尚無工具執行輸出資料', '暫時冇工具輸出資料', 'No tool output data yet.', 'ツール出力データはまだありません。'],
     quotaPoolsTitle: ['模型配额池剩余 (Model Quotas)', '模型配額池剩餘 (Model Quotas)', '模型配額剩餘 (Model Quotas)', 'Model Quota Pools Remaining', 'モデルクォータ残量'],
     quotaLoading: ['正在读取模型配额状态…', '正在讀取模型配額狀態…', '讀取緊模型配額狀態…', 'Loading model quota status…', 'モデルクォータを読み込み中…'],
+    quotaPassiveEmpty: [
+      '暂无本地配额缓存，可点击刷新按钮手动获取',
+      '尚無本機配額快取，可點擊重新整理按鈕手動取得',
+      '暫時未有本機配額快取，可以撳刷新掣手動獲取',
+      'No local quota cache yet — click refresh to fetch manually',
+      'ローカルのクォータキャッシュがありません。更新ボタンから手動取得できます',
+    ],
+    quotaManualRefreshBtn: ['手动刷新', '手動重整', '手動刷新', 'Refresh', '手動更新'],
+    quotaManualRefreshTitle: [
+      '手动刷新模型配额（每 3 分钟可刷新一次）',
+      '手動重新整理模型配額（每 3 分鐘可重新整理一次）',
+      '手動刷新模型配額（每 3 分鐘可刷新一次）',
+      'Manually refresh model quotas (once every 3 minutes)',
+      'モデルクォータを手動更新（3分に1回まで）',
+    ],
+    quotaSourceHost: ['本地缓存', '本機快取', '本機快取', 'Local cache', 'ローカルキャッシュ'],
+    quotaSourceManual: ['已手动刷新', '已手動重整', '已手動刷新', 'Refreshed', '手動更新済み'],
+    quotaRefreshingLabel: ['正在刷新…', '重新整理中…', '刷新緊…', 'Refreshing…', '更新中…'],
+    quotaRefreshUnavailable: [
+      '当前暂无法手动刷新，继续显示本地缓存',
+      '目前暫時無法手動重新整理，繼續顯示本機快取',
+      '而家暫時未能夠手動刷新，繼續顯示本機快取',
+      'Manual refresh is temporarily unavailable; showing local cache',
+      '現在手動更新できません。ローカルキャッシュを表示しています',
+    ],
     activeTag: ['当前', '目前', '而家', 'Active', '使用中'],
     remShort: ['剩余', '剩餘', '剩餘', 'Rem', '残り'],
     weeklyLabel: ['周配额', '週配額', '週配額', 'Weekly', '週間'],
@@ -318,11 +343,11 @@
     setHudRimDesc: ['沿输入框底边/四周渲染实时上下文占比进度边线。', '沿輸入框底邊/四周渲染即時上下文佔比進度邊線。', '沿輸入框邊線顯示即時上下文用量進度。', 'Render context usage rim progress around composer.', '入力欄の枠線に沿ってリアルタイム使用率を表示します。'],
     setPeriodicTitle: ['Gemini 4 元素周期表模型选择器', 'Gemini 4 元素週期表模型選擇器', 'Gemini 4 元素週期表模型選擇器', 'Gemini 4 Periodic Model Selector', 'Gemini 4 周期表モデルセレクター'],
     setPeriodicDesc: [
-      '在底部模型名称左侧添加 Gemini 星星按钮，点击打开仿 AI Studio 元素周期表模型选择器。',
-      '在底部模型名稱左側加入 Gemini 星星按鈕，點擊開啟仿 AI Studio 元素週期表模型選擇器。',
-      '喺底部模型名左邊加粒 Gemini 星星掣，撳開仿 AI Studio 元素週期表模型選擇器。',
-      'Add a Gemini sparkle icon left of the model name to open the Periodic Table model selector.',
-      'モデル名の左側に Gemini スターボタンを追加し、周期表モデルセレクターを開きます。',
+      '点击底部模型名称打开仿 AI Studio 元素周期表模型选择器。',
+      '點擊底部模型名稱開啟仿 AI Studio 元素週期表模型選擇器。',
+      '撳底部模型名打開仿 AI Studio 元素週期表模型選擇器。',
+      'Click the model name to open the Periodic Table model selector.',
+      'モデル名をクリックして周期表モデルセレクターを開きます。',
     ],
     psTitle: ['模型选择', '模型選擇', '模型選擇', 'Model selection', 'モデル選択'],
     psSearchPlaceholder: ['搜索模型或智能体', '搜尋模型或代理', '搜尋模型或代理', 'Search for a model or agent', 'モデルやエージェントを検索'],
@@ -386,6 +411,22 @@
     fileMenuActionUnavailable: ['文件操作暂不可用', '檔案操作暫不可用', '檔案操作暫不可用', 'File action unavailable', 'ファイル操作を利用できません'],
     fileMenuCopyFailed: ['复制失败', '複製失敗', '複製失敗', 'Could not copy the path', 'パスをコピーできませんでした'],
     fileMenuCopied: ['已复制完整路径', '已複製完整路徑', '已複製完整路徑', 'Full path copied', 'フルパスをコピーしました'],
+
+    // ── Quota Exhausted Auto-Retry ───────────────────────────────────────────
+    quotaAutoRetryLabel: [
+      '额度恢复后自动重试',
+      '額度恢復後自動重試',
+      '額度恢復後自動重試',
+      'Auto-retry when quota resets',
+      'クォータ回復後に自動再試行',
+    ],
+    quotaAutoRetryTooltip: [
+      '勾选后将在配额恢复 1 分钟后自动重试（将在 1 / 5 / 30 分钟处最多尝试 3 次）',
+      '勾選後將在配額恢復 1 分鐘後自動重試（將於 1 / 5 / 30 分鐘處最多嘗試 3 次）',
+      '剔咗之後會喺配額恢復 1 分鐘後自動重試（會喺 1 / 5 / 30 分鐘最多試 3 次）',
+      'Automatically clicks Retry 1m after quota resets (up to 3 attempts at +1m / +5m / +30m)',
+      'チェックすると回復1分後に自動で再試行します（+1分 / +5分 / +30分で最大3回）',
+    ],
   };
 
   function getUiStrings(lang) {
@@ -393,6 +434,14 @@
     for (const key in UI_TABLE) {
       out[key] = pick(lang, UI_TABLE[key]);
     }
+    out.quotaAutoRetryArmed = (countdown) =>
+      lang === 'zh-CN'
+        ? `将于 ${countdown} 后自动重试`
+        : lang === 'zh-TW' || lang === 'yue'
+        ? `將於 ${countdown} 後自動重試`
+        : lang === 'ja'
+        ? `${countdown} 後に自動再試行`
+        : `Retrying in ${countdown}`;
     out.showMoreN = (n) =>
       lang === 'zh-CN'
         ? `再显示 ${n} 个`
@@ -521,6 +570,26 @@
       if (lang === 'ja') return `残り ${remStr} / ${maxStr} (${remPctStr}%) · 使用済 ${usedStr} (${usedPctStr}%)${qTip}`;
       return `Remaining ${remStr} / ${maxStr} (${remPctStr}%) · Used ${usedStr} (${usedPctStr}%)${qTip}`;
     };
+    out.quotaCooldownMsg = (waitStr) =>
+      lang === 'zh-CN'
+        ? `配额刚刚已刷新，约 ${waitStr} 后可再次手动刷新`
+        : lang === 'zh-TW'
+        ? `配額剛剛已重新整理，約 ${waitStr} 後可再次手動重新整理`
+        : lang === 'yue'
+        ? `配額啱啱先刷新過，約 ${waitStr} 後可再手動刷新`
+        : lang === 'ja'
+        ? `クォータは直前に更新済みです（約 ${waitStr} 後に再更新できます）`
+        : `Quotas were just refreshed — available again in ${waitStr}`;
+    out.quotaCooldownShort = (waitStr) =>
+      lang === 'zh-CN'
+        ? `冷却 ${waitStr}`
+        : lang === 'zh-TW'
+        ? `冷卻 ${waitStr}`
+        : lang === 'yue'
+        ? `冷卻 ${waitStr}`
+        : lang === 'ja'
+        ? `待機 ${waitStr}`
+        : `Wait ${waitStr}`;
     return out;
   }
 
@@ -759,13 +828,28 @@
     ['Thinking...', '思考中…', '思考中…', '諗緊嘢…', '思考中…'],
     ['Copy thinking', '复制思考过程', '複製思考過程', '複製思考過程', '思考プロセスをコピー'],
     ['Running', '运行中', '執行中', '行緊', '実行中'],
+    ['Running...', '运行中…', '執行中…', '行緊…', '実行中…'],
+    ['Running (Dev only)', '运行中（仅开发模式）', '執行中（僅開發模式）', '行緊（只限開發模式）', '実行中（開発のみ）'],
+    ['Running processes are killed. This cannot be undone.', '正在运行的进程将被终止，此操作无法撤销。', '執行中的處理程序將被終止，此操作無法復原。', '行緊嘅進程會被停掉，唔可以復原。', '実行中のプロセスは強制終了されます。この操作は元に戻せません。'],
     ['Working', '工作中', '作業中', '做緊嘢', '作業中'],
     ['Working...', '工作中…', '作業中…', '做緊嘢…', '作業中…'],
+    ['Worked', '已运行', '已執行', '做咗嘢', '作業完了'],
     ['Analyzing', '分析中', '分析中', '分析緊', '分析中'],
     ['Analyzed', '已分析', '已分析', '分析咗', '分析完了'],
     ['Analyzed content', '已分析内容', '已分析內容', '分析咗內容', 'コンテンツを分析'],
     ['Editing', '编辑中', '編輯中', '改緊', '編集中'],
+    ['Editing file', '正在编辑文件', '正在編輯檔案', '改緊檔案', 'ファイルを編集中'],
+    ['Editing files', '正在编辑文件', '正在編輯檔案', '改緊檔案', 'ファイルを編集中'],
+    ['Editing artifact', '正在编辑产物', '正在編輯產物', '改緊產物', 'アーティファクトを編集中'],
+    ['Editing artifacts', '正在编辑产物', '正在編輯產物', '改緊產物', 'アーティファクトを編集中'],
     ['Edited', '已编辑', '已編輯', '改咗', '編集完了'],
+    ['Edited file', '已编辑文件', '已編輯檔案', '改咗檔案', 'ファイルを編集'],
+    ['Edited files', '已编辑文件', '已編輯檔案', '改咗檔案', 'ファイルを編集'],
+    ['Edited artifact', '已编辑产物', '已編輯產物', '改咗產物', 'アーティファクトを編集'],
+    ['Edited artifacts', '已编辑产物', '已編輯產物', '改咗產物', 'アーティファクトを編集'],
+    ['Reading', '读取中', '讀取中', '讀緊', '読み込み中'],
+    ['Reading page', '正在读取页面', '正在讀取頁面', '讀緊頁面', 'ページを読み込み中'],
+    ['Reading Browser Page in Browser', '正在浏览器中读取网页', '正在瀏覽器中讀取網頁', '喺瀏覽器讀緊網頁', 'ブラウザでページを読み込み中'],
     ['Created', '已创建', '已建立', '建立咗', '作成完了'],
     ['Created outline', '已创建大纲', '已建立大綱', '整咗大綱', 'アウトラインを作成'],
     ['Deleted', '已删除', '已刪除', '刪咗', '削除済み'],
@@ -773,9 +857,15 @@
     ['Searched web', '已搜索网页', '已搜尋網頁', '搵過網頁', 'Web を検索'],
     ['Searched files', '已搜索文件', '已搜尋檔案', '搵過檔案', 'ファイルを検索'],
     ['Searched for files', '已搜索文件', '已搜尋檔案', '搵過檔案', 'ファイルを検索'],
+    ['Searching older messages', '正在搜索更早消息', '正在搜尋較早訊息', '搵緊舊啲訊息', '以前のメッセージを検索中'],
     ['Scrolled', '已滚动', '已捲動', '碌過', 'スクロール済み'],
     ['Clicked', '已点击', '已點擊', '撳咗', 'クリック済み'],
+    ['Exploring', '探索中', '探索中', '探索緊', '探索中'],
     ['Explored', '已探索', '已探索', '探索咗', '探索完了'],
+    ['Explored file', '已探索文件', '已探索檔案', '探索咗檔案', 'ファイルを探索'],
+    ['Explored files', '已探索文件', '已探索檔案', '探索咗檔案', 'ファイルを探索'],
+    ['Explored artifact', '已探索产物', '已探索產物', '探索咗產物', 'アーティファクトを探索'],
+    ['Explored artifacts', '已探索产物', '已探索產物', '探索咗產物', 'アーティファクトを探索'],
     ['Tested', '已测试', '已測試', '試過', 'テスト済み'],
     ['Viewed', '已查看', '已檢視', '睇過', '表示・確認済み'],
     ['Opened browser', '已打开浏览器', '已開啟瀏覽器', '開咗瀏覽器', 'ブラウザを起動'],
@@ -784,7 +874,10 @@
     ['Checked command status', '已检查命令状态', '已檢查指令狀態', '查過指令狀態', 'コマンド状態を確認'],
     ['Ran', '已运行', '已執行', '行咗', '実行'],
     ['Ran command', '已运行命令', '已執行指令', '行咗指令', 'コマンドを実行'],
+    ['Ran commands', '已运行命令', '已執行指令', '行咗指令', 'コマンドを実行'],
     ['Running command', '正在运行命令', '正在執行指令', '行緊指令', 'コマンドを実行中'],
+    ['Waiting for your approval', '等待你的批准', '等待您的核准', '等你批核', '承認待ち'],
+    ['Model unavailable, retrying', '模型暂不可用，正在重试', '模型暫時無法使用，正在重試', '模型暫時用唔到，重試緊', 'モデル利用不可、再試行中'],
     ['Starting', '启动中', '啟動中', '開緊', '開始中'],
     ['Stopped', '已停止', '已停止', '停咗', '停止済み'],
     ['Completed', '已完成', '已完成', '搞掂', '完了'],
@@ -1567,6 +1660,14 @@
     ['Context', '上下文', '上下文', '上下文', 'コンテキスト'],
     ['Context usage', '上下文用量', '上下文用量', '上下文用量', 'コンテキスト使用量'],
     ['Context window', '上下文窗口', '上下文視窗', '上下文窗口', 'コンテキストウィンドウ'],
+    ['Context Window', '上下文窗口', '上下文視窗', '上下文窗口', 'コンテキストウィンドウ'],
+    ['Context and quota indicator', '上下文与配额指示器', '上下文與配額指示器', '上下文同配額指示器', 'コンテキストとクォータ表示'],
+    ['Show how full the context window is next to the send button. Click it for a breakdown and to see your model quota.', '在发送按钮旁显示上下文窗口占用情况，点击可查看组成明细与模型配额。', '在傳送按鈕旁顯示上下文視窗佔用情況，點擊可檢視明細與模型配額。', '喺傳送掣隔離顯示上下文窗口佔用情況，撳落去睇明細同模型配額。', '送信ボタンの横にコンテキスト使用率を表示します。クリックで内訳とモデルクォータを確認できます。'],
+    ['Instructions and tools', '指令与工具', '指令與工具', '指令同工具', '指示とツール'],
+    ['Compacted since the last response; counts update after the next one.', '自上次回复后已压缩上下文，计数将在下次回复后更新。', '自上次回覆後已壓縮上下文，計數將於下次回覆後更新。', '上次回覆之後壓縮咗上下文，計數會喺下次回覆後更新。', '前回の応答後に圧縮されました。次の応答後にカウントが更新されます。'],
+    ['Hide snow', '隐藏积雪', '隱藏積雪', '隱藏積雪', '雪を隠す'],
+    ['Hide Seasonal Touches', '隐藏季节特效', '隱藏季節特效', '隱藏季節特效', '季節の演出を非表示'],
+    ['Seasonal Touches', '季节特效', '季節特效', '季節特效', '季節の演出'],
     ['Number of responses', '回复数量', '回覆數量', '回覆數量', '応答数'],
     ['Trigger multiple response variants from the same prompt.', '用同一个提示词生成多个回复版本。', '針對同一個提示詞產生多個回覆版本。', '用同一個提示詞出幾個唔同回覆版本。', '同じプロンプトから複数の応答案を生成します。'],
     ['Tip: Complex tasks get better results with multiple responses.', '提示：复杂任务生成多个回复效果更好。', '提示：複雜任務同時產生多個回覆效果更好。', '貼士：複雜任務整幾個版本效果會更好。', 'ヒント：複雑なタスクは複数応答で精度が向上します。'],
@@ -2773,6 +2874,64 @@
       '個人配額用晒，請升級訂閱提高額度上限。',
       '個人クォータの上限に達しました。上限を引き上げるにはサブスクリプションをアップグレードしてください。',
     ],
+    // ── AGY 2.37.0 Sweep (Model Upgrade Prompts, Low-Quota Usage & Drag Mention) ──
+    ['Not available on your plan', '当前套餐不可用', '目前方案無法使用', '而家個方案用唔到', '現在のプランでは利用できません'],
+    ['Upgrade for access', '升级以解锁使用', '升級以解鎖使用', '升級解鎖使用', 'アップグレードして利用'],
+    ['Upgrade to AI Ultra', '升级至 AI Ultra', '升級至 AI Ultra', '升級做 AI Ultra', 'AI Ultra にアップグレード'],
+    ['Upgrade to AI Pro', '升级至 AI Pro', '升級至 AI Pro', '升級做 AI Pro', 'AI Pro にアップグレード'],
+    ['Higher limits on AI Pro', '升级 AI Pro 享更高额度', '升級 AI Pro 享更高額度', '升級 AI Pro 有更高額度', 'AI Pro でより高い上限を利用'],
+    ['Higher limits on AI Ultra', '升级 AI Ultra 享更高额度', '升級 AI Ultra 享更高額度', '升級 AI Ultra 有更高額度', 'AI Ultra でより高い上限を利用'],
+    [
+      'Start paid Pro for Argon & Neon',
+      '开通付费 Pro 解锁 Argon 与 Neon',
+      '開通付費 Pro 解鎖 Argon 與 Neon',
+      '開通付費 Pro 解鎖 Argon 同 Neon',
+      '有料 Pro を開始して Argon & Neon を利用',
+    ],
+    ['Upgrade for highest rate limits', '升级以获得最高速率上限', '升級以獲得最高速率上限', '升級攞最高速率上限', 'アップグレードして最高レート上限を利用'],
+    ['Starter Quota', '入门配额', '入門配額', '入門配額', 'スタータークォータ'],
+    ['Antigravity Starter Quota', 'Antigravity 入门配额', 'Antigravity 入門配額', 'Antigravity 入門配額', 'Antigravity スタータークォータ'],
+    ['View plans', '查看套餐', '檢視方案', '睇下方案', 'プランを見る'],
+    [
+      'Your quota for this model is running low.',
+      '该模型的剩余配额即将耗尽。',
+      '此模型的剩餘配額即將耗盡。',
+      '呢個模型嘅剩餘配額就快用晒。',
+      'このモデルの残りのクォータが少なくなっています。',
+    ],
+    ['Daily limit', '每日额度', '每日額度', '每日額度', '日次上限'],
+    ['Weekly limit', '每周额度', '每週額度', '每週額度', '週間上限'],
+    ['Daily conversation limit reached', '已达到每日对话数量上限', '已達到每日對話數量上限', '已經到咗每日對話上限', '1日の会話数上限に達しました'],
+    ['Conversation limit reached', '已达到对话数量上限', '已達到對話數量上限', '已經到咗對話上限', '会話数の上限に達しました'],
+    ['Thinking effort', '思考强度', '思考強度', '思考強度', '思考の深さ'],
+    [
+      'Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use.',
+      '控制模型在回复前投入的推理时间与配额。更高强度可提升难题准确率，但会降低响应速度并消耗更多配额。',
+      '控制模型在回覆前投入的推理時間與配額。較高強度可提升難題準確率，但會降低回應速度並消耗更多配額。',
+      '控制模型回覆前用幾多時間同配額嚟推理。強度越高解難題越準，但回覆會慢啲同用多啲配額。',
+      'モデルが応答前に推論へ割く時間とクォータを調整します。強度を上げると難問の精度が向上しますが、応答が遅くなりクォータ消費も増えます。',
+    ],
+    [
+      'Applies to messages sent after this turn',
+      '适用于本轮之后发送的消息',
+      '適用於本輪之後傳送的訊息',
+      '適用於呢輪之後發送嘅訊息',
+      'このターン以降に送信されるメッセージに適用',
+    ],
+    ['Default (Gemini Pro)', '默认（Gemini Pro）', '預設（Gemini Pro）', '預設（Gemini Pro）', 'デフォルト（Gemini Pro）'],
+    [
+      'Offloads routine steps to a faster executor. Same quality, fewer tokens used.',
+      '将常规步骤分流给更快的执行模型，保持同等质量且消耗更少 Token。',
+      '將常規步驟分流給更快的執行模型，保持同等品質且消耗更少 Token。',
+      '將常規步驟分派俾更快嘅執行模型，質素一樣但用少啲 Token。',
+      '定型ステップを高速な実行モデルへ振り分け、品質を保ちつつトークン消費を抑えます。',
+    ],
+    ['Drop to add to group', '拖放至此以加入分组', '拖放至此以加入群組', '拖落嚟加入群組', 'ドロップしてグループに追加'],
+    ['Upload to Agent', '上传到智能体', '上傳至代理', '上載到代理', 'エージェントへアップロード'],
+    ['No pinned conversations', '暂无置顶对话', '尚無釘選對話', '暫時冇置頂對話', 'ピン留めされた会話はありません'],
+    ['Moved conversation up', '已上移对话', '已上移對話', '已將對話搬上一格', '会話を上に移動しました'],
+    ['Moved conversation down', '已下移对话', '已下移對話', '已將對話搬下一格', '会話を下に移動しました'],
+    ['Resolving link…', '正在解析链接…', '正在解析連結…', '解析緊連結…', 'リンクを解決中…'],
   );
 
   // ── Part 4: Sentences, Duration Units, Dynamic Rules & Bundle Resolver ─
@@ -2841,6 +3000,26 @@
         },
       ],
     ],
+    [
+      'Hold Shift to add to Agent',
+      [
+        { Hold: '按住', 'to add to Agent': '添加到智能体' },
+        { Hold: '按住', 'to add to Agent': '加入至代理' },
+        { Hold: '撳住', 'to add to Agent': '加到代理' },
+        null,
+        { Hold: '', 'to add to Agent': 'を押しながらエージェントに追加' },
+      ],
+    ],
+    [
+      'Hold Shift to upload',
+      [
+        { Hold: '按住', 'to upload': '上传' },
+        { Hold: '按住', 'to upload': '上傳' },
+        { Hold: '撳住', 'to upload': '上載' },
+        null,
+        { Hold: '', 'to upload': 'を押しながらアップロード' },
+      ],
+    ],
   ];
 
   const UNITS_TABLE = {
@@ -2899,14 +3078,39 @@
     ['^Show more \\((\\d+)\\)$', '', '显示更多 ($1)', '顯示更多 ($1)', '顯示多啲 ($1)', 'さらに表示 ($1)'],
     ['^See all \\((\\d+)\\)$', '', '查看全部 ($1)', '檢視全部 ($1)', '睇晒全部 ($1)', 'すべて表示 ($1)'],
     ['^Show (\\d+) breakdowns?$', '', '显示 $1 项明细', '顯示 $1 項明細', '顯示 $1 項明細', '$1 件の内訳を表示'],
+    ['^Worked for (.+?) · (.+)$', '', '已运行 $D1 · $2', '已執行 $D1 · $2', '做咗 $D1 · $2', '$D1 作業 · $2'],
     ['^Worked for (.+)$', '', '已运行 $D1', '已執行 $D1', '做咗 $D1', '$D1 作業'],
     ['^Thought for (.+)$', '', '思考了 $D1', '思考了 $D1', '諗咗 $D1', '$D1 思考'],
+    ['^Thinking for (.+?)…$', '', '已思考 $D1…', '已思考 $D1…', '諗緊 $D1…', '$D1 思考中…'],
     ['^Thinking for (.+)$', '', '已思考 $D1', '已思考 $D1', '諗咗 $D1', '$D1 思考中'],
+    ['^Thinking \\((.+?)\\)…$', '', '思考中（$D1）…', '思考中（$D1）…', '諗緊（$D1）…', '思考中（$D1）…'],
     ['^Ran for (.+)$', '', '已运行 $D1', '已執行 $D1', '行咗 $D1', '$D1 実行'],
+    ['^Running for (.+)$', '', '已运行 $D1', '已執行 $D1', '行咗 $D1', '$D1 実行中'],
+    ['^Compacting · (.+)$', '', '正在压缩对话 · $D1', '正在壓縮對話 · $D1', '壓縮緊對話 · $D1', '会話を圧縮中 · $D1'],
+    ['^Model unavailable, retrying in (\\d+s) \\(attempt (\\d+)/(\\d+)\\)$', '', '模型暂不可用，$D1后重试（第 $2/$3 次）', '模型暫時無法使用，$D1後重試（第 $2/$3 次）', '模型暫時用唔到，$D1後重試（第 $2/$3 次）', 'モデル利用不可、$D1後に再試行（$2/$3回目）'],
+    ['^Model unavailable, retrying in (\\d+s)$', '', '模型暂不可用，$D1后重试', '模型暫時無法使用，$D1後重試', '模型暫時用唔到，$D1後重試', 'モデル利用不可、$D1後に再試行'],
+    ['^Model unavailable, retrying \\(attempt (\\d+)/(\\d+)\\)$', '', '模型暂不可用，正在重试（第 $1/$2 次）', '模型暫時無法使用，正在重試（第 $1/$2 次）', '模型暫時用唔到，重試緊（第 $1/$2 次）', 'モデル利用不可、再試行中（$1/$2回目）'],
+    ['^Waiting for (\\d+) timers?$', '', '等待 $1 个计时器', '等待 $1 個計時器', '等緊 $1 個計時器', '$1 件のタイマーを待機中'],
+    ['^Waiting for command completion \\(up to (\\d+) seconds?\\)$', '', '等待命令完成（最多 $1 秒）', '等待指令完成（最多 $1 秒）', '等緊指令行完（最多 $1 秒）', 'コマンドの完了を待機中（最大 $1 秒）'],
+    ['^(Explored(?: (?:files?|artifacts?))?), (ran commands?), (edited(?: (?:files?|artifacts?))?)$', '', '$T1，$T2，$T3', '$T1，$T2，$T3', '$T1，$T2，$T3', '$T1・$T2・$T3'],
+    ['^(Explored(?: (?:files?|artifacts?))?|Ran commands?), (ran commands?|edited(?: (?:files?|artifacts?))?)$', '', '$T1，$T2', '$T1，$T2', '$T1，$T2', '$T1・$T2'],
+    ['^Running “(.+)” now$', '', '正在立即运行“$1”', '正在立即執行「$1」', '即刻行緊「$1」', '「$1」を今すぐ実行中'],
+    ['^Running (?!\\()(?!.*\\.\\s)((?:.+[^.])|[^.]|.*\\.\\.\\.)$', '', '正在运行 $1', '正在執行 $1', '行緊 $1', '$1 を実行中'],
+    ['^Editing (?!.*\\.\\s)((?:.+[^.])|[^.]|.*\\.\\.\\.)$', '', '正在编辑 $1', '正在編輯 $1', '改緊 $1', '$1 を編集中'],
+    ['^Reading (?!.*\\.\\s)((?:.+[^.])|[^.]|.*\\.\\.\\.)$', '', '正在读取 $1', '正在讀取 $1', '讀緊 $1', '$1 を読み込み中'],
+    ['^Listing (?!.*\\.\\s)((?:.+[^.])|[^.]|.*\\.\\.\\.)$', '', '正在列出 $1', '正在列出 $1', '列緊 $1', '$1 を一覧取得中'],
+    ['^Searching as (.+)$', '', '正以 $1 身份搜索', '正以 $1 身分搜尋', '用緊 $1 身份搵', '$1 として検索中'],
+    ['^Searching (?!.*\\.\\s)((?:.+[^.])|[^.]|.*\\.\\.\\.)$', '', '正在搜索 $1', '正在搜尋 $1', '搵緊 $1', '$1 を検索中'],
     ['^(.+) ago$', '', '$D1前', '$D1前', '$D1前', '$D1前'],
     ['^Load older messages, showing (\\d+) of (\\d+)$', '', '加载更早消息（当前 $1 / $2）', '載入較早訊息（目前 $1 / $2）', '載入舊啲訊息（顯示 $1 / $2）', '以前のメッセージを読み込む（$1 / $2 件）'],
     ['^No more older messages, showing (\\d+) of (\\d+)$', '', '没有更早的消息了（当前 $1 / $2）', '沒有更早的訊息了（目前 $1 / $2）', '冇再舊啲嘅訊息喇（顯示 $1 / $2）', 'これ以上古いメッセージはありません（$1 / $2 件）'],
     ['^Select model, current: (.+?)\\. Applies to /btw and messages sent after this turn\\.?$', '', '选择模型，当前：$1（将应用于 /btw 及本轮之后发送的消息）', '選取模型，目前：$1（將套用於 /btw 及本輪之後傳送的訊息）', '揀模型，而家：$1（會套用到 /btw 同呢輪之後嘅訊息）', 'モデルを選択（現在: $1 · /btw およびこのターン以降のメッセージに適用）'],
+    ['^Select model, current: (.+?)\\. Applies to messages sent after this turn\\.?$', '', '选择模型，当前：$1（将应用于本轮之后发送的消息）', '選取模型，目前：$1（將套用於本輪之後傳送的訊息）', '揀模型，而家：$1（會套用到呢輪之後嘅訊息）', 'モデルを選択（現在: $1 · このターン以降のメッセージに適用）'],
+    ['^Context window about (\\d+)% full, compacted since the last response$', '', '上下文窗口已使用约 $1%（上次回复后已压缩）', '上下文視窗已使用約 $1%（上次回覆後已壓縮）', '上下文窗口用咗約 $1%（上次回覆後已壓縮）', 'コンテキスト使用率 約 $1%（前回の応答後に圧縮済み）'],
+    ['^Context window (\\d+)% full$', '', '上下文窗口已使用 $1%', '上下文視窗已使用 $1%', '上下文窗口用咗 $1%', 'コンテキスト使用率 $1%'],
+    ['^(\\d+)% of the context window used$', '', '已使用上下文窗口的 $1%', '已使用上下文視窗的 $1%', '用咗上下文窗口 $1%', 'コンテキストウィンドウの $1% を使用中'],
+    ['^(\\d+)% used$', '', '已用 $1%', '已用 $1%', '已用 $1%', '$1% 使用中'],
+    ['^([0-9.,]+[KMBkmb]?) of ([0-9.,]+[KMBkmb]?) tokens$', '', '$1 / $2 tokens', '$1 / $2 tokens', '$1 / $2 tokens', '$1 / $2 トークン'],
     ['^Select model, current: (.+)$', '', '选择模型，当前：$1', '選取模型，目前：$1', '揀模型，而家：$1', 'モデルを選択（現在: $1）'],
     ['^Model: (.+), Model cannot be changed while the agent is running$', '', '模型：$1，智能体运行中无法更改模型', '模型：$1，代理執行中無法變更模型', '模型：$1，代理行緊嗰陣唔可以改模型', 'モデル: $1（エージェント実行中はモデルを変更できません）'],
     ['^Agent permissions preset selector, current: (.+)$', '', '智能体权限预设，当前：$1', '代理權限預設集，目前：$1', '代理權限預設，而家：$1', 'エージェント権限プリセット（現在: $1）'],
@@ -3040,6 +3244,17 @@
       '個人配額用晒，請升級訂閱提高額度上限。$D1後會重設。',
       '個人クォータの上限に達しました。上限を引き上げるにはサブスクリプションをアップグレードしてください。$D1後にリセットされます。',
     ],
+    // ── AGY 2.37.0 Dynamic Rules (Model Usage & Quota Limits) ──
+    ['^(\\d+(?:\\.\\d+)?)%\\s+left$', '', '剩余 $1%', '剩餘 $1%', '剩餘 $1%', '残り $1%'],
+    ['^(\\d+[smhd])\\s+limit$', '', '$D1额度', '$D1額度', '$D1額度', '$D1上限'],
+    [
+      "^Your plan's baseline quota will refresh on (.+?)\\. To continue using this model now, enable AI Credit overages\\.$",
+      '',
+      '你当前套餐的基础配额将于 $1 刷新。如需立即继续使用此模型，请开启 AI 额度超额计费。',
+      '你目前方案的基礎配額將於 $1 刷新。如需立即繼續使用此模型，請開啟 AI 額度超額計費。',
+      '你目前方案嘅基礎配額將會喺 $1 刷新。如果想即刻繼續用呢個模型，請開啟 AI 額度超額計費。',
+      '現在のプランの基本クォータは $1 にリセットされます。今すぐこのモデルを引き続き使用するには、AI クレジットの超過利用を有効にしてください。',
+    ],
   ];
 
   // Relative timestamp rows in sidebar conversation lists: [pattern, flags, zh-CN, zh-TW, yue, ja]
@@ -3055,8 +3270,8 @@
     ['^just now$', 'i', '刚刚', '剛剛', '啱啱', 'たった今'],
   ];
 
-  const LOCALE_PACK_VERSION = '2.36.0';
-  const LOCALE_PACK_UPDATED_AT = '2026-11-28';
+  const LOCALE_PACK_VERSION = '2.38.0';
+  const LOCALE_PACK_UPDATED_AT = '2026-12-04';
   const BUNDLE_CACHE = {};
   const BUNDLE_COLS = {
     'zh-CN': { dict: 1, rule: 2, sent: 0 },

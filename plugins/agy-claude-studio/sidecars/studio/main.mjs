@@ -11,6 +11,7 @@ const require = createRequire(import.meta.url);
 const cdp = require('../../src/cdp.js');
 const lifecycle = require('../../src/lifecycle.js');
 const notifyCore = require('../../src/notify-core.js');
+const aiTranslateCore = require('../../src/ai-translate-core.js');
 const scriptsCore = require('../../src/scripts-core.js');
 const periodicSync = require('../../src/periodic-sync.js');
 const i18nSync = require('../../src/i18n-sync.js');
@@ -80,7 +81,7 @@ function detectUsageMonitorInstalled(pluginDirs) {
         const manifestPath = join(root, entry.name, 'plugin.json');
         if (!existsSync(manifestPath)) continue;
         try {
-          const parsed = JSON.parse(readFileSync(manifestPath, 'utf8'));
+          const parsed = cdp.parseJsonText(readFileSync(manifestPath, 'utf8'));
           const name = String(parsed?.name || '').toLowerCase();
           if (name === 'usage-monitor' || name === 'antigravity-usage-monitor' || /usage-monitor/.test(name)) {
             return true;
@@ -580,7 +581,7 @@ function isValidStudioPluginDir(pluginDir) {
   const manifestPath = join(pluginDir, 'plugin.json');
   if (!existsSync(manifestPath)) return false;
   try {
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const manifest = cdp.parseJsonText(readFileSync(manifestPath, 'utf8'));
     const name = String(manifest?.name || '').trim().toLowerCase();
     return name === 'agy-claude-studio' || name.startsWith('agy-claude-');
   } catch {
@@ -1006,8 +1007,8 @@ function isManifestRuntimeChanged(relPath, srcPath, dstPath) {
   const norm = String(relPath || '').trim().replace(/\\/g, '/').toLowerCase();
   if (norm !== 'plugin.json' && norm !== 'package.json') return true;
   try {
-    const nextJson = JSON.parse(readFileSync(srcPath, 'utf8'));
-    const prevJson = JSON.parse(readFileSync(dstPath, 'utf8'));
+    const nextJson = cdp.parseJsonText(readFileSync(srcPath, 'utf8'));
+    const prevJson = cdp.parseJsonText(readFileSync(dstPath, 'utf8'));
     if (!nextJson || typeof nextJson !== 'object' || !prevJson || typeof prevJson !== 'object') return true;
     if (norm === 'plugin.json') {
       const stripVersion = (obj) => {
@@ -1148,7 +1149,7 @@ async function performArchiveSelfUpdate({
 
     let nextVersion = normalizedTag.replace(/^v/i, '');
     try {
-      const pkg = JSON.parse(readFileSync(join(pluginDir, 'package.json'), 'utf8'));
+      const pkg = cdp.parseJsonText(readFileSync(join(pluginDir, 'package.json'), 'utf8'));
       if (pkg?.version) nextVersion = String(pkg.version);
     } catch {}
 
@@ -1241,7 +1242,7 @@ async function performStudioSelfUpdate({
     const updated = !/already up[ -]to[ -]date/i.test(pullOut);
     let nextVersion = cdp.PLUGIN_VERSION;
     try {
-      const pkg = JSON.parse(readFileSync(join(pluginDir, 'package.json'), 'utf8'));
+      const pkg = cdp.parseJsonText(readFileSync(join(pluginDir, 'package.json'), 'utf8'));
       if (pkg?.version) nextVersion = String(pkg.version);
     } catch {}
     updateCheckCache = { at: 0, value: null };
@@ -1406,6 +1407,10 @@ async function resetI18nPackApi({
 
 function resolveNotifyDir() {
   return notifyCore.resolveNotifyDataDir(process.env, cdp.PLUGIN_DATA_DIR || null);
+}
+
+function resolveAiTranslateDir() {
+  return aiTranslateCore.resolveAiTranslateDataDir(process.env, cdp.PLUGIN_DATA_DIR || null);
 }
 
 function resolveScriptsDir() {
@@ -2727,7 +2732,7 @@ function scanMcpAndConnectors(appDataDir, configDir) {
         let slug = ent.name.toLowerCase();
         if (existsSync(manifestPath)) {
           try {
-            const p = JSON.parse(readFileSync(manifestPath, 'utf8'));
+            const p = cdp.parseJsonText(readFileSync(manifestPath, 'utf8'));
             if (p?.name) slug = String(p.name).toLowerCase();
             if (p?.displayName) display = String(p.displayName);
           } catch {}
@@ -3502,19 +3507,19 @@ async function testNotifyApi(
 
   let title = '🔔 [Claude Studio] 测试推送通知';
   let body =
-    '通道连接验证成功！后续当 Antigravity 完成耗时任务或执行异常时，将通过 Stop Hook 以 0 Token 自动推送到你的手机。';
+    '通道连接验证成功！后续当 Antigravity 完成耗时任务或执行异常时，将由本地 Stop Hook 自动推送到你的手机（不消耗模型上下文）。';
   if (language === 'en') {
     title = '🔔 [Claude Studio] Test Push Notification';
     body =
-      'Connection verified! Mobile notifications will trigger automatically with 0 extra tokens when tasks finish or error.';
+      'Connection verified! Mobile notifications will trigger automatically via the local Stop Hook when tasks finish or error (without consuming model context).';
   } else if (language === 'ja') {
     title = '🔔 [Claude Studio] テスト通知';
     body =
-      'プッシュ設定のテストに成功しました。タスク完了・エラー時に Stop Hook 経由で 0 Token 通知します。';
+      'プッシュ設定のテストに成功しました。タスク完了・エラー時にローカルの Stop Hook 経由で自動通知します（モデルコンテキストを消費しません）。';
   } else if (language === 'zh-TW' || language === 'yue') {
     title = '🔔 [Claude Studio] 測試推播通知';
     body =
-      '連線驗證成功！後續當 Antigravity 完成耗時任務或執行異常時，將透過 Stop Hook 以 0 Token 自動推播至手機。';
+      '連線驗證成功！後續當 Antigravity 完成耗時任務或執行異常時，將由本地 Stop Hook 自動推播至手機（不消耗模型上下文）。';
   }
 
   const msg = {
@@ -3531,6 +3536,101 @@ async function testNotifyApi(
   const result = await notifyCore.deliverNotification(effectiveCfg, msg, { fetchFn, timeoutMs: 6000 });
   if (result.ok || result.error === 'timeout' || result.error === 'network error') return result;
   return { ...result, error: result.status >= 400 ? `HTTP ${result.status}` : 'provider_rejected' };
+}
+
+function getAiTranslateConfigApi({ dataDir = resolveAiTranslateDir(), env = process.env } = {}) {
+  const config = aiTranslateCore.readAiTranslateConfig(dataDir);
+  return {
+    ok: true,
+    config: aiTranslateCore.toPublicAiTranslateConfig(config, env),
+    models: aiTranslateCore.AI_TRANSLATE_MODELS,
+  };
+}
+
+function saveAiTranslateConfigApi(data, { dataDir = resolveAiTranslateDir(), env = process.env } = {}) {
+  const input = data && typeof data === 'object' && data.config ? data.config : data;
+  const existing = aiTranslateCore.readAiTranslateConfig(dataDir, { strict: true });
+  const patch = {};
+  if (input && typeof input === 'object') {
+    if (input.clearKey === true) {
+      patch.apiKey = '';
+    } else if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
+      patch.apiKey = input.apiKey.trim();
+    } else {
+      patch.apiKey = existing.apiKey;
+    }
+    if (typeof input.model === 'string' && input.model.trim()) patch.model = input.model.trim();
+    if (typeof input.fallbackModel === 'string') {
+      patch.fallbackModel = input.fallbackModel.trim();
+    }
+    if (typeof input.longTextModel === 'string' && input.longTextModel.trim()) {
+      patch.longTextModel = input.longTextModel.trim();
+    }
+    if (typeof input.customPrompt === 'string') {
+      patch.customPrompt = input.customPrompt;
+    }
+  }
+  const saved = aiTranslateCore.writeAiTranslateConfig(dataDir, patch, true);
+  return {
+    ok: true,
+    config: aiTranslateCore.toPublicAiTranslateConfig(saved.config, env),
+    models: aiTranslateCore.AI_TRANSLATE_MODELS,
+  };
+}
+
+async function testAiTranslateApi(
+  data,
+  {
+    dataDir = resolveAiTranslateDir(),
+    fetchImpl = typeof fetch === 'function' ? fetch : null,
+    language = cdp.readConfig().language,
+    env = process.env,
+  } = {}
+) {
+  const input = data && typeof data === 'object' && data.config ? data.config : data;
+  const sampleOriginal =
+    'Inspecting legacy companion assets confirms only the icon file is still required by the installer build script.';
+  const configOverride = {};
+  if (input && typeof input === 'object') {
+    if (input.clearKey === true) {
+      configOverride.apiKey = '';
+    } else if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
+      configOverride.apiKey = input.apiKey.trim();
+    }
+    if (typeof input.model === 'string' && input.model.trim()) configOverride.model = input.model.trim();
+    if (typeof input.fallbackModel === 'string') {
+      configOverride.fallbackModel = input.fallbackModel.trim();
+    }
+    if (typeof input.longTextModel === 'string' && input.longTextModel.trim()) {
+      configOverride.longTextModel = input.longTextModel.trim();
+    }
+    if (typeof input.customPrompt === 'string') {
+      configOverride.customPrompt = input.customPrompt;
+    }
+  }
+  const targetLang =
+    typeof input?.targetLang === 'string' && input.targetLang.trim()
+      ? input.targetLang.trim()
+      : language || 'zh-CN';
+  const res = await aiTranslateCore.translateText({
+    text: sampleOriginal,
+    targetLang,
+    scene: 'thought',
+    pluginDataDir: dataDir,
+    configOverride: Object.keys(configOverride).length ? configOverride : undefined,
+    fetchImpl,
+    env,
+  });
+  return {
+    ok: Boolean(res.ok),
+    provider: res.provider || '',
+    modelUsed: res.modelUsed || '',
+    latencyMs: Number(res.latencyMs || 0),
+    sampleOriginal,
+    sampleTranslated: res.translatedText || '',
+    fallbackReason: res.fallbackReason || '',
+    error: res.error || '',
+  };
 }
 
 async function resetStudioConfig() {
@@ -3578,6 +3678,9 @@ function registerStudioApis(app, ResponseClass = globalThis.Response) {
   api('/api/notify/read', () => getNotifyConfigApi());
   api('/api/notify', async (data) => saveNotifyConfigApi(data));
   api('/api/notify/test', async (data) => testNotifyApi(data));
+  api('/api/ai-translate/read', () => getAiTranslateConfigApi());
+  api('/api/ai-translate/save', async (data) => saveAiTranslateConfigApi(data));
+  api('/api/ai-translate/test', async (data) => testAiTranslateApi(data));
   api('/api/live-tasks', async (data) =>
     getLiveTasksApi({
       conversationId: String(data?.conversationId || '').trim(),
@@ -3692,6 +3795,7 @@ function isSameEntryPath(a, b) {
 const invokedPath = process.argv[1] ? safeRealpath(process.argv[1]) : '';
 const currentPath = safeRealpath(fileURLToPath(import.meta.url));
 if (isSameEntryPath(invokedPath, currentPath)) {
+  cdp.prepareBackgroundProcess();
   startStudioSidecar().catch((err) => {
     console.error('[agy-claude-studio sidecar] failed:', err?.message || err);
     process.exit(1);
@@ -3717,10 +3821,14 @@ export {
   resetI18nPackApi,
   syncPeriodicElementsApi,
   resolveNotifyDir,
+  resolveAiTranslateDir,
   resolveScriptsDir,
   getNotifyConfigApi,
   saveNotifyConfigApi,
   testNotifyApi,
+  getAiTranslateConfigApi,
+  saveAiTranslateConfigApi,
+  testAiTranslateApi,
   getScriptsApi,
   upsertScriptApi,
   deleteScriptApi,

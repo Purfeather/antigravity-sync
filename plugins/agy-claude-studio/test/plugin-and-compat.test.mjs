@@ -840,18 +840,18 @@ test('openStudioPane switches existing tab or opens via host sidecar link bridge
   try {
     // 1. With pinRightPane: 'studio' and no tab yet -> opens via host sidecar link bridge ONCE for convo-1
     vm.runInNewContext(
-      cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' }),
+      cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] }),
       sandbox
     );
     assert.deepEqual(sidecarCalls, ['agy-claude-studio/studio/'], 'Auto-opens Claude Studio pane once when entering conversation');
 
     // Re-syncing same conversation must NOT re-trigger (polite: never steals focus!)
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(sidecarCalls.length, 1, 'Must not re-open Claude Studio within the same conversation');
 
     // 2. Switching to a new conversation triggers once again
     conv.setAttribute('data-cascade-id', '22222222-2222-4222-8222-222222222222');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(sidecarCalls.length, 2, 'Auto-opens Claude Studio once when switching to a new conversation');
 
     // 2b. Legacy usage-monitor target is no longer supported
@@ -1128,7 +1128,7 @@ test('persistent Claude Studio dock stays pinned across Studio tab / closed aux 
 
   try {
     vm.runInNewContext(
-      cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' }),
+      cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] }),
       sandbox
     );
 
@@ -1137,7 +1137,7 @@ test('persistent Claude Studio dock stays pinned across Studio tab / closed aux 
     assert.match(cssText, /\.ag-cs-pinned-dock\s*\{[^}]*\border:\s*99\s*;/, 'Pinned dock CSS must force far-right flex order');
     assert.match(cssText, /\[data-testid="aux-pane-split"\]\[data-ag-cs-dock-open="1"\]\s+\.ag-cs-dock-head/, 'Dock header must reserve top-right controls padding in both solo and 3-column modes');
     assert.match(cssText, /\[data-side-panel-strip\]\s*\{\s*padding-right:\s*max\(8px,\s*calc\(var\(--ag-cs-dock-solo-pr/, 'Middle aux strip must compensate right padding for far-right dock');
-    assert.match(cssText, />\s*:last-child\s*>\s*\[data-split-sized\]/, 'Inner split-sized container must match clamped aux pane max-width');
+    assert.match(cssText, />\s*:last-child(?::not\(\.ag-cs-pinned-dock\))?\s*>\s*\[data-split-sized\]/, 'Inner split-sized container must match clamped aux pane max-width');
 
     // 1. Active Browser tab with pinRightPane='studio' -> DOM stays before nativeSplitter while CSS places dock far right
     const dockEl = split.children[1];
@@ -1177,7 +1177,7 @@ test('persistent Claude Studio dock stays pinned across Studio tab / closed aux 
 
     // 3. Switching active tab to Claude Studio (with no other tabs) stays pinned in solo mode (never reverts to regular sidebar!)
     strip.setAttribute('data-active-tab-id', 'sidecar__agy-claude-studio/studio__/');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.ok(split.querySelector('.ag-cs-pinned-dock'), 'Dock must stay mounted on Studio tab');
     assert.equal(split.getAttribute('data-ag-cs-dock-open'), '1');
     assert.equal(split.getAttribute('data-ag-cs-dock-solo'), '1');
@@ -1195,7 +1195,7 @@ test('persistent Claude Studio dock stays pinned across Studio tab / closed aux 
 
     // 4. Closing the native aux sidebar keeps the pinned dock mounted in solo mode
     auxPane.setAttribute('data-aux-pane-open', 'false');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.ok(split.querySelector('.ag-cs-pinned-dock'), 'Dock must stay mounted when native aux pane is closed');
     assert.equal(split.getAttribute('data-ag-cs-dock-solo'), '1');
     assert.equal(studioSlot.getAttribute('data-ag-cs-docked-slot'), '1');
@@ -1204,7 +1204,7 @@ test('persistent Claude Studio dock stays pinned across Studio tab / closed aux 
     doc.dispatchClick(toggleAuxBtn);
     auxPane.setAttribute('data-aux-pane-open', 'true');
     strip.setAttribute('data-active-tab-id', 'sidecar__agy-claude-studio/studio__/');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(newTabBtn.clicks, 1, 'Clicks native New Tab button when user opens right sidebar with only Studio tab');
     assert.equal(strip.getAttribute('data-active-tab-id'), 'newTab__empty');
     assert.equal(split.hasAttribute('data-ag-cs-dock-solo'), false, 'Right blank panel must stay visible in 3-column mode');
@@ -1220,12 +1220,12 @@ test('persistent Claude Studio dock stays pinned across Studio tab / closed aux 
       strip.setAttribute('data-active-tab-id', 'browser__google');
     });
     strip.setAttribute('data-active-tab-id', 'browser__google');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(split.hasAttribute('data-ag-cs-dock-solo'), false);
 
     sandbox.window.__agClaudeStudio.setPinnedDockCollapsed(true);
     strip.setAttribute('data-active-tab-id', 'sidecar__agy-claude-studio/studio__/');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(browserTabBtn.clicks, 1, 'Bounces native aux strip back to open Browser tab');
     assert.equal(strip.getAttribute('data-active-tab-id'), 'browser__google');
     assert.equal(dockEl.classList.contains('is-collapsed'), false, 'Auto-expands collapsed pinned dock when re-entering Claude Studio');
@@ -1240,12 +1240,12 @@ test('persistent Claude Studio dock stays pinned across Studio tab / closed aux 
       auxPane.setAttribute('data-aux-pane-open', next);
     });
     auxPane.setAttribute('data-aux-pane-open', 'false');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     sandbox.window.__agClaudeStudio.setPinnedDockCollapsed(true);
     // Simulate Plugins -> Claude Studio opening auxPane to Studio tab (without user clicking toggle-aux-sidebar)
     auxPane.setAttribute('data-aux-pane-open', 'true');
     strip.setAttribute('data-active-tab-id', 'sidecar__agy-claude-studio/studio__/');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(auxPane.getAttribute('data-aux-pane-open'), 'false', 'Must close aux sidebar back when it was closed before Plugins -> Claude Studio');
     assert.equal(browserTabBtn.clicks, prevBrowserClicks, 'Must not wake dormant non-Studio tab when aux was closed');
     assert.equal(dockEl.classList.contains('is-collapsed'), false, 'Auto-expands collapsed pinned dock');
@@ -1255,7 +1255,7 @@ test('persistent Claude Studio dock stays pinned across Studio tab / closed aux 
     // 5c. Opening another plugin (e.g. Swarm) opens Column 3 normally without interference
     auxPane.setAttribute('data-aux-pane-open', 'true');
     strip.setAttribute('data-active-tab-id', 'sidecar__swarm/swarm_board__/');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(auxPane.getAttribute('data-aux-pane-open'), 'true');
     assert.equal(split.hasAttribute('data-ag-cs-dock-solo'), false, 'Other plugin opens Column 3 alongside pinned Studio dock');
     assert.equal(studioSlot.getAttribute('data-ag-cs-docked-slot'), '1');
@@ -1264,7 +1264,7 @@ test('persistent Claude Studio dock stays pinned across Studio tab / closed aux 
     // during maximizing, settled overlaid, and restoring transitions, then restores cleanly without losing state
     chatCol.setAttribute('data-split-overlaid', 'true');
     split.setAttribute('data-split-transition', 'maximizing');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(split.getAttribute('data-ag-cs-dock-aux-max'), '1', 'Marks split aux-maximized during maximize');
     assert.equal(studioSlot.hasAttribute('data-ag-cs-docked-slot'), false, 'Releases docked slot while aux pane is maximized');
     assert.equal(studioSlot.getAttribute('data-ag-cs-dock-hidden'), '1', 'Hides Studio iframe while aux pane is maximized');
@@ -1272,20 +1272,20 @@ test('persistent Claude Studio dock stays pinned across Studio tab / closed aux 
 
     // Settled maximized state (transition cleared, data-split-overlaid remains)
     split.removeAttribute('data-split-transition');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(split.getAttribute('data-ag-cs-dock-aux-max'), '1', 'Stays hidden while aux pane remains overlaid');
     assert.equal(studioSlot.getAttribute('data-ag-cs-dock-hidden'), '1');
 
     // Restoring transition (data-split-overlaid removed, data-split-transition="restoring" still active)
     chatCol.removeAttribute('data-split-overlaid');
     split.setAttribute('data-split-transition', 'restoring');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(split.getAttribute('data-ag-cs-dock-aux-max'), '1', 'Keeps Studio hidden during restoring slide animation');
     assert.equal(studioSlot.getAttribute('data-ag-cs-dock-hidden'), '1');
 
     // Settled restored state -> re-docks Studio cleanly
     split.removeAttribute('data-split-transition');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(split.hasAttribute('data-ag-cs-dock-aux-max'), false, 'Clears aux-max attribute once restored');
     assert.equal(studioSlot.getAttribute('data-ag-cs-docked-slot'), '1', 'Re-docks Studio iframe after restore');
     assert.equal(studioSlot.hasAttribute('data-ag-cs-dock-hidden'), false);
@@ -1293,7 +1293,7 @@ test('persistent Claude Studio dock stays pinned across Studio tab / closed aux 
 
     // Nested split child with data-split-overlaid must NOT falsely trigger aux-pane maximize
     const nestedSplitChild = auxWrap.appendChild(makeEl('div', { attrs: { 'data-split-overlaid': 'true' } }));
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(split.hasAttribute('data-ag-cs-dock-aux-max'), false, 'Ignores nested split overlaid attr');
     assert.equal(studioSlot.getAttribute('data-ag-cs-docked-slot'), '1');
     nestedSplitChild.remove();
@@ -1320,7 +1320,7 @@ test('persistent Claude Studio dock stays pinned across Studio tab / closed aux 
 
     // 6. REMOVE_EXPRESSION tears everything down cleanly including solo/aux-max/hidden attrs and toolbar button
     chatCol.setAttribute('data-split-overlaid', 'true');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(split.getAttribute('data-ag-cs-dock-aux-max'), '1');
     sandbox.window.__agClaudeStudio.setPinnedDockCollapsed(true);
     assert.equal(studioSlot.getAttribute('data-ag-cs-dock-hidden'), '1');
@@ -1605,13 +1605,13 @@ test('disabling composerRestyle keeps HUD stats active and places periodic/orche
       }),
       sandbox
     );
-    // Periodic & Orchestrator controls must mount in flexRow alongside modelWrap (NOT inside block modelWrap)
+    // Orchestrator switch mounts in flexRow alongside modelWrap (NOT inside block modelWrap); no duplicate sparkle trigger
     const psBtn = card.querySelector('.ag-cs-periodic-trigger');
     const orchBtn = card.querySelector('.ag-cs-orch-switch');
-    assert.ok(psBtn && orchBtn, 'Both periodic trigger and orchestrator switch must render when composerRestyle is false');
-    assert.equal(psBtn.parentElement, flexRow, 'Periodic trigger must mount in flex row, not inside block modelWrap');
+    assert.equal(psBtn, null, 'No duplicate sparkle trigger should mount alongside native model icon');
+    assert.ok(orchBtn, 'Orchestrator switch must render when composerRestyle is false');
     assert.equal(orchBtn.parentElement, flexRow, 'Orchestrator switch must mount in flex row, not inside block modelWrap');
-    assert.deepEqual(flexRow.children, [psBtn, modelWrap, orchBtn], 'Inline order must be [✦] [Model] [协作] on one row');
+    assert.deepEqual(flexRow.children, [modelWrap, orchBtn], 'Inline order must be [Model] [协作] on one row');
 
     // Disabling composerRestyle must NOT disable HUD stats!
     assert.ok(card.querySelector('.ag-cs-hud-top-bar'), 'Top HUD bar must stay mounted when composerRestyle is false');
@@ -3802,7 +3802,7 @@ test('Dock reacts to real MutationObserver attribute changes, guards narrow wind
 
     // P2-1: Steady-state refreshConfig must NOT start a new 240ms rAF tracking loop (at most 1 rAF for scheduleSync itself)
     const rafBeforeSteady = rafCalls;
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     await new Promise((r) => setTimeout(r, 80));
     assert.ok(rafCalls - rafBeforeSteady <= 1, `Steady-state sync must not run 240ms rAF loop (got ${rafCalls - rafBeforeSteady} rAFs)`);
 
@@ -3813,7 +3813,7 @@ test('Dock reacts to real MutationObserver attribute changes, guards narrow wind
     assert.equal(browserBtn.clicks, 1, 'Attribute mutation triggered Dock sync to bounce back to browser tab');
 
     // P1-4 (delayed commit): While React has not committed data-active-tab-id yet, a second sync must NOT re-click browserBtn
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(browserBtn.clicks, 1, 'Pending host action prevents duplicate click before React commits');
 
     // React commits one frame later
@@ -3839,7 +3839,7 @@ test('Dock reacts to real MutationObserver attribute changes, guards narrow wind
     };
     split._rect = { left: 0, top: 0, width: 820, height: 900, right: 820, bottom: 900 };
     strip.setAttribute('data-active-tab-id', 'sidecar__agy-claude-studio/studio__/');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(split.querySelector('.ag-cs-pinned-dock'), null, 'Narrow 3-column window tears down Dock');
     assert.equal(browserBtn.clicks, clicksBeforeNarrow.browser, 'Must not click otherTabBtn on narrow window');
     assert.equal(toggleAuxBtn.clicks, clicksBeforeNarrow.toggle, 'Must not click toggleAuxBtn on narrow window');
@@ -3847,21 +3847,21 @@ test('Dock reacts to real MutationObserver attribute changes, guards narrow wind
 
     // P2: Pending close_aux at 820px keeps target solo mode (560px threshold) until host commits or times out
     auxPane.setAttribute('data-aux-pane-open', 'false');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.ok(split.querySelector('.ag-cs-pinned-dock'), 'Solo mode mounts cleanly at 820px');
     const toggleBeforePendingClose = toggleAuxBtn.clicks;
     const browserBeforePendingClose = browserBtn.clicks;
     auxPane.setAttribute('data-aux-pane-open', 'true');
     strip.setAttribute('data-active-tab-id', 'sidecar__agy-claude-studio/studio__/');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.equal(toggleAuxBtn.clicks, toggleBeforePendingClose + 1, 'Round 1 requests close_aux');
     assert.ok(split.querySelector('.ag-cs-pinned-dock'), 'Dock stays mounted while close_aux is pending');
     // Round 2 before host commits data-aux-pane-open="false" must keep solo 560px threshold and NOT teardown at 900px
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.ok(split.querySelector('.ag-cs-pinned-dock'), 'Dock must not teardown prematurely at 820px while close_aux is pending');
     assert.equal(browserBtn.clicks, browserBeforePendingClose, 'Pending close_aux must not switch to browser tab');
     auxPane.setAttribute('data-aux-pane-open', 'false');
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, pinRightPane: 'studio', pinnedToolbarPlugins: [] });
     assert.ok(split.querySelector('.ag-cs-pinned-dock'), 'Dock remains mounted in solo mode after host commits close_aux');
 
     vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
@@ -5371,7 +5371,7 @@ test('Studio Settings groups and single-open accordion keep exactly one section 
       querySelector: (sel) => (sel === '.section-head' ? head : null),
     };
   };
-  const groupIds = ['basics', 'translation', 'layout', 'advanced', 'telemetry', 'notify', 'updates'];
+  const groupIds = ['basics', 'appearance', 'motion', 'efficiency', 'translation', 'telemetry', 'notify', 'updates', 'labs'];
   const secMap = new Map(groupIds.map((id) => [id, makeSectionEl(id)]));
   const ovNotifySec = makeSectionEl('ovNotify');
   const panelSettings = { querySelectorAll: () => Array.from(secMap.values()) };
@@ -5402,19 +5402,31 @@ test('Studio Settings groups and single-open accordion keep exactly one section 
     ${html.slice(accordionStart, accordionEnd)}
     const collapsedGroups = loadCollapsedGroups();
     syncSettingsAccordionDom();
-    ({ GROUP_DEFS, collapsedGroups, toggleGroupCollapse, expandGroupAndScroll, loadCollapsedGroups })
+    ({ GROUP_DEFS, ALL_SETTINGS_GROUP_IDS, SETTINGS_RAIL_DIVIDER_BEFORE, collapsedGroups, toggleGroupCollapse, expandGroupAndScroll, loadCollapsedGroups })
   `;
   const api = vm.runInNewContext(script, sandbox);
 
-  // 1. Verify requested setting item placements
+  // 1. Verify 9-rail setting item placements (including Labs below Updates)
+  assert.deepEqual(Array.from(api.ALL_SETTINGS_GROUP_IDS), groupIds);
+  assert.equal(api.SETTINGS_RAIL_DIVIDER_BEFORE.has('telemetry'), true);
   const byId = Object.fromEntries(api.GROUP_DEFS.map((g) => [g.id, g.keys]));
+  assert.deepEqual(Array.from(byId.translation), ['language', 'pluginPageTranslate']);
+  assert.deepEqual(Array.from(byId.labs), ['thoughtTranslate', 'thoughtAutoTranslate', 'thoughtAutoExpand']);
   assert.equal(byId.basics[0], 'pinRightPane', 'pinRightPane must be the first item in basics');
   assert.ok(!byId.telemetry.includes('pinRightPane'), 'pinRightPane must no longer be in telemetry');
-  assert.ok(byId.advanced.includes('composerRestyle'), 'composerRestyle must be in advanced');
-  assert.ok(!byId.layout.includes('composerRestyle'), 'composerRestyle must no longer be in layout');
-  for (const k of ['smoothCaret', 'mascot', 'homeRipple']) {
-    assert.ok(byId.layout.includes(k), `${k} must be in layout`);
-    assert.ok(!byId.advanced.includes(k), `${k} must no longer be in advanced`);
+  assert.ok(byId.appearance.includes('composerRestyle'), 'composerRestyle must be in appearance');
+  assert.ok(!byId.efficiency.includes('composerRestyle'), 'composerRestyle must no longer be in efficiency');
+  for (const k of ['mascot', 'smoothCaret', 'homeRipple', 'geminiLoader']) {
+    assert.ok(byId.motion.includes(k), `${k} must be in motion`);
+    assert.ok(!byId.appearance.includes(k), `${k} must no longer be in appearance`);
+    assert.ok(!byId.efficiency.includes(k), `${k} must no longer be in efficiency`);
+  }
+  for (const k of ['periodicSelector', 'effortSliderStyle', 'effortAccent']) {
+    assert.ok(byId.appearance.includes(k), `${k} must be in appearance`);
+    assert.ok(!byId.efficiency.includes(k), `${k} must no longer be in efficiency`);
+  }
+  for (const k of ['orchestratorSwitch', 'toolbarPluginPin', 'fileLinkContextMenu', 'quotaAutoRetry', 'compactEnhance', 'compactPreset']) {
+    assert.ok(byId.efficiency.includes(k), `${k} must be in efficiency`);
   }
 
   const getOpenSettings = () => groupIds.filter((id) => !secMap.get(id).classList.contains('is-collapsed'));
@@ -5427,12 +5439,12 @@ test('Studio Settings groups and single-open accordion keep exactly one section 
   api.toggleGroupCollapse('basics', secMap.get('basics'), secMap.get('basics').head);
   assert.deepEqual(getOpenSettings(), ['basics']);
 
-  // 4. Opening 'layout' closes 'basics'
-  api.toggleGroupCollapse('layout', secMap.get('layout'), secMap.get('layout').head);
-  assert.deepEqual(getOpenSettings(), ['layout']);
+  // 4. Opening 'appearance' closes 'basics'
+  api.toggleGroupCollapse('appearance', secMap.get('appearance'), secMap.get('appearance').head);
+  assert.deepEqual(getOpenSettings(), ['appearance']);
 
-  // 5. Closing the last open section ('layout') automatically opens 'updates'
-  api.toggleGroupCollapse('layout', secMap.get('layout'), secMap.get('layout').head);
+  // 5. Closing the last open section ('appearance') automatically opens 'updates'
+  api.toggleGroupCollapse('appearance', secMap.get('appearance'), secMap.get('appearance').head);
   assert.deepEqual(getOpenSettings(), ['updates']);
 
   // 6. Clicking 'updates' when it is the only open section keeps 'updates' open
@@ -5451,6 +5463,23 @@ test('Studio Settings groups and single-open accordion keep exactly one section 
   api.toggleGroupCollapse('ovNotify', ovNotifySec, ovNotifySec.head);
   assert.equal(api.collapsedGroups.has('ovNotify'), false);
   assert.deepEqual(getOpenSettings(), ['updates']);
+
+  // 10. Legacy 7-rail localStorage migration preserves active section mapping cleanly
+  storage.set('agCsStudioCollapseAccordionV3', '1');
+  storage.set('agCsStudioCollapsedGroups', JSON.stringify(['basics', 'translation', 'advanced', 'telemetry', 'notify', 'updates', 'ovNotify']));
+  const migratedLayout = api.loadCollapsedGroups();
+  assert.deepEqual(groupIds.filter((id) => !migratedLayout.has(id)), ['appearance']);
+  assert.equal(migratedLayout.has('ovNotify'), true);
+  assert.equal(migratedLayout.has('layout'), false);
+  assert.equal(migratedLayout.has('advanced'), false);
+
+  storage.set('agCsStudioCollapsedGroups', JSON.stringify(['basics', 'translation', 'layout', 'telemetry', 'notify', 'updates']));
+  const migratedAdvanced = api.loadCollapsedGroups();
+  assert.deepEqual(groupIds.filter((id) => !migratedAdvanced.has(id)), ['efficiency']);
+
+  storage.set('agCsStudioCollapsedGroups', JSON.stringify(['basics', 'translation', 'layout', 'advanced', 'telemetry', 'notify']));
+  const migratedUpdates = api.loadCollapsedGroups();
+  assert.deepEqual(groupIds.filter((id) => !migratedUpdates.has(id)), ['updates']);
 });
 
 test('configSchemaVersion v2 enables pinRightPane once on upgrade while respecting later manual off, and 5-lang /compact presets stay synced & <=600 chars', () => {

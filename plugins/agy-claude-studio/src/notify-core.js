@@ -43,6 +43,12 @@ function isUnresolvedVar(raw) {
   return !s || s.includes('${');
 }
 
+function assertOptionalDirString(value, name) {
+  if (value !== undefined && value !== null && value !== '' && typeof value !== 'string') {
+    throw new TypeError(`Expected ${name} to be a string, got ${typeof value}`);
+  }
+}
+
 function resolveNotifyDataDir(env = process.env, fallbackDir = null) {
   const testOverride = String(env?.AGY_CLAUDE_STUDIO_NOTIFY_DATA_DIR || '').trim();
   if (!isUnresolvedVar(testOverride)) {
@@ -56,19 +62,22 @@ function resolveNotifyDataDir(env = process.env, fallbackDir = null) {
   if (cdpResolved) {
     return cdpResolved;
   }
+  assertOptionalDirString(fallbackDir, 'fallbackDir');
   if (fallbackDir) {
-    return path.resolve(String(fallbackDir));
+    return path.resolve(fallbackDir);
   }
   return path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'agy-claude-studio');
 }
 
 function getNotifyConfigPath(dataDir) {
-  const dir = dataDir ? path.resolve(String(dataDir)) : resolveNotifyDataDir();
+  assertOptionalDirString(dataDir, 'dataDir');
+  const dir = dataDir ? path.resolve(dataDir) : resolveNotifyDataDir();
   return path.join(dir, 'notify.json');
 }
 
 function getNotifyStatePath(dataDir) {
-  const dir = dataDir ? path.resolve(String(dataDir)) : resolveNotifyDataDir();
+  assertOptionalDirString(dataDir, 'dataDir');
+  const dir = dataDir ? path.resolve(dataDir) : resolveNotifyDataDir();
   return path.join(dir, 'notify-state.json');
 }
 

@@ -801,8 +801,8 @@ test('i18n-sync validates, syncs, checksums, falls back to bundled offline packs
     const cloudPack = {
       schemaVersion: 1,
       lang: 'zh-CN',
-      agyVersion: '2.36.0',
-      updatedAt: '2026-12-01',
+      agyVersion: '2.38.0',
+      updatedAt: '2026-12-04',
       cjkLatinSpacing: true,
       units: { s: '秒', m: '分钟', h: '小时', d: '天', day: '天', hour: '小时', joiner: '' },
       dict: {
@@ -817,8 +817,8 @@ test('i18n-sync validates, syncs, checksums, falls back to bundled offline packs
     const packSha = crypto.createHash('sha256').update(packText, 'utf8').digest('hex');
     const mockManifest = {
       schemaVersion: 1,
-      agyVersion: '2.36.0',
-      updatedAt: '2026-12-01',
+      agyVersion: '2.38.0',
+      updatedAt: '2026-12-04',
       locales: { 'zh-CN': { file: 'zh-CN.json', sha256: packSha } },
     };
     const mockFetch = async (url) => {
@@ -838,7 +838,7 @@ test('i18n-sync validates, syncs, checksums, falls back to bundled offline packs
     });
     assert.equal(syncRes.ok, true);
     assert.equal(syncRes.source, 'cloud');
-    assert.equal(syncRes.agyVersion, '2.36.0');
+    assert.equal(syncRes.agyVersion, '2.38.0');
     assert.equal(syncRes.dictCount, 2);
 
     const statusCloud = i18nSync.getLocalePackStatus('zh-CN', dataDir);
@@ -922,8 +922,8 @@ test('i18n-sync distinguishes active cloud override from remote manifest updates
       lang: 'zh-CN',
       label: '简体中文',
       bundled: true,
-      agyVersion: '2.36.0',
-      updatedAt: '2026-12-01',
+      agyVersion: '2.38.0',
+      updatedAt: '2026-12-04',
       cjkLatinSpacing: true,
       units: { sec: '秒' },
       dict: { Settings: '设置', Preview: '预览' },
@@ -935,8 +935,8 @@ test('i18n-sync distinguishes active cloud override from remote manifest updates
     const newPackSha = crypto.createHash('sha256').update(newPackText, 'utf8').digest('hex');
     const newerManifest = {
       schemaVersion: 1,
-      agyVersion: '2.36.0',
-      updatedAt: '2026-12-01',
+      agyVersion: '2.38.0',
+      updatedAt: '2026-12-04',
       locales: {
         ...bundledManifest.locales,
         'zh-CN': {
@@ -1049,5 +1049,439 @@ test('i18n-sync distinguishes active cloud override from remote manifest updates
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('P1-3a & P2-1: HARD exempts PDF.js / file-viewer classes and regexCache evicts FIFO at 2048', () => {
+  const { doc, body, makeEl, NodeFilter, MutationObserver } = createMiniDom();
+  const prevNF = globalThis.NodeFilter;
+  const prevMO = globalThis.MutationObserver;
+  const prevLocales = globalThis.__agCsLocales;
+  globalThis.NodeFilter = NodeFilter;
+  globalThis.MutationObserver = MutationObserver;
+  delete globalThis.__agCsLocales;
+  try {
+    const hardClasses = ['pdfViewer', 'file-viewer-root', 'code-line'];
+    const exemptNodes = hardClasses.map((cls) => {
+      const wrap = makeEl('div', { className: cls });
+      const span = makeEl('span', { text: 'Settings' });
+      wrap.append(span);
+      body.append(wrap);
+      return span;
+    });
+    const pdfViewerWrap = makeEl('div', { className: 'pdfViewer' });
+    const pdfTextLayer = makeEl('div', { className: 'textLayer' });
+    const pdfSpan = makeEl('span', { text: 'Settings' });
+    pdfTextLayer.append(pdfSpan);
+    pdfViewerWrap.append(pdfTextLayer);
+    body.append(pdfViewerWrap);
+
+    const nonPdfTextLayer = makeEl('div', { className: 'textLayer' });
+    const nonPdfSpan = makeEl('span', { text: 'Settings' });
+    nonPdfTextLayer.append(nonPdfSpan);
+    body.append(nonPdfTextLayer);
+
+    const uiBtn = makeEl('button', { text: 'Settings' });
+    body.append(uiBtn);
+
+    const customBundle = {
+      lang: 'zh-CN',
+      agyVersion: '2.36.0',
+      updatedAt: '2026-12-01',
+      cjkLatinSpacing: true,
+      units: { s: '秒' },
+      dict: { Settings: '设置' },
+      rules: [
+        ['^Item (\\d+)$', '', '条目 $1'],
+      ],
+      timeRules: [],
+      sentences: [],
+    };
+
+    const tr = i18nCore.createDomTranslator(() => customBundle);
+    tr.setLanguage('zh-CN', doc);
+
+    // P1-3a: HARD-exempted containers (and .textLayer inside .pdfViewer) must never be translated,
+    // while non-PDF bare .textLayer remains translatable per v2.3.1 contract
+    for (let i = 0; i < hardClasses.length; i++) {
+      assert.equal(
+        exemptNodes[i].textContent,
+        'Settings',
+        `.${hardClasses[i]} must be HARD-exempted from translation`
+      );
+    }
+    assert.equal(pdfSpan.textContent, 'Settings', '.pdfViewer .textLayer must be HARD-exempted');
+    assert.equal(nonPdfSpan.textContent, '设置', 'Non-PDF bare .textLayer must still be translated');
+    assert.equal(uiBtn.textContent, '设置', 'Normal UI button should still be translated');
+
+    // P2-1: Exercise regexCache past REGEX_CACHE_LIMIT (2048) via rule-matched & unmatched text
+    for (let i = 1; i <= 2100; i++) {
+      assert.equal(tr.t(`Item ${i}`), `条目 ${i}`);
+      assert.equal(tr.t(`Unmatched ${i}`), null);
+    }
+    // Re-check earlier & recent items after FIFO eviction still translate cleanly
+    assert.equal(tr.t('Item 1'), '条目 1');
+    assert.equal(tr.t('Item 2100'), '条目 2100');
+
+    tr.destroy();
+  } finally {
+    globalThis.NodeFilter = prevNF;
+    globalThis.MutationObserver = prevMO;
+    if (prevLocales === undefined) delete globalThis.__agCsLocales;
+    else globalThis.__agCsLocales = prevLocales;
+  }
+});
+
+test('OPT_OUT short-circuits MutationObserver before enumerating addedNodes for .pdfViewer and .code-line', () => {
+  const { doc, body, makeEl, NodeFilter, MutationObserver } = createMiniDom();
+  let moCallback = null;
+  class SpyMO extends MutationObserver {
+    constructor(cb) {
+      super(cb);
+      moCallback = cb;
+    }
+  }
+  const prevNF = globalThis.NodeFilter;
+  const prevMO = globalThis.MutationObserver;
+  const prevLocales = globalThis.__agCsLocales;
+  globalThis.NodeFilter = NodeFilter;
+  globalThis.MutationObserver = SpyMO;
+  delete globalThis.__agCsLocales;
+  try {
+    const pdfViewer = makeEl('div', { className: 'pdfViewer' });
+    const pdfTextLayer = makeEl('div', { className: 'textLayer' });
+    pdfViewer.append(pdfTextLayer);
+    body.append(pdfViewer);
+
+    const codeLine = makeEl('div', { className: 'code-line' });
+    body.append(codeLine);
+
+    const tr = i18nCore.createDomTranslator(() => ({
+      lang: 'zh-CN',
+      agyVersion: '2.36.0',
+      updatedAt: '2026-12-01',
+      cjkLatinSpacing: true,
+      units: { s: '秒' },
+      dict: { Settings: '设置' },
+      rules: [],
+      timeRules: [],
+      sentences: [],
+    }));
+    tr.setLanguage('zh-CN', doc);
+    assert.equal(typeof moCallback, 'function');
+
+    for (const [label, target] of [
+      ['.pdfViewer', pdfViewer],
+      ['.pdfViewer .textLayer', pdfTextLayer],
+      ['.code-line', codeLine],
+    ]) {
+      let readAdded = false;
+      moCallback([
+        {
+          type: 'childList',
+          target,
+          get addedNodes() {
+            readAdded = true;
+            throw new Error(`${label} must be skipped before reading addedNodes`);
+          },
+        },
+      ]);
+      assert.equal(readAdded, false, `${label} must short-circuit MutationObserver before addedNodes`);
+    }
+
+    tr.destroy();
+  } finally {
+    globalThis.NodeFilter = prevNF;
+    globalThis.MutationObserver = prevMO;
+    if (prevLocales === undefined) delete globalThis.__agCsLocales;
+    else globalThis.__agCsLocales = prevLocales;
+  }
+});
+
+test('AGY v2.37.0 sweep translates model upgrade prompt group, View Usage low-quota notices, and sidebar drag hints across locales', () => {
+  const { doc, body, makeEl, makeText, NodeFilter, MutationObserver } = createMiniDom();
+  const prevNF = globalThis.NodeFilter;
+  const prevMO = globalThis.MutationObserver;
+  globalThis.NodeFilter = NodeFilter;
+  globalThis.MutationObserver = MutationObserver;
+  try {
+    const lockedHeader = makeEl('div', { text: 'Not available on your plan' });
+    const upgradeCta = makeEl('span', { text: 'Upgrade for access' });
+    const planSubtitle = makeEl('span', { text: 'Higher limits on AI Ultra' });
+    const quotaLeft = makeEl('span');
+    quotaLeft.append(makeText('15'), makeText('% left'));
+    const limitLabel = makeEl('span', { text: '5h limit' });
+    const lowQuotaTip = makeEl('div', { text: 'Your quota for this model is running low.' });
+    const dropGroup = makeEl('span', { text: 'Drop to add to group' });
+    const holdSpan = makeEl('span');
+    holdSpan.append(makeText('Hold '), makeEl('kbd', { text: 'Shift' }), makeText(' to add to Agent'));
+
+    body.append(lockedHeader, upgradeCta, planSubtitle, quotaLeft, limitLabel, lowQuotaTip, dropGroup, holdSpan);
+
+    const tr = i18nCore.createDomTranslator((lang) => i18nLocales.resolveLocaleBundle(lang));
+    tr.setLanguage('zh-CN', doc);
+
+    assert.equal(lockedHeader.textContent, '当前套餐不可用');
+    assert.equal(upgradeCta.textContent, '升级以解锁使用');
+    assert.equal(planSubtitle.textContent, '升级 AI Ultra 享更高额度');
+    assert.equal(quotaLeft.textContent, '剩余 15%');
+    assert.equal(limitLabel.textContent, '5小时额度');
+    assert.equal(lowQuotaTip.textContent, '该模型的剩余配额即将耗尽。');
+    assert.equal(dropGroup.textContent, '拖放至此以加入分组');
+    assert.equal(holdSpan.textContent, '按住 Shift 添加到智能体');
+
+    // Revert back to English cleanly
+    tr.setLanguage('en', doc);
+    assert.equal(lockedHeader.textContent, 'Not available on your plan');
+    assert.equal(quotaLeft.textContent, '15% left');
+    assert.equal(holdSpan.textContent, 'Hold Shift to add to Agent');
+
+    tr.destroy();
+  } finally {
+    globalThis.NodeFilter = prevNF;
+    globalThis.MutationObserver = prevMO;
+  }
+});
+
+test('AGY v2.37.0 agent-response .select-text protects assistant Markdown prose & blockquotes while keeping host UI controls translatable', () => {
+  const { doc, body, makeEl, makeText, NodeFilter, MutationObserver, emitMutation } = createMiniDom();
+  const prevNF = globalThis.NodeFilter;
+  const prevMO = globalThis.MutationObserver;
+  globalThis.NodeFilter = NodeFilter;
+  globalThis.MutationObserver = MutationObserver;
+  try {
+    // Replicate real v2.37.0 [data-testid="agent-response"] DOM WITHOUT [data-testid="planner-response-text"]
+    const agentResp = makeEl('div', { attrs: { 'data-testid': 'agent-response' } });
+
+    // Host UI controls inside agent-response that MUST still be translated
+    const srOnlyH6 = makeEl('h6', { className: 'sr-only select-none m-0', text: 'Agent' });
+    const workedFor = makeEl('button', { attrs: { 'data-testid': 'worked-for-collapsible' }, text: 'Worked for 4m' });
+    const thinkingTrigger = makeEl('button', { attrs: { 'data-testid': 'thinking-collapsible-trigger' }, text: 'Thought for 12s' });
+    const stepPlanChip = makeEl('button', { attrs: { 'data-testid': 'step-plan-chip' }, text: '4/4 steps' });
+    const changedFilesCard = makeEl('div', { attrs: { 'data-testid': 'changed-files-card' } });
+    const reviewBtn = makeEl('button', { attrs: { 'data-testid': 'changed-files-card-review' }, text: 'Review' });
+    changedFilesCard.append(reviewBtn);
+
+    // Thinking summary prose (no planner-response-text)
+    const thinkingWrap = makeEl('div', { className: 'cursor-edit group relative text-secondary-foreground pl-2' });
+    const thinkingMd = makeEl('div', {
+      className: 'text-base leading-relaxed select-text flex flex-col [&_code:not(pre>code)]:bg-muted md-divider-spacing break-words gap-2',
+    });
+    const thinkingP = makeEl('p', { text: 'Quota' });
+    thinkingMd.append(thinkingP);
+    thinkingWrap.append(thinkingMd);
+
+    // Assistant Markdown prose ancestor chain from live v2.37.0 bug report:
+    // BLOCKQUOTE > LI > UL > LI > OL > DIV.text-base.leading-relaxed.select-text > DIV.px-2.py-1 > DIV > DIV[data-testid="agent-response"]
+    const outerWrap = makeEl('div');
+    const padWrap = makeEl('div', { className: 'px-2 py-1' });
+    const replyMd = makeEl('div', {
+      className: 'text-base leading-relaxed select-text flex flex-col [&_code:not(pre>code)]:bg-muted md-divider-spacing break-words gap-2',
+    });
+    const ol = makeEl('ol');
+    const li1 = makeEl('li');
+    const ul = makeEl('ul');
+    const li2 = makeEl('li');
+    const bq = makeEl('blockquote');
+    const bqQuota = makeEl('p', { text: 'Quota' });
+    const bqNow = makeEl('p', { text: 'now' });
+    const bqSettings = makeEl('p', { text: 'Settings' });
+    bq.append(bqQuota, bqNow, bqSettings);
+    li2.append(bq);
+    ul.append(li2);
+    li1.append(ul);
+    ol.append(li1);
+
+    // Interactive code block copy button inside Markdown prose should still translate,
+    // whereas inline file pill label wrapped in its own .select-text span stays protected.
+    const codeBlockCopyBtn = makeEl('button', { text: 'Copy code' });
+    const filePillBtn = makeEl('button', { className: 'inline-pill' });
+    const filePillSpan = makeEl('span', { className: 'inline-flex select-text', text: 'Settings' });
+    filePillBtn.append(filePillSpan);
+
+    replyMd.append(ol, codeBlockCopyBtn, filePillBtn);
+    padWrap.append(replyMd);
+    outerWrap.append(padWrap);
+
+    // Standalone v2.37.0 Markdown container outside agent-response (.md-divider-spacing)
+    const outsideMd = makeEl('div', { className: 'md-divider-spacing break-words' });
+    const outsideQuota = makeEl('p', { text: 'Quota' });
+    outsideMd.append(outsideQuota);
+
+    agentResp.append(srOnlyH6, workedFor, thinkingTrigger, thinkingWrap, stepPlanChip, changedFilesCard, outerWrap);
+    body.append(agentResp, outsideMd);
+
+    const tr = i18nCore.createDomTranslator((lang) => i18nLocales.resolveLocaleBundle(lang));
+    tr.setLanguage('zh-CN', doc);
+
+    // 1. Assistant Markdown prose & thinking prose MUST NOT be translated
+    assert.equal(bqQuota.textContent, 'Quota', 'Quota inside agent-response .select-text blockquote must stay untranslated');
+    assert.equal(bqNow.textContent, 'now', 'now inside agent-response .select-text blockquote must stay untranslated');
+    assert.equal(bqSettings.textContent, 'Settings', 'Settings inside agent-response .select-text blockquote must stay untranslated');
+    assert.equal(thinkingP.textContent, 'Quota', 'Thinking summary prose inside agent-response .select-text must stay untranslated');
+    assert.equal(filePillSpan.textContent, 'Settings', 'Inline file pill .select-text label must stay untranslated');
+    assert.equal(outsideQuota.textContent, 'Quota', '.md-divider-spacing Markdown prose outside agent-response must stay untranslated');
+
+    // 2. Interactive UI controls inside/sibling to agent-response MUST still be translated
+    assert.equal(srOnlyH6.textContent, '智能体', 'H6.sr-only inside agent-response must still be translated');
+    assert.equal(workedFor.textContent, '已运行 4分钟', 'worked-for-collapsible must still be translated');
+    assert.equal(thinkingTrigger.textContent, '思考了 12秒', 'thinking-collapsible-trigger must still be translated');
+    assert.equal(stepPlanChip.textContent, '4/4 步', 'step-plan-chip must still be translated');
+    assert.equal(reviewBtn.textContent, '审阅', 'changed-files-card-review must still be translated');
+    assert.equal(codeBlockCopyBtn.textContent, '复制代码', 'Interactive button inside .select-text code block must still be translated');
+
+    // 3. Streaming characterData & newly appended blockquote nodes inside .select-text remain protected
+    bqNow.childNodes[0].nodeValue = '5m';
+    const streamedP = makeEl('p');
+    streamedP.append(makeText('Quota'));
+    bq.append(streamedP);
+    emitMutation([
+      { type: 'characterData', target: bqNow.childNodes[0] },
+      { type: 'childList', target: bq, addedNodes: [streamedP] },
+    ]);
+    assert.equal(bqNow.textContent, '5m');
+    assert.equal(streamedP.textContent, 'Quota');
+
+    // 4. Revert back to English cleanly
+    tr.setLanguage('en', doc);
+    assert.equal(srOnlyH6.textContent, 'Agent');
+    assert.equal(workedFor.textContent, 'Worked for 4m');
+    assert.equal(thinkingTrigger.textContent, 'Thought for 12s');
+    assert.equal(stepPlanChip.textContent, '4/4 steps');
+    assert.equal(reviewBtn.textContent, 'Review');
+    assert.equal(codeBlockCopyBtn.textContent, 'Copy code');
+
+    tr.destroy();
+  } finally {
+    globalThis.NodeFilter = prevNF;
+    globalThis.MutationObserver = prevMO;
+  }
+});
+
+test('AGY v2.37.0 tool-group summary phrases and running step labels translate across all 4 locales without false positives', () => {
+  const { doc, body, makeEl, NodeFilter, MutationObserver } = createMiniDom();
+  const prevNF = globalThis.NodeFilter;
+  const prevMO = globalThis.MutationObserver;
+  globalThis.NodeFilter = NodeFilter;
+  globalThis.MutationObserver = MutationObserver;
+  try {
+    const cases = [
+      // Completed tool-group single & combined summaries (Q1c)
+      ['Explored file', '已探索文件', '已探索檔案', '探索咗檔案', 'ファイルを探索'],
+      ['Explored files', '已探索文件', '已探索檔案', '探索咗檔案', 'ファイルを探索'],
+      ['Explored artifact', '已探索产物', '已探索產物', '探索咗產物', 'アーティファクトを探索'],
+      ['Explored artifacts', '已探索产物', '已探索產物', '探索咗產物', 'アーティファクトを探索'],
+      ['Ran commands', '已运行命令', '已執行指令', '行咗指令', 'コマンドを実行'],
+      ['Edited files', '已编辑文件', '已編輯檔案', '改咗檔案', 'ファイルを編集'],
+      ['Edited artifacts', '已编辑产物', '已編輯產物', '改咗產物', 'アーティファクトを編集'],
+      ['Explored files, ran commands', '已探索文件，已运行命令', '已探索檔案，已執行指令', '探索咗檔案，行咗指令', 'ファイルを探索・コマンドを実行'],
+      ['Explored, ran command', '已探索，已运行命令', '已探索，已執行指令', '探索咗，行咗指令', '探索完了・コマンドを実行'],
+      ['Explored files, edited file', '已探索文件，已编辑文件', '已探索檔案，已編輯檔案', '探索咗檔案，改咗檔案', 'ファイルを探索・ファイルを編集'],
+      ['Ran commands, edited files', '已运行命令，已编辑文件', '已執行指令，已編輯檔案', '行咗指令，改咗檔案', 'コマンドを実行・ファイルを編集'],
+      [
+        'Explored files, ran commands, edited files',
+        '已探索文件，已运行命令，已编辑文件',
+        '已探索檔案，已執行指令，已編輯檔案',
+        '探索咗檔案，行咗指令，改咗檔案',
+        'ファイルを探索・コマンドを実行・ファイルを編集',
+      ],
+      [
+        'Explored artifacts, ran command, edited artifact',
+        '已探索产物，已运行命令，已编辑产物',
+        '已探索產物，已執行指令，已編輯產物',
+        '探索咗產物，行咗指令，改咗產物',
+        'アーティファクトを探索・コマンドを実行・アーティファクトを編集',
+      ],
+      // Running / live tool-group step labels (P1c / O1c / F1c / L1c / V1c)
+      ['Exploring', '探索中', '探索中', '探索緊', '探索中'],
+      ['Editing files', '正在编辑文件', '正在編輯檔案', '改緊檔案', 'ファイルを編集中'],
+      ['Running npm test', '正在运行 npm test', '正在執行 npm test', '行緊 npm test', 'npm test を実行中'],
+      ['Running build.mjs', '正在运行 build.mjs', '正在執行 build.mjs', '行緊 build.mjs', 'build.mjs を実行中'],
+      ['Running unit tests...', '正在运行 unit tests...', '正在執行 unit tests...', '行緊 unit tests...', 'unit tests... を実行中'],
+      ['Running for 12s', '已运行 12秒', '已執行 12秒', '行咗 12秒', '12秒 実行中'],
+      ['Running “Daily Digest” now', '正在立即运行“Daily Digest”', '正在立即執行「Daily Digest」', '即刻行緊「Daily Digest」', '「Daily Digest」を今すぐ実行中'],
+      ['Editing src/i18n-locales.js', '正在编辑 src/i18n-locales.js', '正在編輯 src/i18n-locales.js', '改緊 src/i18n-locales.js', 'src/i18n-locales.js を編集中'],
+      ['Reading package.json', '正在读取 package.json', '正在讀取 package.json', '讀緊 package.json', 'package.json を読み込み中'],
+      ['Reading page', '正在读取页面', '正在讀取頁面', '讀緊頁面', 'ページを読み込み中'],
+      ['Listing src', '正在列出 src', '正在列出 src', '列緊 src', 'src を一覧取得中'],
+      ['Searching quotaRetry', '正在搜索 quotaRetry', '正在搜尋 quotaRetry', '搵緊 quotaRetry', 'quotaRetry を検索中'],
+      ['Searching older messages', '正在搜索更早消息', '正在搜尋較早訊息', '搵緊舊啲訊息', '以前のメッセージを検索中'],
+      ['Searching as Alice', '正以 Alice 身份搜索', '正以 Alice 身分搜尋', '用緊 Alice 身份搵', 'Alice として検索中'],
+      ['Worked for 14s · 3 tools', '已运行 14秒 · 3 tools', '已執行 14秒 · 3 tools', '做咗 14秒 · 3 tools', '14秒 作業 · 3 tools'],
+      ['Thinking (8s)…', '思考中（8秒）…', '思考中（8秒）…', '諗緊（8秒）…', '思考中（8秒）…'],
+      ['Thinking for 5s…', '已思考 5秒…', '已思考 5秒…', '諗緊 5秒…', '5秒 思考中…'],
+      ['Compacting · 1m 20s', '正在压缩对话 · 1分钟20秒', '正在壓縮對話 · 1分鐘20秒', '壓縮緊對話 · 1分鐘20秒', '会話を圧縮中 · 1分20秒'],
+      ['Model unavailable, retrying in 5s (attempt 2/5)', '模型暂不可用，5秒后重试（第 2/5 次）', '模型暫時無法使用，5秒後重試（第 2/5 次）', '模型暫時用唔到，5秒後重試（第 2/5 次）', 'モデル利用不可、5秒後に再試行（2/5回目）'],
+      ['Model unavailable, retrying in 3s', '模型暂不可用，3秒后重试', '模型暫時無法使用，3秒後重試', '模型暫時用唔到，3秒後重試', 'モデル利用不可、3秒後に再試行'],
+      ['Model unavailable, retrying (attempt 1/3)', '模型暂不可用，正在重试（第 1/3 次）', '模型暫時無法使用，正在重試（第 1/3 次）', '模型暫時用唔到，重試緊（第 1/3 次）', 'モデル利用不可、再試行中（1/3回目）'],
+      ['Model unavailable, retrying', '模型暂不可用，正在重试', '模型暫時無法使用，正在重試', '模型暫時用唔到，重試緊', 'モデル利用不可、再試行中'],
+      ['Waiting for your approval', '等待你的批准', '等待您的核准', '等你批核', '承認待ち'],
+      ['Waiting for 2 timers', '等待 2 个计时器', '等待 2 個計時器', '等緊 2 個計時器', '2 件のタイマーを待機中'],
+      ['Waiting for command completion (up to 30 seconds)', '等待命令完成（最多 30 秒）', '等待指令完成（最多 30 秒）', '等緊指令行完（最多 30 秒）', 'コマンドの完了を待機中（最大 30 秒）'],
+      // Non-tool static UI phrases must hit exact dict rather than generic Running rule
+      ['Running (Dev only)', '运行中（仅开发模式）', '執行中（僅開發模式）', '行緊（只限開發模式）', '実行中（開発のみ）'],
+      [
+        'Running processes are killed. This cannot be undone.',
+        '正在运行的进程将被终止，此操作无法撤销。',
+        '執行中的處理程序將被終止，此操作無法復原。',
+        '行緊嘅進程會被停掉，唔可以復原。',
+        '実行中のプロセスは強制終了されます。この操作は元に戻せません。',
+      ],
+    ];
+
+    // Also verify prose sentences ending in period do NOT match generic verb rules
+    const guardedProse = [
+      'Running the server requires Node 22. Please upgrade first.',
+      'Reading this guide takes five minutes.',
+    ];
+
+    const nodes = cases.map(([en]) => {
+      const btn = makeEl('button', {
+        attrs: { 'data-testid': 'tool-group-collapsible', 'aria-label': en, title: en },
+      });
+      const span = makeEl('span', { className: 'shimmer-text-content', text: en });
+      btn.append(span);
+      body.append(btn);
+      return { btn, span, en };
+    });
+    const proseNodes = guardedProse.map((en) => {
+      const p = makeEl('div', { text: en });
+      body.append(p);
+      return { p, en };
+    });
+
+    const tr = i18nCore.createDomTranslator((lang) => i18nLocales.resolveLocaleBundle(lang));
+    const langs = [
+      ['zh-CN', 1],
+      ['zh-TW', 2],
+      ['yue', 3],
+      ['ja', 4],
+    ];
+
+    for (const [lang, col] of langs) {
+      tr.setLanguage(lang, doc);
+      for (let i = 0; i < cases.length; i += 1) {
+        const expected = cases[i][col];
+        assert.equal(nodes[i].span.textContent, expected, `[${lang}] text mismatch for "${cases[i][0]}"`);
+        assert.equal(nodes[i].btn.getAttribute('aria-label'), expected, `[${lang}] aria-label mismatch for "${cases[i][0]}"`);
+        assert.equal(nodes[i].btn.getAttribute('title'), expected, `[${lang}] title mismatch for "${cases[i][0]}"`);
+      }
+      for (const item of proseNodes) {
+        assert.equal(item.p.textContent, item.en, `[${lang}] sentence ending with period must not match generic verb rule: "${item.en}"`);
+      }
+    }
+
+    // Revert cleanly back to English
+    tr.setLanguage('en', doc);
+    for (const n of nodes) {
+      assert.equal(n.span.textContent, n.en);
+      assert.equal(n.btn.getAttribute('aria-label'), n.en);
+      assert.equal(n.btn.getAttribute('title'), n.en);
+    }
+
+    tr.destroy();
+  } finally {
+    globalThis.NodeFilter = prevNF;
+    globalThis.MutationObserver = prevMO;
   }
 });

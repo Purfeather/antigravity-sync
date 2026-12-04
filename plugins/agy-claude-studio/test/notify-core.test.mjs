@@ -541,3 +541,12 @@ test('ServerChan fullMarkdown sends full Markdown up to ~28KB with title<=32, sh
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('notifyCore dataDir helpers reject non-string truthy inputs with TypeError', () => {
+  for (const invalid of [{}, { toString: () => 'evil' }, 123, true, ['x']]) {
+    assert.throws(() => notifyCore.resolveNotifyDataDir({}, invalid), TypeError);
+    assert.throws(() => notifyCore.getNotifyConfigPath(invalid), TypeError);
+    assert.throws(() => notifyCore.getNotifyStatePath(invalid), TypeError);
+  }
+  assert.equal(fs.existsSync(path.resolve('[object Object]')), false);
+});

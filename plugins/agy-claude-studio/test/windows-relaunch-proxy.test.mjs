@@ -279,5 +279,9 @@ test('triggerDesktopHostRelaunch writes UTF-8 BOM ps1 with sanitized proxy env a
     );
     assert.ok(failedSyncPs1Path);
     assert.equal(fs.existsSync(failedSyncPs1Path), false, 'temp ps1 must be deleted on sync dispatch failure');
+
+    // 4. Randomized UUID filename prevents predictable collisions across relaunch calls.
+    assert.match(path.basename(failedSyncPs1Path), new RegExp(`^agy-cs-relaunch-${process.pid}-[0-9a-f-]{36}\\.ps1$`));
+    assert.notEqual(failedSyncPs1Path, failedAsyncPs1Path);
   });
 });

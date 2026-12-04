@@ -1,7 +1,7 @@
 // Shared lifecycle, safe logging, and orphan-prevention helpers for Claude Studio (agy-claude-studio).
 // Zero external dependencies (Node >= 22).
 const fs = require('fs');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const os = require('os');
 const path = require('path');
 const { execFile, execFileSync, spawn } = require('child_process');
@@ -1766,9 +1766,10 @@ async function triggerDesktopHostRelaunch({
     );
     const resolvedTempDir = String(tempDir || env?.TEMP || env?.TMP || os.tmpdir()).trim();
     mkdirFn(resolvedTempDir, { recursive: true });
-    const relaunchPs1Path = path.join(resolvedTempDir, `agy-cs-relaunch-${process.pid}.ps1`);
+    const relaunchPs1Path = path.join(resolvedTempDir, `agy-cs-relaunch-${process.pid}-${randomUUID()}.ps1`);
     // UTF-8 BOM lets Windows PowerShell 5.1 handle non-ASCII install paths reliably.
-    writeFileFn(relaunchPs1Path, `\uFEFF${innerScript}\r\n`, 'utf8');
+    const writeOpts = writeFileFn === fs.writeFileSync ? { encoding: 'utf8', flag: 'wx' } : 'utf8';
+    writeFileFn(relaunchPs1Path, `\uFEFF${innerScript}\r\n`, writeOpts);
 
     const runner = execFileFn || runLauncherExecFile;
     try {

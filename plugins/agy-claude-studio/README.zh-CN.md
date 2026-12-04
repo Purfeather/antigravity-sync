@@ -249,7 +249,7 @@ curl -fsSL https://raw.githubusercontent.com/eosglyph/agy-claude-studio/main/ins
 </details>
 
 <details>
-<summary><b>本地构建 Windows 原生安装器 / 伴随启动包</b></summary>
+<summary><b>本地构建 Windows 原生安装器与通用插件包</b></summary>
 
 - **构建 Windows 原生插件安装器与通用插件包**：
   ```bash
@@ -257,13 +257,6 @@ curl -fsSL https://raw.githubusercontent.com/eosglyph/agy-claude-studio/main/ins
   # 或同时生成跨平台 plugin.zip
   node scripts/build-installer.mjs --plugin-zip dist/Claude-Studio-plugin.zip
   ```
-
-- **Windows 伴随启动包（含 Gemini × Clawd 定制图标）**：
-  ```powershell
-  npm run build:release
-  powershell -NoProfile -ExecutionPolicy Bypass -File .\companion\setup-companion.ps1
-  ```
-  若本机已启用原生插件，伴随启动脚本会自动退让，仅负责以 `--remote-debugging-port=0` 和定制图标启动 Antigravity。
 
 </details>
 
@@ -392,7 +385,6 @@ Antigravity 从 `2.33.0` 起默认不再开启 CDP 端口。请彻底退出 Anti
 ```bash
 npm test                 # 运行全部单元测试（Node.js >= 22，零依赖）
 npm run build:installer  # 构建 Windows 单文件安装器
-npm run build:release    # 打包 Windows 伴随启动发布包
 ```
 
 <details>
@@ -419,11 +411,11 @@ agy-claude-studio/
 ├── locales/                                    # 按需语言包离线词典
 ├── i18n-compat.json                            # 第三方搭档插件免打扰翻译保护名单
 ├── install.sh                                  # macOS / Linux 一键安装与卸载脚本（plugin.zip + SHA256 校验）
-├── installer/ & companion/                     # Windows (C#) 安装器与伴随脚本
+├── installer/                                  # Windows (C#) 原生插件安装器源码
 ├── scripts/                                    # Stop Hook、更新日志抓取、Windows 助手与构建脚本
 │   ├── notify-stop.mjs / fetch-agy-changelog.mjs # Stop Hook 入口与 Antigravity 更新日志抓取与翻译
 │   ├── WindowsFileAction.cs                    # Windows 原生资源管理器文件选中定位与路径动作
-│   └── build-*.mjs                             # Windows 安装器、通用插件包、语言包与发布包构建脚本
+│   └── build-*.mjs                             # Windows 安装器、通用插件包与语言包构建脚本
 ├── test/                                       # node:test 自动化测试套件
 └── assets/                                     # 图标、横幅与实景展示图
 ```

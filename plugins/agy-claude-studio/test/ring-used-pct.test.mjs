@@ -13,18 +13,20 @@ const cdp = require(path.join(ROOT, 'src', 'cdp.js'));
 const usageCore = require(path.join(ROOT, 'src', 'usage-core.js'));
 const i18nLocales = require(path.join(ROOT, 'src', 'i18n-locales.js'));
 
-test('config schema accepts 4 ringMode values and hudTopBarMode remaining/used with safe defaults', () => {
-  assert.equal(cdp.DEFAULT_CONFIG.ringMode, 'context');
+test('config schema accepts 3 ringMode values (quota/quota-used/off), migrates legacy context modes, and validates hudTopBarMode', () => {
+  assert.equal(cdp.DEFAULT_CONFIG.ringMode, 'quota');
   assert.equal(cdp.DEFAULT_CONFIG.hudTopBarMode, 'remaining');
-  assert.deepEqual(cdp.CONFIG_VALIDATORS.ringMode, ['context', 'context-used', 'quota', 'quota-used']);
+  assert.deepEqual(cdp.CONFIG_VALIDATORS.ringMode, ['quota', 'quota-used', 'off']);
   assert.deepEqual(cdp.CONFIG_VALIDATORS.hudTopBarMode, ['remaining', 'used']);
 
-  for (const mode of ['context', 'context-used', 'quota', 'quota-used']) {
+  for (const mode of ['quota', 'quota-used', 'off']) {
     assert.equal(cdp.validateConfigSetting('ringMode', mode), true);
     assert.equal(cdp.sanitizeConfig({ ringMode: mode }).ringMode, mode);
   }
+  assert.equal(cdp.sanitizeConfig({ ringMode: 'context' }).ringMode, 'quota');
+  assert.equal(cdp.sanitizeConfig({ ringMode: 'context-used' }).ringMode, 'quota-used');
   assert.equal(cdp.validateConfigSetting('ringMode', 'bad-mode'), false);
-  assert.equal(cdp.sanitizeConfig({ ringMode: 'bad-mode' }).ringMode, 'context');
+  assert.equal(cdp.sanitizeConfig({ ringMode: 'bad-mode' }).ringMode, 'quota');
 
   for (const mode of ['remaining', 'used']) {
     assert.equal(cdp.validateConfigSetting('hudTopBarMode', mode), true);
@@ -444,7 +446,7 @@ test('ui-runtime renders ringMode (context/context-used/quota/quota-used), hudTo
   sandbox.globalThis = sandbox;
 
   try {
-    // 1. Default: ringMode='context', hudTopBarMode='remaining', hudRimProgress=true
+    // 1. Default: ringMode='quota', hudTopBarMode='remaining', hudRimProgress=true -> passively reads host quota cache (0 RPCs)
     const res = vm.runInNewContext(
       cdp.buildInjectExpression({
         ...cdp.DEFAULT_CONFIG,
@@ -452,7 +454,7 @@ test('ui-runtime renders ringMode (context/context-used/quota/quota-used), hudTo
         mascot: 'off',
         usageStatsEnabled: true,
         inlineStats: true,
-        ringMode: 'context',
+        ringMode: 'quota',
         hudTopBar: true,
         hudTopBarMode: 'remaining',
         hudRimProgress: true,
@@ -463,48 +465,24 @@ test('ui-runtime renders ringMode (context/context-used/quota/quota-used), hudTo
     await new Promise((r) => setTimeout(r, 90));
 
     const ringBtn = footer.querySelector('.ag-cs-context-ring');
+    const inlineBtn = footer.querySelector('.ag-cs-inline-stats');
     const topBar = card.querySelector('.ag-cs-hud-top-bar');
     const rimFill = card.querySelector('.ag-cs-hud-rim-fill');
     assert.ok(ringBtn, 'Expected bottom-right ring');
+    assert.ok(inlineBtn, 'Expected inline stats chip');
     assert.ok(topBar, 'Expected top context bar');
     assert.ok(rimFill, 'Expected rim progress fill');
 
-    assert.equal(ringBtn.getAttribute('data-ring-mode'), 'context');
+    assert.equal(quotaCalls, 0, 'quota ringMode must read host quota cache passively without auto RPC');
+    assert.equal(ringBtn.getAttribute('data-ring-mode'), 'quota');
     assert.equal(ringBtn.getAttribute('data-ring-display'), 'remaining');
-    assert.equal(ringBtn.querySelector('span')?.textContent, '93%');
+    assert.equal(ringBtn.querySelector('span')?.textContent, '80%');
     const remTxt = topBar.querySelector('.ag-cs-hud-rem')?.textContent?.trim();
     assert.equal(remTxt, '剩余 93% (475.8K / 512.0K)');
     assert.ok(topBar.textContent.includes('已用 36.2K'));
     assert.equal(rimFill.style.width, '7.1%');
 
-    // 2. Switch to ringMode='context-used' & hudTopBarMode='used'
-    sandbox.window.__agClaudeStudio.refreshConfig({
-      ...cdp.DEFAULT_CONFIG,
-      language: 'zh-CN',
-      mascot: 'off',
-      usageStatsEnabled: true,
-      inlineStats: true,
-      ringMode: 'context-used',
-      hudTopBar: true,
-      hudTopBarMode: 'used',
-      hudRimProgress: true,
-    });
-    await new Promise((r) => setTimeout(r, 90));
-
-    assert.equal(ringBtn.getAttribute('data-ring-mode'), 'context');
-    assert.equal(ringBtn.getAttribute('data-ring-display'), 'used');
-    assert.equal(ringBtn.querySelector('span')?.textContent, '7%');
-    assert.equal(ringBtn.querySelector('.ag-cs-ring-fill')?.getAttribute('stroke'), '#257de0');
-    assert.equal(ringBtn.querySelector('.ag-cs-ring-fill')?.getAttribute('stroke-opacity'), '1');
-    assert.ok(ringBtn.getAttribute('title').startsWith('已用 36.2K / 512.0K (7.1%)'), `Unexpected title: ${ringBtn.getAttribute('title')}`);
-    assert.equal(topBar.querySelector('.ag-cs-hud-rem')?.textContent?.trim(), '已用 7% (36.2K / 512.0K)');
-    assert.ok(topBar.textContent.includes('剩余 475.8K'));
-    // Rim progress MUST remain 7.1% (used), NOT inverted to 92.9%!
-    assert.equal(rimFill.style.width, '7.1%');
-
-    // Clicking context-used ring still opens 'breakdown' tab (verify after quota-used fetch test so cache starts cold)
-    // 3. Switch to ringMode='quota-used' -> triggers quota poll on cold cache, displays 20% used, opens 'quotas' tab on click
-    assert.equal(quotaCalls, 0, 'context/context-used without hudBottomBar should not have polled quota yet');
+    // 2. Switch to ringMode='quota-used' & hudTopBarMode='used' -> displays 20% used, opens 'quotas' tab on ring click
     sandbox.window.__agClaudeStudio.refreshConfig({
       ...cdp.DEFAULT_CONFIG,
       language: 'zh-CN',
@@ -516,38 +494,32 @@ test('ui-runtime renders ringMode (context/context-used/quota/quota-used), hudTo
       hudTopBarMode: 'used',
       hudRimProgress: true,
     });
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 90));
 
-    assert.ok(quotaCalls >= 1, 'quota-used ringMode must trigger quota fetch');
+    assert.equal(quotaCalls, 0, 'quota-used ringMode must read host quota cache passively without auto RPC');
     assert.equal(ringBtn.getAttribute('data-ring-mode'), 'quota');
     assert.equal(ringBtn.getAttribute('data-ring-display'), 'used');
     assert.equal(ringBtn.querySelector('span')?.textContent, '20%');
+    assert.equal(ringBtn.querySelector('.ag-cs-ring-fill')?.getAttribute('stroke'), '#257de0');
+    assert.equal(ringBtn.querySelector('.ag-cs-ring-fill')?.getAttribute('stroke-opacity'), '1');
     assert.ok(ringBtn.getAttribute('title').includes('配额已用 20.0% (剩余 80.0%)'), `Unexpected title: ${ringBtn.getAttribute('title')}`);
+    assert.equal(topBar.querySelector('.ag-cs-hud-rem')?.textContent?.trim(), '已用 7% (36.2K / 512.0K)');
+    assert.ok(topBar.textContent.includes('剩余 475.8K'));
+    // Rim progress MUST remain 7.1% (used), NOT inverted to 92.9%!
+    assert.equal(rimFill.style.width, '7.1%');
 
     ringBtn.dispatch('click');
     let pop = body.querySelector('.ag-cs-ctx-popover');
     assert.equal(pop?.querySelector('.is-active')?.getAttribute('data-ctx-tab'), 'quotas');
     pop?.querySelector('.ag-cs-ctx-close')?.dispatch('click');
 
-    // 4. Switch back to context-used and verify clicking opens 'breakdown' tab
-    sandbox.window.__agClaudeStudio.refreshConfig({
-      ...cdp.DEFAULT_CONFIG,
-      language: 'zh-CN',
-      mascot: 'off',
-      usageStatsEnabled: true,
-      inlineStats: true,
-      ringMode: 'context-used',
-      hudTopBar: true,
-      hudTopBarMode: 'used',
-      hudRimProgress: true,
-    });
-    await new Promise((r) => setTimeout(r, 80));
-    ringBtn.dispatch('click');
+    // 3. Clicking inline stats opens 'breakdown' tab
+    inlineBtn.dispatch('click');
     pop = body.querySelector('.ag-cs-ctx-popover');
     assert.equal(pop?.querySelector('.is-active')?.getAttribute('data-ctx-tab'), 'breakdown');
     pop?.querySelector('.ag-cs-ctx-close')?.dispatch('click');
 
-    // 5. Switch to ringMode='quota' -> displays 80% remaining
+    // 4. Switch back to ringMode='quota' & hudTopBarMode='remaining' -> displays 80% remaining
     sandbox.window.__agClaudeStudio.refreshConfig({
       ...cdp.DEFAULT_CONFIG,
       language: 'zh-CN',
@@ -592,8 +564,8 @@ test('Studio settings UI exposes 4-option ringMode and hudTopBarMode sub-option 
     assert.ok(items, `Missing TEXTS.${lang}.items`);
     assert.deepEqual(
       Array.from(items.ringMode[2], ([v]) => v),
-      ['context', 'context-used', 'quota', 'quota-used'],
-      `${lang} ringMode must offer all 4 options`,
+      ['quota', 'quota-used', 'off'],
+      `${lang} ringMode must offer quota, quota-used, and off options`,
     );
     assert.deepEqual(
       Array.from(items.hudTopBarMode[2], ([v]) => v),
@@ -608,11 +580,18 @@ test('Studio settings UI exposes 4-option ringMode and hudTopBarMode sub-option 
   assert.ok(topBarIdx >= 0);
   assert.equal(telemetry.keys[topBarIdx + 1], 'hudTopBarMode', 'hudTopBarMode must sit immediately beneath hudTopBar');
   assert.equal(api.HUD_CHILD_KEYS.has('hudTopBarMode'), true);
-  assert.equal(api.SUB_ROW_KEYS.has('hudTopBarMode'), true);
+  assert.equal(api.SUB_ROW_KEYS.has('hudTopBarMode'), false, 'hudTopBarMode must use flat full-width Claude style like ringMode (no indented left border)');
+  assert.equal(html.includes('.row.is-sub-row'), false, 'indented .row.is-sub-row styling must be removed');
 
   assert.equal(api.isRowDimmed('hudTopBarMode', { usageStatsEnabled: true, hudTopBar: true }), false);
   assert.equal(api.isRowDimmed('hudTopBarMode', { usageStatsEnabled: true, hudTopBar: false }), true);
   assert.equal(api.isRowDimmed('hudTopBarMode', { usageStatsEnabled: false, hudTopBar: true }), true);
   assert.equal(api.isRowDimmed('ringMode', { usageStatsEnabled: true, inlineStats: true }), false);
   assert.equal(api.isRowDimmed('ringMode', { usageStatsEnabled: true, inlineStats: false }), true);
+  assert.equal(api.isRowDimmed('compactPreset', { compactEnhance: true }), false);
+  assert.equal(api.isRowDimmed('compactPreset', { compactEnhance: false }), true);
+  assert.equal(api.isRowDimmed('thoughtAutoExpand', { thoughtTranslate: false, thoughtAutoTranslate: false }), true);
+  assert.equal(api.isRowDimmed('thoughtAutoExpand', { thoughtTranslate: true, thoughtAutoTranslate: false }), true);
+  assert.equal(api.isRowDimmed('thoughtAutoExpand', { thoughtTranslate: false, thoughtAutoTranslate: true }), true);
+  assert.equal(api.isRowDimmed('thoughtAutoExpand', { thoughtTranslate: true, thoughtAutoTranslate: true }), false);
 });

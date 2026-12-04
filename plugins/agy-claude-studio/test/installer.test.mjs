@@ -340,10 +340,17 @@ test('unified artifact naming, native plugin payload, and version parity stay co
     pluginZip: 'Claude-Studio-v2.1.0-plugin.zip',
   });
   assert.equal(createManifest('v2.1.0').version, '2.1.0');
+  assert.deepEqual(getArtifactNames('v2.3.2-beta.1'), {
+    version: '2.3.2-beta.1',
+    windowsInstaller: 'Claude-Studio-v2.3.2-beta.1-Windows-x64.exe',
+    pluginZip: 'Claude-Studio-v2.3.2-beta.1-plugin.zip',
+  });
+  assert.equal(createManifest('v2.3.2-beta.1').version, '2.3.2-beta.1');
 
   const payload = collectPluginPayloadFiles(pkg.version);
   const names = new Set(payload.entries.map((e) => e.name));
   assert.ok(names.has('plugin.json'));
+  assert.ok(names.has('src/ai-translate-core.js'));
   assert.ok(names.has('mcp_config.json'));
   assert.ok(names.has('hooks.json'));
   assert.ok(names.has('sidecars/studio/main.mjs'));
@@ -365,6 +372,9 @@ test('unified artifact naming, native plugin payload, and version parity stay co
   assert.equal(names.has('locales/yue.json'), false, 'On-demand yue pack must not be bundled into plugin release');
   assert.equal(names.has('locales/ja.json'), false, 'On-demand ja pack must not be bundled into plugin release');
   assert.ok(names.has('assets/agy-gemini-clawd.ico'));
+  assert.equal(names.has('assets/agy-gemini-clawd.png'), false, 'Large source PNG must not be bundled into plugin release');
+  assert.equal(payload.icon.source, path.join(ROOT_DIR, 'assets', 'agy-gemini-clawd.ico'));
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'companion')), false, 'Obsolete companion/ directory must not exist');
   assert.ok(names.has('manifest.json'));
   assert.equal(names.has('agy-claude-studio-watcher.exe'), false, 'Native plugin payload must not bundle standalone watcher exe');
 });
@@ -406,7 +416,8 @@ test('Windows C# sources define native plugin installer contract and stay strict
   assert.ok(csSetup.includes('AGYClaudeStudioStop_'));
   assert.ok(csSetup.includes('AGYClaudeStyleStop_'));
   assert.ok(csSetup.includes('WatcherPidStatus.Owned'));
-  assert.ok(csSetup.includes('-LiteralPath'));
+  assert.equal(csSetup.includes('-EncodedCommand'), false);
+  assert.ok(csSetup.includes('new ProcessStartInfo("cmd.exe"'));
   assert.ok(csSetup.includes('SetHostPluginEnabled'));
 
   const csFiles = listCsFiles(path.join(ROOT_DIR, 'installer'));
@@ -517,7 +528,12 @@ test(
       const buildRes = buildInstaller({ outputPath: installerExe });
       assert.ok(fs.existsSync(installerExe));
       assert.ok(buildRes.sizeBytes > 150 * 1024);
-      assert.ok(buildRes.iconSource.endsWith('agy-gemini-clawd.ico'), 'Installer uses Gemini x Clawd icon');
+      assert.equal(
+        buildRes.iconSource,
+        path.join(ROOT_DIR, 'assets', 'agy-gemini-clawd.ico'),
+        'Installer uses Gemini x Clawd icon from assets/'
+      );
+      assert.equal(fs.existsSync(path.join(ROOT_DIR, 'companion')), false, 'Obsolete companion/ directory must not exist');
 
       // 1) --status reports legacy installs and not yet installed
       await runExe(

@@ -245,6 +245,7 @@ test('i18n-core skips PDF subtree mutations before enumerating addedNodes and na
 });
 
 test('style.css eliminates document-wide expensive :has() rules, universal * scrollbar, aux-pane-split :has(), isolates crab animation, and preserves PDF viewport hidden scrollbar', () => {
+  const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
   assert.equal(/html\[data-ag-cs-style\]\[data-ag-cs-gemini-loader="on"\]\s*:has\(/.test(css), false, 'no universal *:has() for gemini loader');
   assert.equal(/html\[data-ag-cs-style\]:has\(\[data-testid="conversation-view"\] \.ag-cs-crab\)/.test(css), false, 'no root html:has(... .ag-cs-crab)');
   assert.equal(/:has\(~\s*\*/.test(css), false, 'no general-sibling universal :has(~ * ...) rules');
@@ -252,10 +253,16 @@ test('style.css eliminates document-wide expensive :has() rules, universal * scr
   assert.equal(/\[data-testid="aux-pane-split"\][^\n{]*:has\(/.test(css), false, 'no :has() on [data-testid="aux-pane-split"] wrapping fileView/PDF');
   assert.equal(/\.agy-sheet:has\(\.agy-home\)/.test(css), false, 'no .agy-sheet:has(.agy-home) walking up from PDF subtree');
   assert.equal(/div:has\(>\s*input\[data-testid="(?:history-search-input|customizations-search)"\]\)/.test(css), false, 'no div:has(> input[...]) triggering Blink :has() invalidation on all PDF divs even with glass=off');
+  assert.equal(/html\[data-ag-cs-style\][^{]*:has\(>\s*body/.test(cssNoComments), false, 'no root html:has(> body...) selectors');
+  assert.equal(/\[role="menuitem"\]:has\(/.test(cssNoComments), false, 'no [role="menuitem"]:has(...) selectors');
+  assert.equal(/\.agy-composer-footer:has\(>\s*\.ag-cs-(?:periodic-trigger(?:\[aria-expanded="true"\])?\)|inline-stats)/.test(cssNoComments), false, 'no G4/G5 .agy-composer-footer:has(> .ag-cs-...) selectors');
+  assert.equal(/button:has\(svg\s*\+\s*span\s*\+\s*svg\)/.test(cssNoComments), false, 'no button:has(svg + span + svg) selector');
+  assert.match(cssNoComments, /html\[data-ag-cs-style\]\[data-ag-cs-glass="off"\][^}]*\.ag-cs-script-chat-card/);
+  assert.match(cssNoComments, /html\[data-ag-cs-style\]\[data-ag-cs-glass="on"\]\s+\.ag-cs-script-chat-card\s*\{[^}]*backdrop-filter:/);
   assert.ok(css.includes('[data-ag-cs-glass-search="1"]'), 'uses JS-tagged glass search host instead of div:has()');
   assert.ok(css.includes('html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .agy-sheet[data-ag-cs-home-sheet="1"]'), 'scopes home sheet styling strictly to the sheet hosting .agy-home');
-  assert.ok(css.includes('html[data-ag-cs-style] .pdf-viewport,'), 'preserves .pdf-viewport scrollbar-width: none');
-  assert.ok(css.includes('html[data-ag-cs-style] .pdf-viewport::-webkit-scrollbar,'), 'preserves .pdf-viewport hidden webkit scrollbar');
+  assert.ok(css.includes('html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .pdf-viewport,'), 'preserves .pdf-viewport scrollbar-width: none');
+  assert.ok(css.includes('html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .pdf-viewport::-webkit-scrollbar,'), 'preserves .pdf-viewport hidden webkit scrollbar');
   assert.match(css, /\.ag-cs-crab-sprite\s*\{[^}]*contain:\s*strict;/);
   assert.match(css, /\.ag-cs-crab-strip\s*\{[^}]*will-change:\s*transform;/);
 });

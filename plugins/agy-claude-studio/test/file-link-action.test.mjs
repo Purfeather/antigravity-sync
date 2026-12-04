@@ -208,10 +208,11 @@ test('Windows explorer.exe /select fast reveal validates local paths, handles sp
 test('turning off file actions cancels pending timers and ignores late replies after re-enable', () => {
   const { api, context, body } = makeMenuContext();
   const cleared = [];
-  Object.assign(context, { clearTimeout: t => cleared.push(t), runtimeInitConfig: {}, loadSettings: c => c,
+  Object.assign(context, { clearTimeout: t => cleared.push(t), lifecycleStarted: true, hydrateToolbarPluginIcons() {},
     applyRootAttrs() {}, refreshOpenEffortPopover() {}, refreshOpenPeriodicSelector() {}, runSync() {}, scheduleSync() {} });
   const methods = runtime.slice(runtime.indexOf('    onFileLinkActionResult(result)'), runtime.indexOf('    openPeriodicSelector(triggerBtn', runtime.indexOf('    onFileLinkActionResult(result)')));
-  const controller = vm.runInContext('({' + methods + '})', context);
+  const refresh = runtime.slice(runtime.indexOf('  function refresh(next) {'), runtime.indexOf('  function destroy() {', runtime.indexOf('  function refresh(next) {')));
+  const controller = vm.runInContext(refresh + '\n({' + methods + 'refreshConfig: refresh})', context);
   let request;
   context.window.__binding = p => { request = JSON.parse(p); };
   const event = contextEvent({ href: 'file:///home/user/notes.md' });

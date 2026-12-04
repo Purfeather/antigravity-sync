@@ -323,11 +323,11 @@ test('inject expression mounts and REMOVE_EXPRESSION cleanly tears down on simul
 
     // Queued message container before composer shell gets raised by 46px when Clawd crab is active
     assert.equal(queuedWrap.getAttribute('data-ag-cs-queued'), '1');
-    assert.equal(queuedWrap.style.getPropertyValue('margin-bottom'), '46px');
+    assert.equal(queuedWrap.style.getPropertyValue('margin-bottom'), '');
 
     const injectedCss = head.querySelector('#ag-claude-studio-css')?.textContent || '';
     assert.ok(injectedCss.includes('width: 264px'));
-    assert.ok(injectedCss.includes('margin-bottom: 46px !important'));
+    assert.match(injectedCss, /html\[data-ag-cs-style="1"\] \[data-ag-cs-queued="1"\],\s*html\[data-ag-cs-style="1"\] \[data-ag-cs-takeover="1"\]\s*\{\s*margin-bottom: 46px !important/);
     assert.ok(injectedCss.includes('z-index: 12 !important'));
     assert.ok(injectedCss.includes('[data-effort-theme="light"]'));
 
@@ -1165,19 +1165,21 @@ test('bottom-right context ring navigates directly to quotas or breakdown tab ba
   sandbox.globalThis = sandbox;
 
   try {
-    vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, usageStatsEnabled: true, ringMode: 'context' }), sandbox);
+    vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, usageStatsEnabled: true, ringMode: 'quota' }), sandbox);
     await new Promise((r) => setTimeout(r, 80));
 
+    const inlineBtn = footer.querySelector('.ag-cs-inline-stats');
     const ringBtn = footer.querySelector('.ag-cs-context-ring');
-    assert.ok(ringBtn, 'Expected bottom-right context ring widget');
+    assert.ok(inlineBtn, 'Expected inline stats widget');
+    assert.ok(ringBtn, 'Expected bottom-right quota ring widget');
 
-    ringBtn.dispatch('click');
+    inlineBtn.dispatch('click');
     let pop = body.querySelector('.ag-cs-ctx-popover');
     assert.equal(pop?.querySelector('.is-active')?.getAttribute('data-ctx-tab'), 'breakdown');
     pop?.querySelector('.ag-cs-ctx-close')?.dispatch('click');
 
     doc.hidden = true;
-    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, usageStatsEnabled: true, ringMode: 'quota' });
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, usageStatsEnabled: true, ringMode: 'quota-used' });
     await new Promise((r) => setTimeout(r, 80));
     doc.hidden = false;
 
@@ -1737,12 +1739,14 @@ test('Q&A takeover card, side-question panel, and running tasks clear Clawd masc
   sandbox.globalThis = sandbox;
 
   try {
+    takeoverWrap.style.setProperty('margin-bottom', '17px');
+    queuedWrap.style.setProperty('margin-bottom', '8px');
     const res = vm.runInNewContext(cdp.buildInjectExpression(cdp.DEFAULT_CONFIG), sandbox);
     assert.equal(res.status, 'ok');
 
     // 1. Q&A takeover card alone: wrapper raised by 46px with data-ag-cs-takeover="1"
     assert.equal(takeoverWrap.getAttribute('data-ag-cs-takeover'), '1');
-    assert.equal(takeoverWrap.style.getPropertyValue('margin-bottom'), '46px');
+    assert.equal(takeoverWrap.style.getPropertyValue('margin-bottom'), '17px');
     assert.equal(queuedWrap.hasAttribute('data-ag-cs-queued'), false);
     assert.equal(runningWrap.hasAttribute('data-ag-cs-queued'), false);
 
@@ -1751,9 +1755,9 @@ test('Q&A takeover card, side-question panel, and running tasks clear Clawd masc
     queuedWrap.appendChild(queuedItem);
     sandbox.window.__agClaudeStudio.refreshConfig(cdp.DEFAULT_CONFIG);
     assert.equal(queuedWrap.getAttribute('data-ag-cs-queued'), '1');
-    assert.equal(queuedWrap.style.getPropertyValue('margin-bottom'), '46px');
+    assert.equal(queuedWrap.style.getPropertyValue('margin-bottom'), '8px');
     assert.equal(takeoverWrap.hasAttribute('data-ag-cs-takeover'), false);
-    assert.equal(takeoverWrap.style.getPropertyValue('margin-bottom'), '');
+    assert.equal(takeoverWrap.style.getPropertyValue('margin-bottom'), '17px');
 
     // 3. When queued clears and side-question-panel sits below takeoverWrap, side-question-panel takes clearance
     queuedItem.remove();
@@ -1761,14 +1765,14 @@ test('Q&A takeover card, side-question panel, and running tasks clear Clawd masc
     rtcWrap.insertBefore(sideQ, contentsWrap);
     sandbox.window.__agClaudeStudio.refreshConfig(cdp.DEFAULT_CONFIG);
     assert.equal(sideQ.getAttribute('data-ag-cs-takeover'), '1');
-    assert.equal(sideQ.style.getPropertyValue('margin-bottom'), '46px');
+    assert.equal(sideQ.style.getPropertyValue('margin-bottom'), '');
     assert.equal(takeoverWrap.hasAttribute('data-ag-cs-takeover'), false);
 
     // 4. When running-items-panel expands (grid-rows-[1fr]), its wrapper takes the 46px clearance
     runningPanel.className = 'grid grid-rows-[1fr]';
     sandbox.window.__agClaudeStudio.refreshConfig(cdp.DEFAULT_CONFIG);
     assert.equal(runningWrap.getAttribute('data-ag-cs-queued'), '1');
-    assert.equal(runningWrap.style.getPropertyValue('margin-bottom'), '46px');
+    assert.equal(runningWrap.style.getPropertyValue('margin-bottom'), '');
     assert.equal(sideQ.hasAttribute('data-ag-cs-takeover'), false);
     assert.equal(takeoverWrap.hasAttribute('data-ag-cs-takeover'), false);
 
@@ -1777,16 +1781,16 @@ test('Q&A takeover card, side-question panel, and running tasks clear Clawd masc
     sideQ.remove();
     sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, mascot: 'off' });
     assert.equal(takeoverWrap.hasAttribute('data-ag-cs-takeover'), false);
-    assert.equal(takeoverWrap.style.getPropertyValue('margin-bottom'), '');
+    assert.equal(takeoverWrap.style.getPropertyValue('margin-bottom'), '17px');
     assert.equal(runningWrap.hasAttribute('data-ag-cs-queued'), false);
 
     // 6. Re-enable crab, verify takeover clearance returns, then verify REMOVE_EXPRESSION tears down cleanly
     sandbox.window.__agClaudeStudio.refreshConfig(cdp.DEFAULT_CONFIG);
     assert.equal(takeoverWrap.getAttribute('data-ag-cs-takeover'), '1');
-    assert.equal(takeoverWrap.style.getPropertyValue('margin-bottom'), '46px');
+    assert.equal(takeoverWrap.style.getPropertyValue('margin-bottom'), '17px');
     vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
     assert.equal(takeoverWrap.hasAttribute('data-ag-cs-takeover'), false);
-    assert.equal(takeoverWrap.style.getPropertyValue('margin-bottom'), '');
+    assert.equal(takeoverWrap.style.getPropertyValue('margin-bottom'), '17px');
 
     const injectedCss = cdp.buildInjectExpression(cdp.DEFAULT_CONFIG);
     assert.ok(injectedCss.includes('interaction-takeover-card'));
@@ -2157,7 +2161,8 @@ test('syncTurnBadges mounts exactly one #T badge on the final agent-response of 
     'style.css unlocks conversation row height to auto for two-line project badges'
   );
   assert.ok(
-    css.includes('[data-testid="conversation-row-sidebar"]:has([data-project-glyph])') &&
+    (css.includes('[data-testid="conversation-row-sidebar"]:has([data-project-glyph])') ||
+      css.includes('[data-testid="conversation-row-sidebar"][data-ag-cs-has-glyph="1"]')) &&
       css.includes('min-height: 46px !important;'),
     'style.css expands rows with project badges'
   );
@@ -3348,6 +3353,7 @@ test('remote (cloud) conversation populates Token HUD, top bar, turn badges, and
   };
 
   let getCascadeCalls = 0;
+  let quotaCalls = 0;
   const rootStore = {
     getState: () => ({
       conversation: { convoState: { type: 'active', cascadeId } },
@@ -3358,6 +3364,19 @@ test('remote (cloud) conversation populates Token HUD, top bar, turn badges, and
             stepCount: 0,
             status: 1,
             lastModifiedTime: { seconds: '1795181631' },
+          },
+        },
+      },
+      modelQuotaApi: {
+        queries: {
+          all: {
+            status: 'fulfilled',
+            endpointName: 'getModelQuota',
+            fulfilledTimeStamp: 1795181631000,
+            data: {
+              groups: [{ name: 'Gemini', buckets: [{ window: '5h', disabled: false, remainingPct: 72 }] }],
+              isInitialized: true,
+            },
           },
         },
       },
@@ -3381,6 +3400,7 @@ test('remote (cloud) conversation populates Token HUD, top bar, turn badges, and
             throw new Error('ConnectError: [unimplemented] unimplemented: cloudproxy: GetConversation: unimplemented');
           },
           async retrieveUserQuotaSummary() {
+            quotaCalls++;
             return {
               groups: [{ name: 'Gemini', buckets: [{ window: '5h', disabled: false, remainingPct: 72 }] }],
             };
@@ -3457,6 +3477,7 @@ test('remote (cloud) conversation populates Token HUD, top bar, turn badges, and
 
     // Must not call unimplemented getCascadeTrajectory for cloud: true summary
     assert.equal(getCascadeCalls, 0);
+    assert.equal(quotaCalls, 0, 'Passive host modelQuotaApi cache must render 72% with zero auto quota RPCs');
     assert.equal(providerListeners.size, 1, 'Expected live subscription to cloud agentStateProvider.onDidChange');
 
     // Now cloud stream delivers steps with step-level modelUsage & empty generatorMetadata stubs
@@ -3549,6 +3570,7 @@ test('remote (cloud) conversation populates Token HUD, top bar, turn badges, and
     assert.ok(pop.innerHTML.includes('Gemini 4 Hydrogen (High)'));
 
     assert.equal(getCascadeCalls, 0);
+    assert.equal(quotaCalls, 0, 'Passive host modelQuotaApi cache must render 72% with zero auto quota RPCs');
 
     // Teardown must dispose agentStateProvider listener cleanly
     vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
@@ -3800,7 +3822,7 @@ test('fallback to createAgentStateProviderForConvo when getCascadeTrajectory thr
   }
 });
 
-test('hudBottomBar triggers quota fetch in context mode, low-context triggers /compact warning on target composer, copy reports telemetry, and 3-way loadSettings preserves local edits', async () => {
+test('hudBottomBar reads passive host quota cache in context mode without auto RPC, low-context triggers /compact warning on target composer, copy reports telemetry, and 3-way loadSettings preserves local edits', async () => {
   const timers = new Set();
   const makeEl = (tag, opts = {}) => {
     const attrs = new Map(Object.entries(opts.attrs || {}));
@@ -3983,14 +4005,29 @@ test('hudBottomBar triggers quota fetch in context mode, low-context triggers /c
   const fakeRootStore = {
     getState: () => ({
       trajectorySummaries: { [cascadeId]: { summary: { stepCount: 2, status: 1 } } },
-      userStatus: {
-        cascadeModelConfigData: {
-          clientModelGroups: [
-            {
-              groupName: 'Claude Sonnet',
-              buckets: [{ id: 'b5h', window: '5h', remainingFraction: 0.65, resetTime: new Date(Date.now() + 3600000).toISOString() }],
+      modelQuotaApi: {
+        queries: {
+          all: {
+            status: 'fulfilled',
+            endpointName: 'getModelQuota',
+            fulfilledTimeStamp: Date.now() - 2000,
+            data: {
+              groups: [
+                {
+                  displayName: 'Claude Sonnet',
+                  buckets: [
+                    {
+                      bucketId: 'b5h',
+                      window: '5h',
+                      remaining: { case: 'remainingFraction', value: 0.65 },
+                      resetTime: new Date(Date.now() + 3600000).toISOString(),
+                    },
+                  ],
+                },
+              ],
+              isInitialized: true,
             },
-          ],
+          },
         },
       },
     }),
@@ -4069,19 +4106,21 @@ test('hudBottomBar triggers quota fetch in context mode, low-context triggers /c
     assert.equal(res.status, 'ok');
     await new Promise((r) => setTimeout(r, 120));
 
-    // 1. hudBottomBar must trigger quota fetch even when ringMode is 'context'
-    assert.ok(quotaCalls >= 1, 'Expected hudBottomBar to trigger quota fetch in context mode');
+    // 1. hudBottomBar must read passive host modelQuotaApi cache without auto quota RPC
+    assert.equal(quotaCalls, 0, 'Expected hudBottomBar to read passive host cache with zero auto quota RPCs');
     const botBar = card.querySelector('.ag-cs-hud-bottom-bar');
     assert.ok(botBar && botBar.innerHTML.includes('65%'), `Expected bottom HUD bar to render 65% quota, got ${botBar?.innerHTML}`);
 
-    // 2. Low context (12% remaining <= 20%) flags ring, top bar & /compact button
+    // 2. Low context (12% remaining <= 20%) flags top bar & /compact button (quota ring stays clean for 65% quota)
+    const inlineBtn = footer.querySelector('.ag-cs-inline-stats');
     const ringBtn = footer.querySelector('.ag-cs-context-ring');
     const topBar = card.querySelector('.ag-cs-hud-top-bar');
-    assert.equal(ringBtn?.getAttribute('data-ctx-low'), 'warn');
+    assert.ok(ringBtn);
+    assert.equal(ringBtn?.getAttribute('data-ctx-low'), null);
     assert.equal(topBar?.getAttribute('data-ctx-low'), 'warn');
 
-    // 3. Popover shows low-ctx banner & working Copy button
-    ringBtn.dispatch('click');
+    // 3. Breakdown popover shows low-ctx banner & working Copy button
+    inlineBtn.dispatch('click');
     await new Promise((r) => setTimeout(r, 40));
     const pop = body.querySelector('.ag-cs-ctx-popover');
     assert.ok(pop);
@@ -4843,6 +4882,27 @@ test('periodic selector sparkle trigger mounts left of model selector, switches 
     memoizedProps: {
       selectedModel: options[0],
       modelOptions: options,
+      modelSorts: [
+        {
+          name: 'Recommended',
+          groups: [
+            {
+              groupName: '',
+              options: [
+                ...options,
+                {
+                  label: 'Gemini 4 Carbon (High)',
+                  value: 1427,
+                  disabled: true,
+                  tagTitle: 'AI Ultra',
+                  tagDescription: 'Available on AI Ultra',
+                  modelId: 'gemini-4-carbon-high',
+                },
+              ],
+            },
+          ],
+        },
+      ],
       setSelectedModel(opt) { selectedCalls.push(opt); },
     },
     return: null,
@@ -4893,11 +4953,9 @@ test('periodic selector sparkle trigger mounts left of model selector, switches 
     const res = vm.runInNewContext(cdp.buildInjectExpression(cdp.DEFAULT_CONFIG), sandbox);
     assert.equal(res.status, 'ok');
 
-    const trigger = footer.querySelector('.ag-cs-periodic-trigger');
-    assert.ok(trigger, 'Gemini sparkle trigger button mounted in footer');
-    assert.equal(trigger.getAttribute('data-ag-no-i18n'), '');
+    assert.equal(footer.querySelector('.ag-cs-periodic-trigger'), null, 'no duplicate sparkle trigger mounted alongside native model icon');
 
-    trigger.dispatch('click');
+    sandbox.window.__agClaudeStudio.openPeriodicSelector(null, modelBtn);
     assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, true);
     const drawer = body.querySelector('.ag-cs-ps-drawer');
     assert.ok(drawer, 'Periodic Table drawer opened');
@@ -4908,6 +4966,19 @@ test('periodic selector sparkle trigger mounts left of model selector, switches 
     const lockedBadge = drawer.querySelector('.ag-cs-ps-badge.is-locked');
     assert.ok(lockedBadge, 'subscription-locked badge rendered for Carbon');
     assert.ok(lockedBadge.textContent.includes('当前订阅暂不可用'));
+    assert.ok(lockedBadge.textContent.includes('AI Ultra'), 'v2.37.0 plan-locked tagTitle from modelSorts surfaced in preview badge');
+
+    // Switch to All list tab: v2.37.0 plan-locked Carbon appears under locked section and is strictly non-selectable
+    const allTab = drawer.querySelector('[data-ps-tab="all"]');
+    assert.ok(allTab, 'All models tab present');
+    allTab.dispatch('click');
+    const lockedCard = drawer.querySelector('[data-ps-locked="1"]');
+    assert.ok(lockedCard, 'Plan-locked model rendered with data-ps-locked="1" in list view');
+    assert.equal(lockedCard.getAttribute('aria-disabled'), 'true');
+    lockedCard.dispatch('click');
+    assert.equal(selectedCalls.length, 0, 'Clicking a plan-locked model card must never call setSelectedModel');
+    const periodicTab = drawer.querySelector('[data-ps-tab="periodic"]');
+    if (periodicTab) periodicTab.dispatch('click');
 
     const syncBtn = drawer.querySelector('.ag-cs-ps-sync-btn');
     assert.ok(syncBtn, 'AI Studio sync button present in header');
@@ -4915,7 +4986,7 @@ test('periodic selector sparkle trigger mounts left of model selector, switches 
     assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, false);
     assert.ok(editor.textContent.includes('aistudio.google.com'), 'composer populated with AI Studio sync prompt');
 
-    trigger.dispatch('click');
+    sandbox.window.__agClaudeStudio.openPeriodicSelector(null, modelBtn);
     assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, true);
     const drawer2 = body.querySelector('.ag-cs-ps-drawer');
     const neonTile = drawer2.querySelector('[data-ps-symbol="Ne"]');
@@ -4938,7 +5009,7 @@ test('periodic selector sparkle trigger mounts left of model selector, switches 
     assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, false);
 
     // Clicking an already-pinned element a second time commits preferred variant directly
-    trigger.dispatch('click');
+    sandbox.window.__agClaudeStudio.openPeriodicSelector(null, modelBtn);
     const drawer3 = body.querySelector('.ag-cs-ps-drawer');
     const neonTile2 = drawer3.querySelector('[data-ps-symbol="Ne"]');
     neonTile2.dispatch('click');
@@ -4946,6 +5017,84 @@ test('periodic selector sparkle trigger mounts left of model selector, switches 
     neonTile2.dispatch('click');
     assert.equal(selectedCalls.length, 2);
     assert.equal(selectedCalls[1].modelId, 'gemini-4-neon-high');
+    assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, false);
+
+    // P1 regression: mid-session model lock/removal must not resurrect stale card on tab switch/search or commit stale option
+    const findSelectableFamilyCard = (rootEl, familyId) =>
+      rootEl.querySelectorAll(`[data-ps-family="${familyId}"]`).find((el) => el.getAttribute('data-ps-locked') !== '1') || null;
+    const findLockedFamilyCard = (rootEl, familyId) =>
+      rootEl.querySelectorAll(`[data-ps-family="${familyId}"]`).find((el) => el.getAttribute('data-ps-locked') === '1') || null;
+
+    sandbox.window.__agClaudeStudio.openPeriodicSelector(null, modelBtn);
+    const drawer4 = body.querySelector('.ag-cs-ps-drawer');
+    const allTab4 = drawer4.querySelector('[data-ps-tab="all"]');
+    allTab4.dispatch('click');
+    const staleOpusCard = findSelectableFamilyCard(drawer4, 'claude-opus-5-5');
+    assert.ok(staleOpusCard, 'Claude Opus 5.5 starts selectable before host locks it');
+
+    // Host updates Fiber props mid-session: removes Claude Opus 5.5 from modelOptions & marks it locked in modelSorts,
+    // and replaces Gemini 4 Argon with a fresh live object instance.
+    const liveArgonFresh = { label: 'Gemini 4 Argon (High)', value: 1417, disabled: false, modelId: 'gemini-4-argon-high', _liveMarker: 'fresh' };
+    const updatedEnabled = [options[0], options[1], options[2], liveArgonFresh];
+    const newlyLockedOpus = {
+      label: 'Claude Opus 5.5 (High)',
+      value: 1402,
+      disabled: true,
+      tagTitle: 'AI Ultra',
+      tagDescription: 'Available on AI Ultra',
+      modelId: 'claude-opus-5-5-high',
+    };
+    modelBtn.__reactFiber$test.memoizedProps = {
+      ...modelBtn.__reactFiber$test.memoizedProps,
+      modelOptions: updatedEnabled,
+      modelSorts: [
+        {
+          name: 'Recommended',
+          groups: [{ groupName: '', options: [...updatedEnabled, newlyLockedOpus] }],
+        },
+      ],
+    };
+
+    // Clicking the already-rendered stale Opus card must refuse to commit and refresh drawer content immediately
+    staleOpusCard.dispatch('click');
+    assert.equal(selectedCalls.length, 2, 'Clicking stale option after mid-session lock must not call setSelectedModel');
+    assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, true, 'Drawer stays open after rejecting stale option');
+    assert.ok(
+      findLockedFamilyCard(drawer4, 'claude-opus-5-5'),
+      'Drawer refreshed to show Claude Opus 5.5 as plan-locked'
+    );
+
+    // Switching tabs & typing search must read live Fiber props and never resurrect stale selectable Opus card
+    const claudeTab4 = drawer4.querySelector('[data-ps-tab="claude"]');
+    if (claudeTab4) claudeTab4.dispatch('click');
+    assert.equal(
+      findSelectableFamilyCard(drawer4, 'claude-opus-5-5'),
+      null,
+      'Tab switch must never resurrect stale selectable Claude Opus 5.5 card'
+    );
+    const searchInput4 = drawer4.querySelector('.ag-cs-ps-search');
+    assert.ok(searchInput4, 'Search input present');
+    searchInput4.value = 'opus';
+    searchInput4.dispatch('input');
+    assert.equal(
+      findSelectableFamilyCard(drawer4, 'claude-opus-5-5'),
+      null,
+      'Search input must never resurrect stale selectable Claude Opus 5.5 card'
+    );
+    assert.ok(
+      findLockedFamilyCard(drawer4, 'claude-opus-5-5'),
+      'Search shows live locked Claude Opus 5.5 card'
+    );
+
+    // Selecting live Argon passes the fresh live option object instance to setSelectedModel
+    allTab4.dispatch('click');
+    searchInput4.value = 'argon';
+    searchInput4.dispatch('input');
+    const argonCard = findSelectableFamilyCard(drawer4, 'gemini-4-argon');
+    assert.ok(argonCard, 'Live Gemini 4 Argon card rendered');
+    argonCard.dispatch('click');
+    assert.equal(selectedCalls.length, 3);
+    assert.equal(selectedCalls[2], liveArgonFresh, 'commitPeriodicModelOption must pass live option object to setSelectedModel');
     assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, false);
 
     vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
@@ -5196,20 +5345,15 @@ test('stale async fetchActiveConvo response is discarded when reused composer ca
   }
 });
 
-test('model selector partitions sparkle+name from effort pill, suppresses native menu when periodicSelector is on, supports bypass, and cleans up', () => {
+test('model selector partitions name from effort pill without duplicate sparkle, suppresses native menu when periodicSelector is on, supports bypass, and cleans up', () => {
   const fs = require('node:fs');
   const css = fs.readFileSync(require.resolve('../src/style.css'), 'utf8');
   assert.ok(css.includes('[data-testid="model-selector-trigger"]::before'), 'style.css uses ::before background split for model name');
   assert.ok(css.includes('--ag-cs-effort-cut'), 'style.css clips ::before via --ag-cs-effort-cut');
-  assert.ok(css.includes('margin-right: -4px !important'), 'style.css offsets 4px flex gap between sparkle and model name');
-  assert.ok(css.includes('border-radius: 6px 0 0 6px !important'), 'style.css overrides host rounded-full pill radius on sparkle trigger');
+  assert.equal(css.includes('.ag-cs-periodic-trigger'), false, 'style.css omits retired .ag-cs-periodic-trigger rules');
   assert.ok(
     !/:has\([^)]*:has\(/.test(css),
     'style.css must never nest :has() inside :has() (invalid in CSS Selectors Level 4)'
-  );
-  assert.ok(
-    css.includes('.agy-composer-footer:has([data-testid="model-selector-trigger"]:not(:disabled):not([aria-disabled="true"]):hover):not(:has([data-testid="model-selector-trigger"] [data-ag-cs-effort]:hover))'),
-    'style.css uses flat non-nested :has():not(:has()) for synchronized sparkle + model name hover'
   );
   assert.ok(
     css.includes('[data-testid="model-selector-trigger"]:not(:disabled):not([aria-disabled="true"]):hover:not(:has([data-ag-cs-effort]:hover))::before'),
@@ -5499,35 +5643,33 @@ test('model selector partitions sparkle+name from effort pill, suppresses native
     assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, false, 'clicking effort badge must not open periodic selector');
     assert.equal(sandbox.window.__agClaudeStudio.getState().hasEffortPopover, true, 'clicking effort badge opens effort popover');
 
-    // 3b. When effortSlider: false and periodicSelector: true, model trigger (including effort span) passes through to native menu, while sparkle button opens periodic selector
+    // 3b. When effortSlider: false and periodicSelector: true, clicking model trigger (including effort span) opens periodic selector directly (no duplicate sparkle button)
     sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, effortSlider: false, periodicSelector: true });
+    assert.equal(footer.querySelector('.ag-cs-periodic-trigger'), null, 'no duplicate sparkle trigger injected');
     effortSpan.dispatchEvent({ type: 'click', button: 0 });
-    assert.equal(nativeMenuOpens, 1, 'effortSlider: false must pass model trigger click through to native menu');
-    assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, false, 'effortSlider: false must not open periodic selector from native model trigger');
-    const sparkleAfterOff = footer.querySelector('.ag-cs-periodic-trigger');
-    assert.ok(sparkleAfterOff, 'sparkle trigger remains available when periodicSelector is true');
-    sparkleAfterOff.dispatchEvent({ type: 'click', button: 0 });
-    assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, true, 'sparkle trigger still opens periodic selector when effortSlider is false');
+    assert.equal(nativeMenuOpens, 0, 'periodicSelector: true still opens periodic selector directly when effortSlider is false');
+    assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, true, 'clicking model trigger opens periodic selector when effortSlider is false');
     for (const fn of [...(docCaptureListeners.get('keydown') || [])]) {
       fn({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
     }
+    assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, false);
 
     // 4. Programmatic bypass reaches native model menu without opening periodic selector
     sandbox.window.__agClaudeStudio.withNativeModelMenuBypass(modelBtn, () => {
       modelBtn.dispatchEvent({ type: 'click', button: 0 });
     });
-    assert.equal(nativeMenuOpens, 2, 'programmatic bypass reaches native model button click handler');
+    assert.equal(nativeMenuOpens, 1, 'programmatic bypass reaches native model button click handler');
     assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, false);
 
-    // 5. Disabling periodicSelector removes sparkle trigger and restores native menu, while keeping effort badge independent
+    // 5. Disabling periodicSelector restores native menu, while keeping effort badge independent
     sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, effortSlider: true, periodicSelector: false });
-    assert.equal(footer.querySelector('.ag-cs-periodic-trigger'), null, 'sparkle trigger removed when periodicSelector is false');
+    assert.equal(footer.querySelector('.ag-cs-periodic-trigger'), null, 'no sparkle trigger when periodicSelector is false');
     labelWrap.dispatchEvent({ type: 'click', button: 0 });
-    assert.equal(nativeMenuOpens, 3, 'native model menu works normally when periodicSelector is false');
+    assert.equal(nativeMenuOpens, 2, 'native model menu works normally when periodicSelector is false');
     assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, false);
 
     effortSpan.dispatchEvent({ type: 'click', button: 0 });
-    assert.equal(nativeMenuOpens, 3, 'effort badge remains independent when periodicSelector is false');
+    assert.equal(nativeMenuOpens, 2, 'effort badge remains independent when periodicSelector is false');
     assert.equal(sandbox.window.__agClaudeStudio.getState().hasEffortPopover, true);
 
     // 6. Model without effort badge clears data-ag-cs-has-effort and --ag-cs-effort-cut
@@ -5549,14 +5691,11 @@ test('model selector partitions sparkle+name from effort pill, suppresses native
   }
 });
 
-test('inline model trigger tags data-ag-cs-inline-model-wrap without *:has(), opens periodic on ArrowDown/ArrowUp, and passes through modifiers/IME', () => {
+test('inline model trigger avoids *:has() and duplicate sparkle, opens periodic on ArrowDown/ArrowUp, and passes through modifiers/IME', () => {
   const fs = require('node:fs');
   const css = fs.readFileSync(require.resolve('../src/style.css'), 'utf8');
   assert.equal(/\*:has\(>\s*\.no-focus-agent-input/.test(css), false, 'style.css must not use *:has(> .no-focus-agent-input ...)');
-  assert.ok(
-    css.includes('[data-ag-cs-inline-model-wrap="1"]:has(> .no-focus-agent-input'),
-    'style.css scopes inline hover selector to [data-ag-cs-inline-model-wrap="1"]'
-  );
+  assert.equal(css.includes('.ag-cs-periodic-trigger'), false, 'style.css must not retain retired .ag-cs-periodic-trigger rules');
 
   const timers = new Set();
   const docCaptureListeners = new Map();
@@ -5770,7 +5909,8 @@ test('inline model trigger tags data-ag-cs-inline-model-wrap without *:has(), op
   try {
     const injectRes = vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, periodicSelector: true }), sandbox);
     assert.equal(injectRes.status, 'ok', JSON.stringify(injectRes));
-    assert.equal(inlineParent.getAttribute('data-ag-cs-inline-model-wrap'), '1', 'inline parent is tagged for scoped :has() hover');
+    assert.equal(inlineParent.querySelector('.ag-cs-periodic-trigger'), null, 'no duplicate sparkle button mounted in inline mode');
+    assert.equal(inlineParent.hasAttribute('data-ag-cs-inline-model-wrap'), false, 'inline parent does not need retired wrap attr');
 
     // ArrowDown and ArrowUp open periodic selector idempotently, and repeat: true never toggles it closed
     for (const key of ['ArrowDown', 'ArrowUp']) {
@@ -5818,11 +5958,11 @@ test('composerRestyle=false and effortSliderStyle=off preserve native footer, gl
 
   // Native footer flex rules are strictly gated on mounted inline stats / context ring and allow shrinking
   assert.ok(
-    css.includes('html[data-ag-cs-composer="off"] .agy-composer-footer:has(> .ag-cs-inline-stats, > .ag-cs-context-ring) > div:nth-child(1)'),
+    css.includes('html[data-ag-cs-composer="off"] .agy-composer-footer[data-ag-cs-has-hud-widgets="1"] > div:nth-child(1)'),
     'composer="off" footer div:nth-child(1) rule must only apply when stats or ring are mounted'
   );
   assert.ok(
-    css.includes('html[data-ag-cs-composer="off"] .agy-composer-footer:has(> .ag-cs-inline-stats, > .ag-cs-context-ring) > div:nth-child(2)'),
+    css.includes('html[data-ag-cs-composer="off"] .agy-composer-footer[data-ag-cs-has-hud-widgets="1"] > div:nth-child(2)'),
     'composer="off" footer div:nth-child(2) rule must only apply when stats or ring are mounted'
   );
   assert.equal(
@@ -6070,8 +6210,10 @@ test('composerRestyle=false and effortSliderStyle=off preserve native footer, gl
     );
     assert.equal(html.getAttribute('data-ag-cs-effort-slider'), 'on');
     assert.equal(html.getAttribute('data-ag-cs-periodic'), 'off');
+    assert.equal(html.getAttribute('data-ag-cs-host-theme'), 'light');
     assert.equal(effortSpan.getAttribute('data-ag-cs-effort'), 'high');
     assert.equal(modelBtn.getAttribute('data-ag-cs-has-effort'), '1');
+    assert.equal(footer.getAttribute('data-ag-cs-has-hud-widgets'), '1', 'footer is tagged with data-ag-cs-has-hud-widgets when inlineStats is enabled');
 
     sandbox.window.__agClaudeStudio.openEffortPopover(effortSpan, modelBtn);
     assert.ok(body.querySelector('.ag-cs-effort-popover'), 'Effort popover opens when effortSliderStyle is chatgpt');
@@ -6108,9 +6250,30 @@ test('composerRestyle=false and effortSliderStyle=off preserve native footer, gl
     sandbox.window.__agClaudeStudio.openEffortPopover(effortSpan, modelBtn);
     assert.equal(body.querySelector('.ag-cs-effort-popover'), null, 'Direct openEffortPopover is no-op when off');
 
+    // Toggling inlineStats off removes data-ag-cs-has-hud-widgets, and re-enabling restores it before REMOVE_EXPRESSION cleans up
+    sandbox.window.__agClaudeStudio.refreshConfig({
+      ...cdp.DEFAULT_CONFIG,
+      composerRestyle: false,
+      periodicSelector: false,
+      effortSliderStyle: 'off',
+      inlineStats: false,
+    });
+    assert.equal(footer.hasAttribute('data-ag-cs-has-hud-widgets'), false, 'Removes data-ag-cs-has-hud-widgets when inlineStats is false');
+
+    sandbox.window.__agClaudeStudio.refreshConfig({
+      ...cdp.DEFAULT_CONFIG,
+      composerRestyle: false,
+      periodicSelector: false,
+      effortSliderStyle: 'off',
+      inlineStats: true,
+    });
+    assert.equal(footer.getAttribute('data-ag-cs-has-hud-widgets'), '1', 'Restores data-ag-cs-has-hud-widgets when inlineStats is re-enabled');
+
     vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
     assert.equal(html.hasAttribute('data-ag-cs-effort-slider'), false);
     assert.equal(html.hasAttribute('data-ag-cs-periodic'), false);
+    assert.equal(html.hasAttribute('data-ag-cs-host-theme'), false);
+    assert.equal(footer.hasAttribute('data-ag-cs-has-hud-widgets'), false);
   } finally {
     for (const id of timers) clearTimeout(id);
   }
@@ -6478,21 +6641,24 @@ test('effort hot-switch to off cancels pending rAF and leaves zero fake text/ARI
       assert.equal(modelBtn.getAttribute('aria-label'), 'GPT-5.3-Codex Medium', `${styleMode} -> off keeps native aria-label untouched`);
     }
 
-    // 4. periodicSelector: true + effortSliderStyle: 'off' passes mouse & keyboard on native trigger through, while sparkle opens periodic
+    // 4. periodicSelector: true + effortSliderStyle: 'off' opens periodic directly on model trigger (no duplicate sparkle button); periodicSelector: false passes mouse & keyboard through to native menu
+    assert.equal(footer.querySelector('.ag-cs-periodic-trigger'), null, 'no duplicate sparkle trigger mounted');
     const prevClicks = nativeMenuClicks;
     const prevKeys = nativeKeydowns;
     modelBtn.dispatchEvent({ type: 'click', button: 0 });
-    assert.equal(nativeMenuClicks, prevClicks + 1, 'native model trigger click passes through when effortSliderStyle is off');
+    assert.equal(nativeMenuClicks, prevClicks, 'periodicSelector: true intercepts model trigger click even when effortSliderStyle is off');
+    assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, true, 'model trigger click opens periodic selector when effortSliderStyle is off');
+    docCaptureListeners.get('keydown').forEach((fn) => fn({ key: 'Escape', preventDefault() {}, stopPropagation() {} }));
+    assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, false);
+
+    sandbox.window.__agClaudeStudio.refreshConfig({ ...cdp.DEFAULT_CONFIG, periodicSelector: false, effortSliderStyle: 'off', mascot: false });
+    modelBtn.dispatchEvent({ type: 'click', button: 0 });
+    assert.equal(nativeMenuClicks, prevClicks + 1, 'native model trigger click passes through when periodicSelector is false');
     for (const key of ['Enter', ' ', 'ArrowDown', 'ArrowUp']) {
       modelBtn.dispatchEvent({ type: 'keydown', key });
     }
-    assert.equal(nativeKeydowns, prevKeys + 4, 'native model trigger keyboard events pass through when effortSliderStyle is off');
-    assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, false, 'native trigger must not open periodic selector when effortSliderStyle is off');
-
-    const sparkle = footer.querySelector('.ag-cs-periodic-trigger');
-    assert.ok(sparkle, 'sparkle trigger exists');
-    sparkle.dispatchEvent({ type: 'click', button: 0 });
-    assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, true, 'sparkle trigger opens periodic selector when effortSliderStyle is off');
+    assert.equal(nativeKeydowns, prevKeys + 4, 'native model trigger keyboard events pass through when periodicSelector is false');
+    assert.equal(sandbox.window.__agClaudeStudio.getState().hasPeriodicSelector, false, 'native trigger must not open periodic selector when periodicSelector is false');
   } finally {
     for (const id of timers) clearTimeout(id);
   }
