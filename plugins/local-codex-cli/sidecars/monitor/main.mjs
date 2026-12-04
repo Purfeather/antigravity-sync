@@ -17,7 +17,6 @@ import {
   scanCodexSessions,
   summarizeWorkState,
 } from '../../lib/work-status.mjs';
-import { startDockInjector } from './dock_injector.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const HTML_PATH = join(__dirname, 'index.html');
@@ -159,7 +158,7 @@ export function createMonitorService(deps = {}) {
   return { getStatus, consumeResetCredit };
 }
 
-export function registerMonitorRoutes(app, ResponseCtor, service, dock = null) {
+export function registerMonitorRoutes(app, ResponseCtor, service) {
   app.page('/', () => {
     const html = readFileSync(HTML_PATH, 'utf8');
     return new ResponseCtor(html, {
@@ -194,18 +193,6 @@ export function registerMonitorRoutes(app, ResponseCtor, service, dock = null) {
         creditId: data?.creditId || null,
         idempotencyKey: data?.idempotencyKey || null,
       });
-    },
-    'POST'
-  );
-
-  app.api(
-    '/api/dock/toggle',
-    async (data) => {
-      if (!dock || typeof dock.toggleDock !== 'function') {
-        return { ok: false, error: '右侧栏停靠注入器未运行（需要宿主开启调试端口）' };
-      }
-      const desired = typeof data?.open === 'boolean' ? data.open : undefined;
-      return dock.toggleDock(desired);
     },
     'POST'
   );
@@ -291,11 +278,6 @@ async function startStandalone(port = 43219) {
           res.end(JSON.stringify(out));
           return;
         }
-        if (req.method === 'POST' && url.pathname === '/api/dock/toggle') {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, unsupported: true, error: '独立预览模式不支持主窗口停靠' }));
-          return;
-        }
         if (req.method === 'POST' && url.pathname === '/api/reset-credit/consume') {
           res.writeHead(403, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, outcome: 'standaloneReadOnly', message: '独立预览模式不支持兑换重置卡，请在 Antigravity 侧边栏中使用。' }));
@@ -326,8 +308,7 @@ async function startSidecar() {
   const { SidecarApp, Response } = await loadSidecarSdk();
   const app = new SidecarApp();
   const service = createMonitorService();
-  const dock = startDockInjector(service);
-  registerMonitorRoutes(app, Response, service, dock);
+  registerMonitorRoutes(app, Response, service);
 
   let closing = false;
   let stopWatchdog = () => {};
@@ -335,11 +316,6 @@ async function startSidecar() {
     if (closing) return;
     closing = true;
     stopWatchdog();
-    try {
-      await dock.stop();
-    } catch {
-      // ignore
-    }
     try {
       await app.close();
     } catch {
