@@ -1,0 +1,7 @@
+{
+  "name": "aigc-skills-pack",
+  "displayName": "AIGC 创作技能包",
+  "version": "1.0.0",
+  "description": "打包管理 6 个 AIGC 提示词与画布技能（MiniMax H3、Seedance 分镜、摄影参数控制、LibTV CLI 与画布布局）。默认关闭以节约上下文，需要创作时可在插件页一键开启。",
+  "disabled": true
+}
