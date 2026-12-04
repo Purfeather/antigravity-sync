@@ -1,5 +1,5 @@
 {
-    "command":  "C:\\Users\\Administrator\\.agent-reach-tools\\node\\node.exe",
+    "command": "node",
     "args":  [
                  "main.mjs"
              ],
