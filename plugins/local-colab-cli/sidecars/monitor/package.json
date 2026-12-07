@@ -1,0 +1,10 @@
+{
+  "name": "agy-colab-monitor-sidecar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node main.mjs",
+    "standalone": "node main.mjs --standalone --port 43220"
+  }
+}

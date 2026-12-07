@@ -1,0 +1,15 @@
+{
+  "name": "local-colab-cli",
+  "displayName": "Colab Monitor",
+  "version": "1.0.0",
+  "description": "Windows 本地 Google Colab CLI 监控与多号管理插件：实时展示计算单元（CU）余额、消耗速率、月度刷新倒计时与 90 天过期提示、多号总算力汇总与一键切号、活跃 GPU/TPU 会话安全停止，并内置解耦的 Colab CLI 技能与官方更新检测。",
+  "logo": "assets/logo.svg",
+  "author": "Purfeather",
+  "homepage": "https://github.com/Purfeather/agy-colab-monitor",
+  "repository": "https://github.com/Purfeather/agy-colab-monitor",
+  "suggestedPrompts": [
+    "查看当前所有 Colab 账号的计算单元余额、刷新日期和活跃 GPU 会话",
+    "切换到另一个 Colab 账号并检查可用算力",
+    "用 Colab CLI 启动一个 GPU 会话运行脚本，结束后自动停止"
+  ]
+}

@@ -1,0 +1,2089 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Colab Monitor</title>
+  <script src="/preload.js"></script>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --cm-bg: var(--background, #0f1115);
+      --cm-fg: var(--foreground, #eef1f6);
+      --cm-muted-fg: var(--muted-foreground, #9aa3b2);
+      --cm-surface: var(--card, rgba(255, 255, 255, 0.04));
+      --cm-surface-soft: rgba(128, 128, 128, 0.06);
+      --cm-surface-hover: rgba(128, 128, 128, 0.12);
+      --cm-line: var(--border, rgba(255, 255, 255, 0.09));
+      --cm-accent: #f9ab00;
+      --cm-accent-deep: #e37400;
+      --cm-blue: #38bdf8;
+      --cm-good: #34d399;
+      --cm-warn: #fbbf24;
+      --cm-danger: #f87171;
+      --cm-radius: 12px;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--cm-bg);
+      color: var(--cm-fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input { font-family: inherit; }
+
+    .wrap {
+      padding: 12px 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-width: 680px;
+      margin: 0 auto;
+    }
+
+    body[data-layout="sidebar"] .wrap {
+      padding: 12px 14px 18px;
+      gap: 0;
+      max-width: 520px;
+    }
+
+    /* ── Shared controls & pills ─────────────────────────── */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 27px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 1px solid var(--cm-line);
+      background: var(--cm-surface);
+      color: var(--cm-fg);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+      white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) {
+      background: var(--cm-surface-hover);
+      border-color: color-mix(in srgb, var(--cm-fg) 24%, transparent);
+    }
+    .btn:disabled { opacity: 0.48; cursor: not-allowed; }
+    .btn-sm { height: 24px; padding: 0 7px; font-size: 11.5px; border-radius: 6px; }
+    .btn-primary {
+      background: color-mix(in srgb, var(--cm-accent) 16%, transparent);
+      border-color: color-mix(in srgb, var(--cm-accent) 44%, transparent);
+      color: var(--cm-accent);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--cm-accent) 25%, transparent);
+    }
+    .btn-good {
+      background: color-mix(in srgb, var(--cm-good) 14%, transparent);
+      border-color: color-mix(in srgb, var(--cm-good) 40%, transparent);
+      color: var(--cm-good);
+    }
+    .btn-danger {
+      background: color-mix(in srgb, var(--cm-danger) 15%, transparent);
+      border-color: color-mix(in srgb, var(--cm-danger) 42%, transparent);
+      color: var(--cm-danger);
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--cm-danger) 24%, transparent);
+    }
+
+    .icon-btn {
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--cm-muted-fg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .icon-btn:hover:not(:disabled) {
+      background: var(--cm-surface-hover);
+      color: var(--cm-fg);
+    }
+    .icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .icon-btn.spinning svg { animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .mode-switch {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: 7px;
+      border: 1px solid var(--cm-line);
+      background: var(--cm-surface-soft);
+      gap: 2px;
+    }
+    .mode-opt {
+      border: 0;
+      background: transparent;
+      color: var(--cm-muted-fg);
+      font-size: 11px;
+      font-weight: 500;
+      height: 21px;
+      padding: 0 7px;
+      border-radius: 5px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .mode-opt:hover { color: var(--cm-fg); }
+    .mode-opt.active {
+      background: var(--cm-surface-hover);
+      color: var(--cm-fg);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      border: 1px solid var(--cm-line);
+      background: var(--cm-surface);
+      color: var(--cm-muted-fg);
+      white-space: nowrap;
+    }
+    .badge.clickable { cursor: pointer; }
+    .badge.clickable:hover {
+      border-color: color-mix(in srgb, var(--cm-fg) 26%, transparent);
+    }
+    .badge.accent {
+      color: var(--cm-accent);
+      border-color: color-mix(in srgb, var(--cm-accent) 36%, transparent);
+      background: color-mix(in srgb, var(--cm-accent) 12%, transparent);
+    }
+    .badge.state-working {
+      color: var(--cm-warn);
+      border-color: color-mix(in srgb, var(--cm-warn) 38%, transparent);
+      background: color-mix(in srgb, var(--cm-warn) 12%, transparent);
+    }
+    .badge.state-idle, .badge.tone-good {
+      color: var(--cm-good);
+      border-color: color-mix(in srgb, var(--cm-good) 34%, transparent);
+      background: color-mix(in srgb, var(--cm-good) 11%, transparent);
+    }
+    .badge.state-logged_out {
+      color: var(--cm-danger);
+      border-color: color-mix(in srgb, var(--cm-danger) 38%, transparent);
+      background: color-mix(in srgb, var(--cm-danger) 12%, transparent);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+    .state-working .dot { animation: pulse 1.6s ease-in-out infinite; }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.8); }
+    }
+
+    .banner {
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      border: 1px solid var(--cm-line);
+      word-break: break-word;
+    }
+    .banner.info {
+      background: color-mix(in srgb, var(--cm-blue) 12%, transparent);
+      border-color: color-mix(in srgb, var(--cm-blue) 35%, transparent);
+      color: var(--cm-fg);
+    }
+    .banner.good {
+      background: color-mix(in srgb, var(--cm-good) 12%, transparent);
+      border-color: color-mix(in srgb, var(--cm-good) 35%, transparent);
+      color: var(--cm-good);
+    }
+    .banner.warn {
+      background: color-mix(in srgb, var(--cm-warn) 12%, transparent);
+      border-color: color-mix(in srgb, var(--cm-warn) 35%, transparent);
+      color: var(--cm-warn);
+    }
+    .banner.danger {
+      background: color-mix(in srgb, var(--cm-danger) 12%, transparent);
+      border-color: color-mix(in srgb, var(--cm-danger) 35%, transparent);
+      color: var(--cm-danger);
+    }
+
+    .muted { color: var(--cm-muted-fg); }
+    .mono { font-variant-numeric: tabular-nums; }
+    .empty { color: var(--cm-muted-fg); font-size: 12px; padding: 4px 0; }
+
+    /* ── Header (Claude Studio sidebar style) ────────────── */
+    .studio-head {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      padding-bottom: 10px;
+    }
+    .studio-head-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+    .brand-logo {
+      width: 28px;
+      height: 28px;
+      flex-shrink: 0;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .brand-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: -0.01em;
+    }
+    .brand-ver {
+      font-size: 11px;
+      color: var(--cm-muted-fg);
+      line-height: 1.2;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .head-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .pill-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    /* ── Account Quick Switcher Strip ────────────────────── */
+    .acct-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .acct-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--cm-line);
+      background: var(--cm-surface-soft);
+      color: var(--cm-fg);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .acct-chip:hover {
+      background: var(--cm-surface-hover);
+      border-color: color-mix(in srgb, var(--cm-fg) 24%, transparent);
+    }
+    .acct-chip.active {
+      border-color: color-mix(in srgb, var(--cm-accent) 55%, transparent);
+      background: color-mix(in srgb, var(--cm-accent) 13%, transparent);
+    }
+    .acct-chip-cu {
+      font-size: 11px;
+      color: var(--cm-muted-fg);
+      font-variant-numeric: tabular-nums;
+    }
+    .acct-chip.active .acct-chip-cu {
+      color: var(--cm-accent);
+      font-weight: 600;
+    }
+
+    /* ── Sidebar Mode: Tabs & Flat Sections ──────────────── */
+    .sb-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-bottom: 1px solid var(--cm-line);
+      margin-bottom: 2px;
+    }
+    .sb-tab {
+      position: relative;
+      border: 0;
+      background: transparent;
+      color: var(--cm-muted-fg);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 8px 4px 9px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: color 120ms ease;
+    }
+    .sb-tab:hover { color: var(--cm-fg); }
+    .sb-tab.active {
+      color: var(--cm-fg);
+      font-weight: 600;
+    }
+    .sb-tab.active::after {
+      content: "";
+      position: absolute;
+      left: 16%;
+      right: 16%;
+      bottom: -1px;
+      height: 2px;
+      border-radius: 2px;
+      background: var(--cm-fg);
+    }
+    .tab-count {
+      font-size: 10.5px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--cm-surface-hover);
+      color: var(--cm-muted-fg);
+      font-variant-numeric: tabular-nums;
+    }
+    .sb-tab.active .tab-count { color: var(--cm-fg); }
+
+    .sb-section {
+      padding: 12px 0;
+      border-bottom: 1px solid var(--cm-line);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .sb-section:last-child {
+      border-bottom: 0;
+      padding-bottom: 4px;
+    }
+    .sb-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .sb-sec-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--cm-muted-fg);
+    }
+    .sb-sec-right {
+      font-size: 11.5px;
+      color: var(--cm-muted-fg);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sb-env-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--cm-fg);
+    }
+    .sb-env-row svg {
+      width: 14px;
+      height: 14px;
+      color: var(--cm-muted-fg);
+      flex-shrink: 0;
+    }
+    .sb-env-sub {
+      color: var(--cm-muted-fg);
+      font-size: 11.5px;
+      margin-left: auto;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sb-quota-headline {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .sb-quota-big {
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .sb-quota-sub {
+      font-size: 11.5px;
+      color: var(--cm-muted-fg);
+    }
+
+    .bar-track {
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--cm-line);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 300ms ease;
+    }
+
+    .sb-kv-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .sb-kv-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .sb-kv-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      color: var(--cm-muted-fg);
+    }
+    .sb-kv-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 2px;
+      flex-shrink: 0;
+    }
+    .sb-kv-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap;
+    }
+    .sb-kv-val {
+      color: var(--cm-fg);
+      font-weight: 500;
+    }
+
+    .sb-link-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 0 2px;
+      border: 0;
+      background: transparent;
+      color: var(--cm-fg);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      width: 100%;
+      text-align: left;
+    }
+    .sb-link-row:hover { color: var(--cm-accent); }
+
+    .sb-account-card {
+      padding: 10px 0;
+      border-bottom: 1px solid var(--cm-line);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .sb-account-card:last-child { border-bottom: 0; padding-bottom: 2px; }
+    .acct-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .acct-title-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .acct-name {
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .acct-email {
+      font-size: 11.5px;
+      color: var(--cm-muted-fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .acct-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .sb-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--cm-line);
+    }
+    .sb-item:last-child { border-bottom: 0; }
+    .sb-item-main {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .sb-item-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+    .sb-item-sub {
+      font-size: 11.5px;
+      color: var(--cm-muted-fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sb-item-ops {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    /* ── Card Mode (Classic Dashboard) ───────────────────── */
+    .card {
+      background: var(--cm-surface);
+      border: 1px solid var(--cm-line);
+      border-radius: var(--cm-radius);
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cm-muted-fg);
+      letter-spacing: 0.02em;
+    }
+    .quota-hero {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .ring-box {
+      position: relative;
+      width: 78px;
+      height: 78px;
+      flex-shrink: 0;
+    }
+    .ring-box svg {
+      width: 78px;
+      height: 78px;
+      transform: rotate(-90deg);
+    }
+    .ring-track {
+      fill: none;
+      stroke: var(--cm-line);
+      stroke-width: 6.5;
+    }
+    .ring-fill {
+      fill: none;
+      stroke-width: 6.5;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 350ms ease, stroke 200ms ease;
+    }
+    .ring-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .ring-pct { font-size: 16px; font-weight: 700; line-height: 1.1; }
+    .ring-sub { font-size: 10px; color: var(--cm-muted-fg); }
+    .quota-meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .quota-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .list-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--cm-line);
+      background: rgba(128, 128, 128, 0.04);
+    }
+    .row-main {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .row-title {
+      font-weight: 500;
+      font-size: 12.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .row-sub {
+      font-size: 11px;
+      color: var(--cm-muted-fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .footer-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--cm-muted-fg);
+      padding: 8px 2px 0;
+    }
+
+    /* ── Layout visibility toggles ───────────────────────── */
+    body[data-layout="sidebar"] #cardView { display: none; }
+    body[data-layout="card"] #sidebarView { display: none; }
+
+    /* ── Modals & Forms ──────────────────────────────────── */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.58);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 380px;
+      max-height: 92vh;
+      overflow-y: auto;
+      background: var(--cm-bg);
+      border: 1px solid var(--cm-line);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+    }
+    .modal-title { font-size: 14px; font-weight: 600; }
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .field-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .field label {
+      font-size: 11.5px;
+      color: var(--cm-muted-fg);
+    }
+    .input {
+      width: 100%;
+      height: 31px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 1px solid var(--cm-line);
+      background: var(--cm-surface-soft);
+      color: var(--cm-fg);
+      font-size: 12.5px;
+      outline: none;
+    }
+    .input:focus {
+      border-color: color-mix(in srgb, var(--cm-accent) 65%, transparent);
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--cm-fg);
+      cursor: pointer;
+    }
+    .step-box {
+      padding: 9px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--cm-line);
+      background: var(--cm-surface-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 12px;
+    }
+    #toastBanner { position: relative; max-height: 6em; padding-right: 2.6em; overflow: hidden; }
+    #toastText { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+    #toastClose { position: absolute; right: 2px; top: 2px; width: 28px; height: 28px; background: transparent; border: 0; color: inherit; cursor: pointer; font-size: 18px; }
+    .acct-chip.selected {
+      border-color: color-mix(in srgb, var(--cm-accent) 60%, transparent);
+      background: color-mix(in srgb, var(--cm-accent) 14%, transparent);
+    }
+    .acct-chip.selected .acct-chip-cu {
+      color: var(--cm-accent);
+      font-weight: 600;
+    }
+    .acct-cli-tag {
+      font-size: 9.5px;
+      font-weight: 600;
+      padding: 0 4px;
+      border-radius: 4px;
+      color: var(--cm-good);
+      background: color-mix(in srgb, var(--cm-good) 14%, transparent);
+      border: 1px solid color-mix(in srgb, var(--cm-good) 32%, transparent);
+      line-height: 1.4;
+    }
+    .viewed-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-top: 4px;
+    }
+    .card-switch-bar {
+      padding-top: 9px;
+      border-top: 1px solid var(--cm-line);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+  </style>
+</head>
+<body data-layout="sidebar">
+  <div class="wrap">
+    <!-- Unified Studio-Style Header -->
+    <div class="studio-head">
+      <div class="studio-head-top">
+        <div class="brand-lockup">
+          <div class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none" width="28" height="28">
+              <rect x="2" y="2" width="60" height="60" rx="16" fill="#0F172A"/>
+              <rect x="3" y="3" width="58" height="58" rx="15" stroke="#F9AB00" stroke-opacity="0.42" stroke-width="2"/>
+              <circle cx="24" cy="32" r="10.5" stroke="#F9AB00" stroke-width="4.6"/>
+              <circle cx="40" cy="32" r="10.5" stroke="#E37400" stroke-width="4.6"/>
+              <path d="M31.2 24.4 A10.5 10.5 0 0 1 31.2 39.6" stroke="#FDE68A" stroke-width="4.6" stroke-linecap="round"/>
+              <circle cx="49" cy="16" r="4" fill="#34D399"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-title">Colab Monitor</span>
+            <span id="brandVer" class="brand-ver">检测中…</span>
+          </div>
+        </div>
+        <div class="head-actions">
+          <div class="mode-switch" role="group" aria-label="视图模式">
+            <button id="modeSidebarBtn" class="mode-opt active" type="button" title="极简侧栏风格（Claude Studio 同款）">精简</button>
+            <button id="modeCardBtn" class="mode-opt" type="button" title="宽屏卡片仪表盘风格">卡片</button>
+          </div>
+          <button id="refreshBtn" class="icon-btn" type="button" title="强制刷新全账号额度与会话">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7"/>
+              <path d="M13.5 2.8v2.6h-2.6"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="pill-row">
+        <span id="stateBadge" class="badge"><span class="dot"></span><span id="stateLabel">检测中…</span></span>
+        <button id="pillActiveAcct" class="badge accent clickable" type="button" style="display:none" title="当前本机 colab CLI 活跃账号（点击聚焦查看）"></button>
+        <span id="pillTotalCu" class="badge tone-good" style="display:none"></span>
+        <button id="pillUpdateBtn" class="badge accent clickable" type="button" style="display:none"></button>
+      </div>
+    </div>
+
+    <div id="toastBanner" class="banner" style="display:none; margin-bottom: 8px;">
+      <span id="toastText" role="status"></span><button id="toastClose" type="button" aria-label="关闭提示">×</button>
+    </div>
+
+    <!-- ═══ SIDEBAR MODE (Claude Studio Minimal Flat Style) ═══ -->
+    <div id="sidebarView">
+      <div class="sb-tabs" role="tablist">
+        <button class="sb-tab active" data-tab="overview" type="button">概览</button>
+        <button class="sb-tab" data-tab="accounts" type="button">账号 <span id="sbAcctTabCount" class="tab-count">0</span></button>
+        <button class="sb-tab" data-tab="sessions" type="button">会话 <span id="sbSessTabCount" class="tab-count">0</span></button>
+      </div>
+      <div id="sbTabBody">
+        <div class="sb-section"><div class="empty">正在读取 Colab 状态…</div></div>
+      </div>
+    </div>
+
+    <!-- ═══ CARD MODE (Classic Dashboard View) ═══ -->
+    <div id="cardView" style="display:flex; flex-direction:column; gap:12px;">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">算力配额总览</span>
+          <span id="cardQuotaSource" class="muted" style="font-size:11px">—</span>
+        </div>
+        <div id="cardQuotaBody"><div class="empty">正在读取 Colab 计算单元…</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">多号管理与刷新日期</span>
+          <div style="display:flex; gap:6px;">
+            <button id="cardAddAcctBtn" class="btn btn-sm btn-primary" type="button">+ 添加账号</button>
+          </div>
+        </div>
+        <div id="cardAccountsBody"><div class="empty">暂未绑定账号</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">活跃 GPU / TPU 会话</span>
+          <span id="cardSessBadge" class="badge">0 运行中</span>
+        </div>
+        <div id="cardSessionsBody"><div class="empty">当前无活跃实例（0 消耗）</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">本机 Colab CLI（官方解耦）</span>
+          <span id="cardCliVer" class="muted" style="font-size:11px">—</span>
+        </div>
+        <div id="cardCliBody"><div class="empty">检测中…</div></div>
+      </div>
+    </div>
+
+    <div class="footer-line">
+      <span id="lastUpdated">上次更新：—</span>
+      <span>6s 刷视图 · 60s 缓存额度</span>
+    </div>
+  </div>
+
+  <!-- Add / Bind Account Modal -->
+  <div id="authModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-title">绑定 Google Colab 账号</div>
+      <div class="step-box">
+        <div><strong>第 1 步：</strong>在浏览器打开官方 Google 授权页，选择要绑定的账号并同意授权，复制页面显示的授权码。</div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button id="authOpenUrlBtn" class="btn btn-primary" type="button">打开授权页</button>
+          <button id="authCopyUrlBtn" class="btn" type="button">复制链接</button>
+          <button id="authRegenBtn" class="btn" type="button">重新生成</button>
+        </div>
+        <div id="authUrlHint" class="muted" style="font-size:11px; word-break:break-all;"></div>
+      </div>
+      <div class="field">
+        <label for="authCodeInput">第 2 步：粘贴 Google 授权码</label>
+        <input id="authCodeInput" class="input" type="text" placeholder="4/1A..." autocomplete="off" />
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="authAliasInput">账号别名（可选）</label>
+          <input id="authAliasInput" class="input" type="text" placeholder="如：主号 / 副号" />
+        </div>
+        <div class="field">
+          <label for="authResetDayInput">每月刷新日（1–31）</label>
+          <input id="authResetDayInput" class="input" type="number" min="1" max="31" placeholder="如：24" />
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="authQuotaInput">月度配额基线（CU）</label>
+          <input id="authQuotaInput" class="input" type="number" min="0" max="10000" value="200" />
+        </div>
+        <div class="field">
+          <label for="authSubEndInput">订阅到期日（可选）</label>
+          <input id="authSubEndInput" class="input" type="date" />
+        </div>
+      </div>
+      <label class="check-row">
+        <input id="authSetActiveCheck" type="checkbox" checked />
+        <span>绑定后立即设为当前本机 <code>colab</code> CLI 活跃账号</span>
+      </label>
+      <div id="authModalErr" class="banner danger" style="display:none"></div>
+      <div class="modal-actions">
+        <button id="authCancelBtn" class="btn" type="button">取消</button>
+        <button id="authSubmitBtn" class="btn btn-primary" type="button">完成绑定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit Account Metadata Modal -->
+  <div id="editModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-title">编辑账号与刷新日期</div>
+      <div id="editEmailHint" class="muted" style="font-size:12px;"></div>
+      <div class="field-row">
+        <div class="field">
+          <label for="editAliasInput">账号别名</label>
+          <input id="editAliasInput" class="input" type="text" />
+        </div>
+        <div class="field">
+          <label for="editPlanInput">方案标识</label>
+          <input id="editPlanInput" class="input" type="text" placeholder="Google AI Pro" />
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="editResetDayInput">每月刷新日（1–31）</label>
+          <input id="editResetDayInput" class="input" type="number" min="1" max="31" placeholder="留空表示未设置" />
+        </div>
+        <div class="field">
+          <label for="editQuotaInput">月度配额基线（CU）</label>
+          <input id="editQuotaInput" class="input" type="number" min="0" max="10000" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="editSubEndInput">会员到期日（可选，YYYY-MM-DD）</label>
+        <input id="editSubEndInput" class="input" type="date" />
+      </div>
+      <div class="muted" style="font-size:11px;">
+        提示：Colab 计算单元自发放起 90 天内有效；接口不返回月度重置日，填写订阅扣费日（如 24 号）即可自动滚动倒计时。
+      </div>
+      <div class="modal-actions">
+        <button id="editCancelBtn" class="btn" type="button">取消</button>
+        <button id="editSaveBtn" class="btn btn-primary" type="button">保存配置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic Confirmation Modal -->
+  <div id="confirmModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div id="confirmTitle" class="modal-title">请确认操作</div>
+      <div id="confirmDesc" style="font-size:12.5px; color:var(--cm-fg);"></div>
+      <div id="confirmWarn" class="banner warn" style="display:none"></div>
+      <div class="modal-actions">
+        <button id="confirmCancelBtn" class="btn" type="button">取消</button>
+        <button id="confirmOkBtn" class="btn btn-danger" type="button">确认执行</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const LAYOUT_KEY = 'colabMonitorLayoutMode';
+    const TAB_KEY = 'colabMonitorSidebarTab';
+
+    const apiFetch = (url, opts = {}) => {
+      const merged = {
+        ...opts,
+        headers: {
+          ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(opts.headers || {}),
+        },
+      };
+      return window.sidecar && typeof window.sidecar.fetch === 'function'
+        ? window.sidecar.fetch(url, merged)
+        : fetch(url, merged);
+    };
+
+    let latestData = null;
+    let statusRequest = 0;
+    let statusPending = false;
+    let authRequest = 0;
+    let busy = false;
+    let layoutMode = 'sidebar';
+    let activeTab = 'overview';
+    let selectedAccountId = null;
+    let currentAuthSession = null;
+    let editingAccountId = null;
+    let confirmAction = null;
+
+    try {
+      const savedMode = localStorage.getItem(LAYOUT_KEY);
+      if (savedMode === 'sidebar' || savedMode === 'card') layoutMode = savedMode;
+      const savedTab = localStorage.getItem(TAB_KEY);
+      if (savedTab === 'overview' || savedTab === 'accounts' || savedTab === 'sessions') activeTab = savedTab;
+    } catch {}
+
+    const $ = (id) => document.getElementById(id);
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    const finite = (value, fallback = '—') => Number.isFinite(value) ? value : fallback;
+
+    function sessionNotice(accounts) {
+      const unknown = accounts.filter((a) => !a.live || a.error || a.live.assignmentsError ||
+        a.live.assignmentsCount > (a.live.assignments?.length || 0));
+      return unknown.length ? `会话列表查询失败或尚未同步：${unknown.map((a) => a.alias).join('、')}` : '';
+    }
+
+    function toneColor(remPct) {
+      if (!Number.isFinite(remPct)) return 'var(--cm-muted-fg)';
+      if (remPct <= 12) return 'var(--cm-danger)';
+      if (remPct <= 30) return 'var(--cm-warn)';
+      if (remPct <= 65) return 'var(--cm-accent)';
+      return 'var(--cm-good)';
+    }
+
+    function fmtCu(v) {
+      if (!Number.isFinite(v)) return '—';
+      return `${Number(v).toFixed(2)} CU`;
+    }
+
+    function fmtDateTime(tsMs) {
+      if (!Number.isFinite(tsMs)) return '—';
+      const d = new Date(tsMs);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function fmtDateOnly(tsMs) {
+      if (!Number.isFinite(tsMs)) return '—';
+      const d = new Date(tsMs);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function fmtRelative(tsMs) {
+      if (!Number.isFinite(tsMs)) return '—';
+      const sec = Math.max(0, Math.floor((Date.now() - tsMs) / 1000));
+      if (sec < 10) return '刚刚';
+      if (sec < 60) return `${sec}秒前`;
+      const min = Math.floor(sec / 60);
+      if (min < 60) return `${min}分钟前`;
+      const hr = Math.floor(min / 60);
+      if (hr < 24) return `${hr}小时前`;
+      return `${Math.floor(hr / 24)}天前`;
+    }
+
+    function fmtResetSummary(cycle) {
+      if (!cycle?.configured) return '未设置刷新日';
+      const d = finite(cycle.daysUntilReset);
+      const countdown = d <= 0 ? '今日刷新' : d === 1 ? '明天刷新' : `剩 ${d} 天`;
+      return `${cycle.nextResetDate}（${countdown}）`;
+    }
+
+    function showToast(text, kind = 'info') {
+      const el = $('toastBanner');
+      el.className = `banner ${kind}`;
+      $('toastText').textContent = text;
+      el.style.display = 'block';
+    }
+
+    function applyLayout(mode) {
+      layoutMode = mode === 'card' ? 'card' : 'sidebar';
+      document.body.setAttribute('data-layout', layoutMode);
+      $('cardView').style.display = layoutMode === 'card' ? 'flex' : 'none';
+      $('sidebarView').style.display = layoutMode === 'sidebar' ? 'block' : 'none';
+      $('modeSidebarBtn').classList.toggle('active', layoutMode === 'sidebar');
+      $('modeCardBtn').classList.toggle('active', layoutMode === 'card');
+      try { localStorage.setItem(LAYOUT_KEY, layoutMode); } catch {}
+    }
+
+    function applyTab(tab) {
+      activeTab = tab;
+      document.querySelectorAll('.sb-tab').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-tab') === tab);
+      });
+      try { localStorage.setItem(TAB_KEY, tab); } catch {}
+      if (latestData) renderSidebarView(latestData);
+    }
+
+    async function postJson(url, body = {}) {
+      const res = await apiFetch(url, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out?.message || `请求失败（HTTP ${res.status}）`);
+      return { status: res.status, out };
+    }
+
+    async function openExternal(url) {
+      if (!url) return;
+      try {
+        const { out } = await postJson('/api/open-url', { url });
+        if (!out.ok) {
+          showToast(out.message || '打开浏览器失败，请使用复制链接按钮', 'warn');
+        }
+      } catch (err) {
+        showToast(`打开链接失败：${err.message}`, 'warn');
+      }
+    }
+
+    function openConfirm({ title, descHtml, warnText = '', okLabel = '确认', okClass = 'btn-danger', onConfirm }) {
+      $('confirmTitle').textContent = title;
+      $('confirmDesc').innerHTML = descHtml;
+      const w = $('confirmWarn');
+      if (warnText) {
+        w.textContent = warnText;
+        w.style.display = 'block';
+      } else {
+        w.style.display = 'none';
+      }
+      const okBtn = $('confirmOkBtn');
+      okBtn.textContent = okLabel;
+      okBtn.className = `btn ${okClass}`;
+      confirmAction = onConfirm;
+      $('confirmModal').classList.add('open');
+      $('confirmCancelBtn').focus();
+    }
+
+    function closeConfirm() {
+      $('confirmModal').classList.remove('open');
+      confirmAction = null;
+    }
+
+    async function startAuthModal() {
+      const request = ++authRequest;
+      if (!$('authModal').classList.contains('open')) {
+        currentAuthSession = null;
+        $('authCodeInput').value = '';
+        $('authAliasInput').value = '';
+        $('authResetDayInput').value = '';
+        $('authQuotaInput').value = '200';
+        $('authSubEndInput').value = '';
+        $('authSetActiveCheck').checked = true;
+      }
+      $('authModalErr').style.display = 'none';
+      $('authSubmitBtn').disabled = true;
+      $('authUrlHint').textContent = '正在生成官方 Google OAuth 授权链接…';
+      $('authOpenUrlBtn').disabled = true;
+      $('authCopyUrlBtn').disabled = true;
+      $('authModal').classList.add('open');
+
+      try {
+        const { out } = await postJson('/api/auth/start', {});
+        if (request !== authRequest) return;
+        if (!out.ok || !out.sessionId || !out.authUrl) throw new Error(out.message || '无法生成授权链接');
+        $('authCodeInput').value = '';
+        currentAuthSession = { sessionId: out.sessionId, authUrl: out.authUrl };
+        $('authUrlHint').textContent = '链接已就绪，点击「打开授权页」登录后粘贴授权码。';
+        $('authOpenUrlBtn').disabled = false;
+        $('authCopyUrlBtn').disabled = false;
+      } catch (err) {
+        if (request !== authRequest) return;
+        $('authUrlHint').textContent = currentAuthSession ? '仍可使用上一次生成的授权链接。' : '';
+        showToast(err.message, 'warn');
+        $('authModalErr').textContent = `生成授权链接失败：${err.message}`;
+        $('authModalErr').style.display = 'block';
+      } finally {
+        if (request === authRequest) {
+          $('authOpenUrlBtn').disabled = $('authCopyUrlBtn').disabled = $('authSubmitBtn').disabled = !currentAuthSession;
+        }
+      }
+    }
+
+    function closeAuthModal() {
+      authRequest++;
+      currentAuthSession = null;
+      $('authModal').classList.remove('open');
+    }
+
+    async function submitAuthModal() {
+      if (!currentAuthSession || busy) return;
+      const code = $('authCodeInput').value.trim();
+      if (!code) {
+        $('authModalErr').textContent = '请先粘贴 Google 页面显示的授权码。';
+        $('authModalErr').style.display = 'block';
+        return;
+      }
+      busy = true;
+      $('authSubmitBtn').disabled = true;
+      $('authSubmitBtn').textContent = '绑定中…';
+      $('authModalErr').style.display = 'none';
+      try {
+        const { out } = await postJson('/api/auth/complete', {
+          sessionId: currentAuthSession.sessionId,
+          code,
+          alias: $('authAliasInput').value.trim() || null,
+          resetDay: $('authResetDayInput').value ? Number($('authResetDayInput').value) : null,
+          monthlyQuotaCu: finite($('authQuotaInput').valueAsNumber, 200),
+          subscriptionEnd: $('authSubEndInput').value || null,
+          setActive: $('authSetActiveCheck').checked,
+        });
+        if (!out.ok) {
+          $('authModalErr').textContent = out.message || '绑定失败';
+          $('authModalErr').style.display = 'block';
+          return;
+        }
+        closeAuthModal();
+        showToast(out.message || '账号绑定成功', 'good');
+        await loadStatus(true);
+      } catch (err) {
+        $('authModalErr').textContent = `绑定请求异常：${err.message}`;
+        $('authModalErr').style.display = 'block';
+      } finally {
+        busy = false;
+        $('authSubmitBtn').disabled = false;
+        $('authSubmitBtn').textContent = '完成绑定';
+      }
+    }
+
+    function openEditModal(acct) {
+      editingAccountId = acct.id;
+      $('editEmailHint').textContent = `邮箱：${acct.email}`;
+      $('editAliasInput').value = acct.alias || '';
+      $('editPlanInput').value = acct.planLabel || 'Google AI Pro';
+      $('editResetDayInput').value = finite(acct.resetDay, '');
+      $('editQuotaInput').value = finite(acct.monthlyQuotaCu, 200);
+      $('editSubEndInput').value = acct.subscriptionEnd || '';
+      $('editModal').classList.add('open');
+      $('editAliasInput').focus();
+    }
+
+    function closeEditModal() {
+      $('editModal').classList.remove('open');
+      editingAccountId = null;
+    }
+
+    async function saveEditModal() {
+      if (!editingAccountId || busy) return;
+      busy = true;
+      $('editSaveBtn').disabled = true;
+      try {
+        const { out } = await postJson('/api/accounts/update', {
+          accountId: editingAccountId,
+          alias: $('editAliasInput').value.trim(),
+          planLabel: $('editPlanInput').value.trim(),
+          resetDay: $('editResetDayInput').value ? Number($('editResetDayInput').value) : null,
+          monthlyQuotaCu: finite($('editQuotaInput').valueAsNumber, 200),
+          subscriptionEnd: $('editSubEndInput').value || null,
+        });
+        closeEditModal();
+        showToast(out.message || '已更新', out.ok ? 'good' : 'danger');
+        await loadStatus(false);
+      } catch (err) {
+        showToast(`保存失败：${err.message}`, 'danger');
+      } finally {
+        busy = false;
+        $('editSaveBtn').disabled = false;
+      }
+    }
+
+    async function handleImportCliAccount() {
+      if (busy) return;
+      busy = true;
+      try {
+        const { out } = await postJson('/api/accounts/import-active', {});
+        showToast(out.message || (out.ok ? '已导入当前 CLI 账号' : '导入失败'), out.ok ? 'good' : 'warn');
+        if (out.ok) await loadStatus(true);
+      } catch (err) {
+        showToast(`导入失败：${err.message}`, 'danger');
+      } finally {
+        busy = false;
+      }
+    }
+
+    async function handleSwitchAccount(accountId, confirmIfActive = false) {
+      if (busy) return;
+      busy = true;
+      try {
+        const { out } = await postJson('/api/accounts/switch', { accountId, confirmIfActive });
+        if (!out.ok && out.outcome === 'activeSessionsWarning') {
+          busy = false;
+          openConfirm({
+            title: '请确认旧账号的计费状态',
+            descHtml: `确认切换到 <strong>${esc(out.targetAlias)}</strong>？`,
+            warnText: out.message,
+            okLabel: '仍然切换',
+            okClass: 'btn-primary',
+            onConfirm: () => handleSwitchAccount(accountId, true),
+          });
+          return;
+        }
+        showToast(out.message || (out.ok ? '已切换活跃账号' : '切换失败'), out.ok ? 'good' : 'danger');
+        if (out.ok) {
+          selectedAccountId = accountId;
+          await loadStatus(true);
+        }
+      } catch (err) {
+        showToast(`切号失败：${err.message}`, 'danger');
+      } finally {
+        busy = false;
+      }
+    }
+
+    function promptRemoveAccount(acct) {
+      openConfirm({
+        title: `解绑「${acct.alias}」？`,
+        descHtml: `将从本机 Colab Monitor 移除 <strong>${esc(acct.email)}</strong> 的加密凭据与刷新日配置。不会停止远端正在运行的 GPU 会话。`,
+        okLabel: '确认解绑',
+        okClass: 'btn-danger',
+        onConfirm: async () => {
+          busy = true;
+          try {
+            const { out } = await postJson('/api/accounts/remove', { accountId: acct.id, confirm: true });
+            showToast(out.message || '已解绑', out.ok ? 'good' : 'danger');
+            await loadStatus(true);
+          } catch (err) {
+            showToast(`解绑失败：${err.message}`, 'danger');
+          } finally {
+            busy = false;
+          }
+        },
+      });
+    }
+
+    function promptStopSession(item) {
+      openConfirm({
+        title: '确认停止 Colab 运行时？',
+        descHtml: `将立即释放 <strong>${esc(item.accountAlias)}</strong> 的 <strong>${esc(item.accelerator)} (${esc(item.machineShape)})</strong> 实例（<code>${esc(item.endpoint)}</code>），停止计费。`,
+        warnText: '未保存到 Google Drive 或本地的显存/临时磁盘数据将被销毁。',
+        okLabel: '确认停止',
+        okClass: 'btn-danger',
+        onConfirm: async () => {
+          busy = true;
+          try {
+            const { out } = await postJson('/api/sessions/stop', {
+              accountId: item.accountId,
+              endpoint: item.endpoint,
+              confirm: true,
+            });
+            showToast(out.message || '已停止', out.ok ? 'good' : 'danger');
+            await loadStatus(true);
+          } catch (err) {
+            showToast(`停止失败：${err.message}`, 'danger');
+          } finally {
+            busy = false;
+          }
+        },
+      });
+    }
+
+    function promptStopAllForAccount(acct) {
+      openConfirm({
+        title: `停止「${acct.alias}」全部会话？`,
+        descHtml: `将终止 <strong>${esc(acct.alias)}</strong>（${esc(acct.email)}）名下全部 <strong>${finite(acct.live?.assignmentsCount)}</strong> 个活跃运行时，立即归零 CU 消耗。`,
+        warnText: '请确认所有训练产物已落盘或下载。',
+        okLabel: '全部停止',
+        okClass: 'btn-danger',
+        onConfirm: async () => {
+          busy = true;
+          try {
+            const { out } = await postJson('/api/sessions/stop', {
+              accountId: acct.id,
+              stopAll: true,
+              confirm: true,
+            });
+            showToast(out.message || '已全部停止', out.ok ? 'good' : 'danger');
+            await loadStatus(true);
+          } catch (err) {
+            showToast(`停止失败：${err.message}`, 'danger');
+          } finally {
+            busy = false;
+          }
+        },
+      });
+    }
+
+    async function handleCheckCliUpdate() {
+      if (busy) return;
+      busy = true;
+      showToast('正在查询 PyPI 官方最新 google-colab-cli 版本…', 'info');
+      try {
+        const { out } = await postJson('/api/cli/check-update', {});
+        showToast(out.message || '检查完成', out.updateAvailable ? 'warn' : (out.ok ? 'good' : 'danger'));
+        await loadStatus(false);
+      } catch (err) {
+        showToast(`检查更新失败：${err.message}`, 'danger');
+      } finally {
+        busy = false;
+      }
+    }
+
+    function promptUpgradeCli(cli) {
+      openConfirm({
+        title: '升级官方 google-colab-cli？',
+        descHtml: `将调用本机 <code>uv tool install -U google-colab-cli</code> 把 CLI 从 <strong>v${esc(cli.version || '?')}</strong> 升级到官方最新版 <strong>v${esc(cli.latestVersion || 'latest')}</strong>。`,
+        warnText: '升级过程中不会修改已绑定的多号加密凭据；建议在无活跃 CLI 执行任务时操作。',
+        okLabel: '立即升级',
+        okClass: 'btn-primary',
+        onConfirm: async () => {
+          busy = true;
+          showToast('正在执行 uv tool install -U google-colab-cli，请稍候…', 'info');
+          try {
+            const { out } = await postJson('/api/cli/upgrade', { confirm: true });
+            showToast(out.message || (out.ok ? '升级完成' : '升级失败'), out.ok ? 'good' : 'danger');
+            await loadStatus(true);
+          } catch (err) {
+            showToast(`升级异常：${err.message}`, 'danger');
+          } finally {
+            busy = false;
+          }
+        },
+      });
+    }
+
+    function bindDynamicHandlers(root, data) {
+      root.querySelectorAll('[data-action="add-account"]').forEach((b) =>
+        b.addEventListener('click', startAuthModal)
+      );
+      root.querySelectorAll('[data-action="import-cli"]').forEach((b) =>
+        b.addEventListener('click', handleImportCliAccount)
+      );
+      root.querySelectorAll('[data-action="select-acct"]').forEach((b) =>
+        b.addEventListener('click', () => {
+          selectedAccountId = b.getAttribute('data-id');
+          if (latestData) render(latestData);
+        })
+      );
+      root.querySelectorAll('[data-action="switch-acct"]').forEach((b) =>
+        b.addEventListener('click', () => handleSwitchAccount(b.getAttribute('data-id')))
+      );
+      root.querySelectorAll('[data-action="edit-acct"]').forEach((b) =>
+        b.addEventListener('click', () => {
+          const acct = (data.accounts || []).find((a) => a.id === b.getAttribute('data-id'));
+          if (acct) openEditModal(acct);
+        })
+      );
+      root.querySelectorAll('[data-action="remove-acct"]').forEach((b) =>
+        b.addEventListener('click', () => {
+          const acct = (data.accounts || []).find((a) => a.id === b.getAttribute('data-id'));
+          if (acct) promptRemoveAccount(acct);
+        })
+      );
+      root.querySelectorAll('[data-action="stop-session"]').forEach((b) =>
+        b.addEventListener('click', () => {
+          const idx = Number(b.getAttribute('data-idx'));
+          const item = (data.assignments || [])[idx];
+          if (item) promptStopSession(item);
+        })
+      );
+      root.querySelectorAll('[data-action="open-session"]').forEach((b) =>
+        b.addEventListener('click', () => openExternal(b.getAttribute('data-url')))
+      );
+      root.querySelectorAll('[data-action="stop-all-acct"]').forEach((b) =>
+        b.addEventListener('click', () => {
+          const acct = (data.accounts || []).find((a) => a.id === b.getAttribute('data-id'));
+          if (acct) promptStopAllForAccount(acct);
+        })
+      );
+      root.querySelectorAll('[data-action="check-update"]').forEach((b) =>
+        b.addEventListener('click', handleCheckCliUpdate)
+      );
+      root.querySelectorAll('[data-action="upgrade-cli"]').forEach((b) =>
+        b.addEventListener('click', () => promptUpgradeCli(data.cli || {}))
+      );
+      root.querySelectorAll('[data-goto-tab]').forEach((b) =>
+        b.addEventListener('click', () => applyTab(b.getAttribute('data-goto-tab')))
+      );
+    }
+
+    function renderEmptyAccountsBlock(cli) {
+      return `
+        <div class="banner info" style="display:flex; flex-direction:column; gap:8px;">
+          <div>尚未绑定任何 Google Colab 账号。支持同时监控双号/多号计算单元余额，并一键切换本机 <code>colab</code> CLI 活跃账号。</div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="btn btn-primary" type="button" data-action="add-account">+ 添加 Google 账号</button>
+            ${cli?.cliHasKeyringToken ? `<button class="btn" type="button" data-action="import-cli">导入本机 CLI 已登录账号</button>` : ''}
+          </div>
+        </div>`;
+    }
+
+    function renderSidebarView(data) {
+      const accounts = data.accounts || [];
+      const assignments = data.assignments || [];
+      const notice = sessionNotice(accounts);
+      const sessionCount = notice ? '列表待确认' : `${assignments.length} 运行中`;
+      const activeAcct = accounts.find((a) => a.isActive) || accounts[0] || null;
+      const sum = data.summary || {};
+      const cli = data.cli || {};
+
+      $('sbAcctTabCount').textContent = String(accounts.length);
+      $('sbSessTabCount').textContent = notice ? '？' : String(assignments.length);
+
+      const container = $('sbTabBody');
+
+      // ── Tab 2: Accounts & Refresh Dates ──
+      if (activeTab === 'accounts') {
+        const listHtml = accounts.length
+          ? accounts.map((a) => {
+              const pct = finite(a.remainingPercent, 0);
+              const col = toneColor(a.remainingPercent);
+              const burn = finite(a.live?.burnRateHourly, 0);
+              return `
+                <div class="sb-account-card">
+                  <div class="acct-top">
+                    <div class="acct-title-group">
+                      <span class="acct-name">${esc(a.alias)}</span>
+                      ${a.isActive ? '<span class="badge accent">当前 CLI</span>' : ''}
+                    </div>
+                    <span class="mono" style="font-weight:600; color:${col}">${fmtCu(a.balance)}</span>
+                  </div>
+                  <div class="acct-email">${esc(a.email)} · ${esc(a.planLabel)}${a.monthlyQuotaCu === 0 ? ' · 无月度配额' : ''}</div>
+                  <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:${col}"></div></div>
+                  <div class="sb-kv-list">
+                    <div class="sb-kv-row">
+                      <span class="sb-kv-left"><span class="sb-kv-dot" style="background:var(--cm-warn)"></span><span>月度刷新日</span></span>
+                      <span class="sb-kv-right">
+                        <span class="sb-kv-val">${esc(fmtResetSummary(a.cycle))}</span>
+                      </span>
+                    </div>
+                    <div class="sb-kv-row">
+                      <span class="sb-kv-left"><span class="sb-kv-dot" style="background:var(--cm-blue)"></span><span>消耗 / 实例</span></span>
+                      <span class="sb-kv-right">
+                        <span class="muted">${burn > 0 ? `${burn.toFixed(2)} CU/hr` : a.live && !a.error && !a.live.assignmentsError ? '0 消耗' : '待确认'}</span>
+                        <span class="sb-kv-val">${a.live?.assignmentsError ? '会话列表查询失败' : a.live ? `${finite(a.live.assignmentsCount)} 实例` : '待同步'}</span>
+                      </span>
+                    </div>
+                    ${a.subscriptionEnd ? `
+                      <div class="sb-kv-row">
+                        <span class="sb-kv-left"><span class="sb-kv-dot" style="background:var(--cm-good)"></span><span>会员到期</span></span>
+                        <span class="sb-kv-right"><span class="muted">${esc(a.subscriptionEnd)}${a.cycle?.daysUntilSubEnd != null ? `（剩 ${finite(a.cycle.daysUntilSubEnd)} 天）` : ''}</span></span>
+                      </div>` : ''}
+                  </div>
+                  ${a.error ? `<div class="banner warn">查询异常：${esc(a.error)}</div>` : ''}
+                  <div class="acct-actions">
+                    ${!a.isActive ? `<button class="btn btn-sm btn-primary" type="button" data-action="switch-acct" data-id="${esc(a.id)}">设为活跃 CLI</button>` : ''}
+                    <button class="btn btn-sm" type="button" data-action="edit-acct" data-id="${esc(a.id)}">编辑 / 刷新日</button>
+                    <button class="btn btn-sm btn-danger" type="button" data-action="remove-acct" data-id="${esc(a.id)}">解绑</button>
+                  </div>
+                </div>`;
+            }).join('')
+          : renderEmptyAccountsBlock(cli);
+
+        container.innerHTML = `
+          <div class="sb-section">
+            <div class="sb-sec-head">
+              <span class="sb-sec-title">已绑定账号（共 ${accounts.length} 个）</span>
+              <span class="sb-sec-right">${sum.hasAnyBalance ? `总计 ${fmtCu(sum.totalBalance)}` : '—'}</span>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn btn-sm btn-primary" type="button" data-action="add-account">+ 添加账号</button>
+              ${cli.cliHasKeyringToken ? `<button class="btn btn-sm" type="button" data-action="import-cli">导入当前 CLI 号</button>` : ''}
+            </div>
+            <div>${listHtml}</div>
+          </div>`;
+        bindDynamicHandlers(container, data);
+        return;
+      }
+
+      // ── Tab 3: Sessions (GPU / TPU Runtimes) ──
+      if (activeTab === 'sessions') {
+        const rows = assignments.length
+          ? assignments.map((item, idx) => `
+              <div class="sb-item">
+                <div class="sb-item-main">
+                  <div class="sb-item-title">
+                    <span class="dot" style="color:var(--cm-warn)"></span>
+                    <span>${esc(item.accelerator)} · ${esc(item.machineShape)}</span>
+                    <span class="badge">${esc(item.accountAlias)}</span>
+                  </div>
+                  <div class="sb-item-sub">${esc(item.endpoint)} · ${esc(item.variant)}</div>
+                </div>
+                <div class="sb-item-ops">
+                  ${item.connectUrl ? `<button class="btn btn-sm" type="button" data-action="open-session" data-url="${esc(item.connectUrl)}">打开</button>` : ''}
+                  <button class="btn btn-sm btn-danger" type="button" data-action="stop-session" data-idx="${idx}">停止</button>
+                </div>
+              </div>`).join('')
+          : notice ? '' : '<div class="empty">当前所有绑定账号均无活跃 GPU/TPU 会话。</div>';
+
+        const activeAccountsWithVm = accounts.filter((a) => !a.live?.assignmentsError && (a.live?.assignmentsCount || 0) > 0);
+        const stopAllBtns = activeAccountsWithVm.map((a) =>
+          `<button class="btn btn-sm btn-danger" type="button" data-action="stop-all-acct" data-id="${esc(a.id)}">停用「${esc(a.alias)}」全部 (${finite(a.live.assignmentsCount)})</button>`
+        ).join('');
+
+        container.innerHTML = `
+          <div class="sb-section">
+            <div class="sb-sec-head">
+              <span class="sb-sec-title">远端活跃运行时</span>
+              <span class="sb-sec-right">${sessionCount}</span>
+            </div>
+            ${stopAllBtns ? `<div style="display:flex; gap:6px; flex-wrap:wrap;">${stopAllBtns}</div>` : ''}
+            ${notice ? `<div class="banner warn">${esc(notice)}</div>` : ''}<div>${rows}</div>
+          </div>`;
+        bindDynamicHandlers(container, data);
+        return;
+      }
+
+      // ── Tab 1: Overview (Claude Studio flat minimalist layout) ──
+      const viewedAcct =
+        accounts.find((a) => a.id === selectedAccountId) || activeAcct || null;
+
+      let switcherHtml = '';
+      if (accounts.length > 0) {
+        const chips = accounts.map((a) => {
+          const isSelected = viewedAcct && a.id === viewedAcct.id;
+          return `
+          <button class="acct-chip ${isSelected ? 'selected' : ''}" type="button"
+            data-action="select-acct" data-id="${esc(a.id)}"
+            title="点击查看「${esc(a.alias)}」的额度与刷新日（不切换 CLI 活跃账号）">
+            <span class="dot" style="color:${a.isActive ? 'var(--cm-good)' : 'var(--cm-muted-fg)'}"></span>
+            <span>${esc(a.alias)}</span>
+            ${a.isActive ? '<span class="acct-cli-tag">CLI</span>' : ''}
+            <span class="acct-chip-cu">${Number.isFinite(a.balance) ? `${a.balance.toFixed(0)} CU` : '—'}</span>
+          </button>`;
+        }).join('');
+
+        switcherHtml = `
+          <div class="sb-section">
+            <div class="sb-sec-head">
+              <span class="sb-sec-title">账号（点选查看详情）</span>
+              <span class="sb-sec-right">${accounts.length > 1 && sum.hasAnyBalance ? `多号总计 ${fmtCu(sum.totalBalance)} / ${finite(sum.totalMonthlyQuota)} CU` : '不改活跃 CLI'}</span>
+            </div>
+            <div class="acct-strip">
+              ${chips}
+              <button class="acct-chip" type="button" data-action="add-account">+ 绑定</button>
+            </div>
+          </div>`;
+      }
+
+      let quotaHtml = '';
+      if (!viewedAcct) {
+        quotaHtml = `<div class="sb-section">${renderEmptyAccountsBlock(cli)}</div>`;
+      } else {
+        const pct = finite(viewedAcct.remainingPercent, 0);
+        const col = toneColor(viewedAcct.remainingPercent);
+        const burn = finite(viewedAcct.live?.burnRateHourly, 0);
+        const hrsLeft = viewedAcct.live?.estimatedHoursLeft;
+        const resetText = viewedAcct.cycle?.configured
+          ? fmtResetSummary(viewedAcct.cycle)
+          : '未设置（点此配置 ›）';
+
+        quotaHtml = `
+          <div class="sb-section">
+            <div class="sb-sec-head">
+              <span class="sb-sec-title">${esc(viewedAcct.alias)} · ${esc(viewedAcct.email)}</span>
+              <span class="sb-sec-right">${viewedAcct.isActive ? '<span class="badge tone-good">当前 CLI 活跃</span>' : '<span class="badge">非活跃账号</span>'}</span>
+            </div>
+            <div class="sb-quota-headline">
+              <span class="sb-quota-big" style="color:${col}">${fmtCu(viewedAcct.balance)}</span>
+              <span class="sb-quota-sub">${viewedAcct.monthlyQuotaCu === 0 ? '无月度配额' : `基线 ${finite(viewedAcct.monthlyQuotaCu)} CU（${finite(viewedAcct.remainingPercent)}%）`}</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill" style="width:${pct}%; background:${col}"></div>
+            </div>
+            <div class="sb-kv-list">
+              <div class="sb-kv-row">
+                <span class="sb-kv-left"><span class="sb-kv-dot" style="background:${burn > 0 ? 'var(--cm-warn)' : 'var(--cm-good)'}"></span><span>当前速率</span></span>
+                <span class="sb-kv-right">
+                  ${hrsLeft != null ? `<span class="muted">预计可跑 ${finite(hrsLeft)}h</span>` : ''}
+                  <span class="sb-kv-val">${burn === 0 && (viewedAcct.error || !viewedAcct.live || viewedAcct.live.assignmentsError) ? '待确认' : `${burn.toFixed(2)} CU/hr`}</span>
+                </span>
+              </div>
+              <div class="sb-kv-row">
+                <span class="sb-kv-left"><span class="sb-kv-dot" style="background:var(--cm-accent)"></span><span>月度刷新</span></span>
+                <span class="sb-kv-right">
+                  <button class="btn btn-sm" type="button" style="border:0; background:transparent; padding:0; height:auto; color:var(--cm-fg);" data-action="edit-acct" data-id="${esc(viewedAcct.id)}">${esc(resetText)}</button>
+                </span>
+              </div>
+              <div class="sb-kv-row">
+                <span class="sb-kv-left"><span class="sb-kv-dot" style="background:var(--cm-blue)"></span><span>有效期说明</span></span>
+                <span class="sb-kv-right"><span class="muted">单期发放后 90 天内有效</span></span>
+              </div>
+              ${viewedAcct.lastRefillDetectedAt ? `
+                <div class="sb-kv-row">
+                  <span class="sb-kv-left"><span class="sb-kv-dot" style="background:var(--cm-good)"></span><span>最近余额回升</span></span>
+                  <span class="sb-kv-right"><span class="muted">${esc(fmtDateOnly(viewedAcct.lastRefillDetectedAt))}</span></span>
+                </div>` : ''}
+            </div>
+            <div class="viewed-actions">
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                ${!viewedAcct.isActive ? `<button class="btn btn-sm btn-primary" type="button" data-action="switch-acct" data-id="${esc(viewedAcct.id)}">⇄ 切到此账号（同步 CLI）</button>` : ''}
+                <button class="btn btn-sm" type="button" data-action="edit-acct" data-id="${esc(viewedAcct.id)}">编辑 / 刷新日</button>
+              </div>
+              <span class="muted" style="font-size:11px;">${esc(viewedAcct.planLabel)}</span>
+            </div>
+            ${viewedAcct.error ? `<div class="banner warn">实时查询异常：${esc(viewedAcct.error)}</div>` : ''}
+          </div>`;
+      }
+
+      const envHtml = `
+        <div class="sb-section">
+          <div class="sb-sec-head">
+            <span class="sb-sec-title">官方 Colab CLI（解耦）</span>
+            <span class="sb-sec-right">${cli.installed ? (cli.updateAvailable ? `可升 v${esc(cli.latestVersion)}` : '已就绪') : '未安装'}</span>
+          </div>
+          <div class="sb-env-row">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+              <rect x="2" y="3" width="12" height="9" rx="1.5"/>
+              <path d="M5 14h6"/>
+            </svg>
+            <span>google-colab-cli</span>
+            <span class="sb-env-sub">${cli.version ? `v${esc(cli.version)}` : (cli.installed ? '已安装' : '未检测到')}</span>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="btn btn-sm" type="button" data-action="check-update">检查官方更新</button>
+            ${cli.updateAvailable && cli.uvAvailable ? `<button class="btn btn-sm btn-primary" type="button" data-action="upgrade-cli">一键升级至 v${esc(cli.latestVersion)}</button>` : ''}
+          </div>
+        </div>`;
+
+      const topSess = assignments.slice(0, 3);
+      const sessHtml = `
+        <div class="sb-section">
+          <div class="sb-sec-head">
+            <span class="sb-sec-title">活跃 GPU / TPU 会话</span>
+            <span class="sb-sec-right">${sessionCount}</span>
+          </div>
+          ${topSess.length
+            ? topSess.map((item, idx) => `
+              <div class="sb-item">
+                <div class="sb-item-main">
+                  <div class="sb-item-title">
+                    <span class="dot" style="color:var(--cm-warn)"></span>
+                    <span>${esc(item.accelerator)} (${esc(item.machineShape)})</span>
+                    <span class="badge">${esc(item.accountAlias)}</span>
+                  </div>
+                  <div class="sb-item-sub">${esc(item.endpoint)}</div>
+                </div>
+                <div class="sb-item-ops">
+                  <button class="btn btn-sm btn-danger" type="button" data-action="stop-session" data-idx="${idx}">停止</button>
+                </div>
+              </div>`).join('')
+            : notice ? '' : '<div class="empty">当前无活跃实例</div>'}
+          ${notice ? `<div class="banner warn">${esc(notice)}</div>` : ''}
+          ${assignments.length > 0 ? `<button class="sb-link-row" type="button" data-goto-tab="sessions"><span class="muted">管理全部会话</span><span class="muted">→</span></button>` : ''}
+        </div>`;
+
+      container.innerHTML = switcherHtml + quotaHtml + sessHtml + envHtml;
+      bindDynamicHandlers(container, data);
+    }
+
+    function renderCardView(data) {
+      const accounts = data.accounts || [];
+      const assignments = data.assignments || [];
+      const notice = sessionNotice(accounts);
+      const sessionCount = notice ? '列表待确认' : `${assignments.length} 运行中`;
+      const activeAcct = accounts.find((a) => a.isActive) || accounts[0] || null;
+      const sum = data.summary || {};
+      const cli = data.cli || {};
+
+      $('cardQuotaSource').textContent = data.metricsUpdatedAt
+        ? `Colab 实时 · ${fmtRelative(data.metricsUpdatedAt)}`
+        : '等待同步';
+      $('cardSessBadge').textContent = sessionCount;
+      $('cardSessBadge').className = assignments.length > 0 ? 'badge state-working' : 'badge state-idle';
+      $('cardCliVer').textContent = cli.version ? `v${cli.version}` : (cli.installed ? '已安装' : '未检测到');
+
+      // Card 1: Hero Ring + Viewed Account Inspection & Switch Bar
+      const viewedAcct =
+        accounts.find((a) => a.id === selectedAccountId) || activeAcct || null;
+
+      if (!viewedAcct) {
+        $('cardQuotaBody').innerHTML = renderEmptyAccountsBlock(cli);
+      } else {
+        const displayPct = finite(viewedAcct.remainingPercent, 0);
+        const displayBalance = viewedAcct.balance;
+        const displayBase = viewedAcct.monthlyQuotaCu;
+        const r = 31;
+        const circ = 2 * Math.PI * r;
+        const offset = circ * (1 - Math.max(0, Math.min(100, displayPct)) / 100);
+        const color = toneColor(displayBase === 0 ? null : displayPct);
+
+        $('cardQuotaBody').innerHTML = `
+          <div class="quota-hero">
+            <div class="ring-box">
+              <svg viewBox="0 0 78 78">
+                <circle class="ring-track" cx="39" cy="39" r="${r}"></circle>
+                <circle class="ring-fill" cx="39" cy="39" r="${r}"
+                  stroke="${color}"
+                  stroke-dasharray="${circ.toFixed(2)}"
+                  stroke-dashoffset="${offset.toFixed(2)}"></circle>
+              </svg>
+              <div class="ring-center">
+                <span class="ring-pct" style="color:${color}">${Number.isFinite(displayBalance) ? displayBalance.toFixed(0) : '—'}</span>
+                <span class="ring-sub">CU 剩余</span>
+              </div>
+            </div>
+            <div class="quota-meta">
+              <div class="quota-row">
+                <strong>${esc(viewedAcct.alias)} ${viewedAcct.isActive ? '<span class="acct-cli-tag" style="margin-left:4px;">CLI</span>' : ''}</strong>
+                <span class="muted">${fmtCu(displayBalance)} / ${displayBase === 0 ? '无月度配额' : `${finite(displayBase)} CU`}</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" style="width:${displayPct}%; background:${color}"></div>
+              </div>
+              <div class="quota-row" style="font-size:11.5px;">
+                <span class="muted">速率：${viewedAcct.live?.assignmentsError && !viewedAcct.live?.burnRateHourly ? '待确认' : `${finite(viewedAcct.live?.burnRateHourly, 0).toFixed(2)} CU/hr`}</span>
+                <span class="muted">${esc(fmtResetSummary(viewedAcct.cycle))}</span>
+              </div>
+            </div>
+          </div>
+          ${accounts.length > 0 ? `
+            <div class="card-switch-bar">
+              ${accounts.length > 1 ? `
+                <div class="acct-strip">
+                  ${accounts.map((a) => {
+                    const isSelected = a.id === viewedAcct.id;
+                    return `
+                    <button class="acct-chip ${isSelected ? 'selected' : ''}" type="button"
+                      data-action="select-acct" data-id="${esc(a.id)}"
+                      title="点选查看「${esc(a.alias)}」详情（不切换 CLI）">
+                      <span class="dot" style="color:${a.isActive ? 'var(--cm-good)' : 'var(--cm-muted-fg)'}"></span>
+                      <span>${esc(a.alias)}</span>
+                      ${a.isActive ? '<span class="acct-cli-tag">CLI</span>' : ''}
+                      <span class="acct-chip-cu">${Number.isFinite(a.balance) ? `${a.balance.toFixed(0)} CU` : '—'}</span>
+                    </button>`;
+                  }).join('')}
+                </div>` : ''}
+              <div class="viewed-actions">
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  ${!viewedAcct.isActive ? `<button class="btn btn-sm btn-primary" type="button" data-action="switch-acct" data-id="${esc(viewedAcct.id)}">⇄ 切到此账号（同步 CLI）</button>` : '<span class="badge tone-good">当前 CLI 活跃账号</span>'}
+                  <button class="btn btn-sm" type="button" data-action="edit-acct" data-id="${esc(viewedAcct.id)}">编辑 / 刷新日</button>
+                </div>
+                ${accounts.length > 1 && sum.hasAnyBalance ? `<span class="muted mono" style="font-size:11px;">多号总计 ${fmtCu(sum.totalBalance)}</span>` : ''}
+              </div>
+            </div>` : ''}`;
+      }
+
+      // Card 2: Accounts
+      $('cardAccountsBody').innerHTML = accounts.length
+        ? accounts.map((a) => `
+            <div class="list-row">
+              <div class="row-main">
+                <div class="row-title">
+                  ${esc(a.alias)} ${a.isActive ? '<span class="badge accent" style="margin-left:4px;">活跃</span>' : ''}
+                  <span class="mono" style="margin-left:6px; color:${toneColor(a.remainingPercent)}">${fmtCu(a.balance)}</span>
+                </div>
+                <div class="row-sub">${esc(a.email)} · ${esc(fmtResetSummary(a.cycle))} · 90天有效${a.monthlyQuotaCu === 0 ? ' · 无月度配额' : ''}${a.live?.assignmentsError ? ' · 会话列表查询失败' : ''}</div>
+              </div>
+              <div style="display:flex; gap:5px; flex-shrink:0;">
+                ${!a.isActive ? `<button class="btn btn-sm btn-primary" type="button" data-action="switch-acct" data-id="${esc(a.id)}">切换</button>` : ''}
+                <button class="btn btn-sm" type="button" data-action="edit-acct" data-id="${esc(a.id)}">编辑</button>
+              </div>
+            </div>`).join('')
+        : '<div class="empty">暂未绑定账号，点击右上角「+ 添加账号」。</div>';
+
+      // Card 3: Active Sessions
+      $('cardSessionsBody').innerHTML = assignments.length
+        ? assignments.map((item, idx) => `
+            <div class="list-row">
+              <div class="row-main">
+                <div class="row-title">${esc(item.accelerator)} (${esc(item.machineShape)}) · ${esc(item.accountAlias)}</div>
+                <div class="row-sub">${esc(item.endpoint)}</div>
+              </div>
+              <div style="display:flex; gap:5px; flex-shrink:0;">
+                ${item.connectUrl ? `<button class="btn btn-sm" type="button" data-action="open-session" data-url="${esc(item.connectUrl)}">打开</button>` : ''}
+                <button class="btn btn-sm btn-danger" type="button" data-action="stop-session" data-idx="${idx}">停止</button>
+              </div>
+            </div>`).join('')
+        : notice ? '' : '<div class="empty">当前无活跃 GPU/TPU 实例。</div>';
+      if (notice) $('cardSessionsBody').insertAdjacentHTML('afterbegin', `<div class="banner warn">${esc(notice)}</div>`);
+
+      // Card 4: CLI Info
+      $('cardCliBody').innerHTML = `
+        <div class="list-row">
+          <div class="row-main">
+            <div class="row-title">${cli.installed ? `google-colab-cli v${esc(cli.version || '?')}` : '未检测到 google-colab-cli'}</div>
+            <div class="row-sub">${esc(cli.path || '请安装官方 google-colab-cli（推荐 uv tool install google-colab-cli）')}</div>
+          </div>
+          <div style="display:flex; gap:5px; flex-shrink:0;">
+            <button class="btn btn-sm" type="button" data-action="check-update">查更新</button>
+            ${cli.updateAvailable && cli.uvAvailable ? `<button class="btn btn-sm btn-primary" type="button" data-action="upgrade-cli">升级 v${esc(cli.latestVersion)}</button>` : ''}
+          </div>
+        </div>`;
+
+      bindDynamicHandlers($('cardView'), data);
+    }
+
+    function render(data) {
+      latestData = data;
+      const ws = data.workState || { state: 'idle', label: '空闲' };
+      const cli = data.cli || {};
+      const sum = data.summary || {};
+      const activeAcct = (data.accounts || []).find((a) => a.isActive) || (data.accounts || [])[0] || null;
+
+      $('brandVer').textContent = cli.version
+        ? `CLI v${cli.version}${cli.updateAvailable ? ` · 新版 v${cli.latestVersion}` : ''}`
+        : (cli.installed ? 'CLI 已安装' : '未检测到 CLI');
+
+      $('stateBadge').className = `badge state-${ws.state}`;
+      $('stateLabel').textContent = ws.label;
+
+      const pillAcct = $('pillActiveAcct');
+      if (activeAcct) {
+        pillAcct.textContent = `活跃 CLI：${activeAcct.alias}`;
+        pillAcct.style.display = 'inline-flex';
+      } else {
+        pillAcct.style.display = 'none';
+      }
+
+      const pillCu = $('pillTotalCu');
+      if (sum.hasAnyBalance && Number.isFinite(sum.totalBalance)) {
+        pillCu.textContent = sum.accountCount > 1
+          ? `⚡ 共 ${sum.totalBalance.toFixed(1)} CU`
+          : `⚡ ${sum.totalBalance.toFixed(1)} CU`;
+        pillCu.style.display = 'inline-flex';
+      } else {
+        pillCu.style.display = 'none';
+      }
+
+      const pillUp = $('pillUpdateBtn');
+      if (cli.updateAvailable) {
+        pillUp.textContent = `↑ v${cli.latestVersion}`;
+        pillUp.style.display = 'inline-flex';
+      } else {
+        pillUp.style.display = 'none';
+      }
+
+      $('lastUpdated').textContent = `上次更新：${fmtDateTime(data.fetchedAt)}`;
+
+      renderSidebarView(data);
+      renderCardView(data);
+    }
+
+    async function loadStatus(force = false) {
+      const request = ++statusRequest;
+      statusPending = true;
+      if (force) {
+        $('refreshBtn').disabled = true;
+        $('refreshBtn').classList.add('spinning');
+      }
+      try {
+        const url = force ? '/api/refresh' : '/api/status';
+        const res = await apiFetch(url, { method: force ? 'POST' : 'GET' });
+        const data = await res.json();
+        if (request !== statusRequest) return;
+        if (!res.ok || !data?.ok) throw new Error(data?.message || data?.error || `请求失败（HTTP ${res.status}）`);
+        render(data);
+      } catch (err) {
+        if (request !== statusRequest) return;
+        showToast(`连接 Sidecar 失败：${err.message}`, 'danger');
+      } finally {
+        if (request === statusRequest) {
+          statusPending = false;
+          $('refreshBtn').disabled = false;
+          $('refreshBtn').classList.remove('spinning');
+        }
+      }
+    }
+
+    $('toastClose').addEventListener('click', () => { $('toastBanner').style.display = 'none'; });
+    $('modeSidebarBtn').addEventListener('click', () => applyLayout('sidebar'));
+    $('modeCardBtn').addEventListener('click', () => applyLayout('card'));
+    $('refreshBtn').addEventListener('click', () => loadStatus(true));
+    $('cardAddAcctBtn').addEventListener('click', startAuthModal);
+    $('pillActiveAcct').addEventListener('click', () => {
+      const active = (latestData?.accounts || []).find((a) => a.isActive);
+      if (active) selectedAccountId = active.id;
+      if (layoutMode === 'sidebar') applyTab('overview');
+      if (latestData) render(latestData);
+    });
+    $('pillUpdateBtn').addEventListener('click', () => {
+      if (latestData?.cli) promptUpgradeCli(latestData.cli);
+    });
+    document.querySelectorAll('.sb-tab').forEach((btn) => {
+      btn.addEventListener('click', () => applyTab(btn.getAttribute('data-tab')));
+    });
+
+    // Auth Modal events
+    $('authOpenUrlBtn').addEventListener('click', () => {
+      if (currentAuthSession?.authUrl) openExternal(currentAuthSession.authUrl);
+    });
+    $('authCopyUrlBtn').addEventListener('click', async () => {
+      if (!currentAuthSession?.authUrl) return;
+      try {
+        await navigator.clipboard.writeText(currentAuthSession.authUrl);
+        showToast('授权链接已复制到剪贴板', 'good');
+      } catch {
+        $('authUrlHint').textContent = currentAuthSession.authUrl;
+      }
+    });
+    $('authRegenBtn').addEventListener('click', startAuthModal);
+    $('authCancelBtn').addEventListener('click', closeAuthModal);
+    $('authSubmitBtn').addEventListener('click', submitAuthModal);
+    $('authModal').addEventListener('click', (e) => {
+      if (e.target === $('authModal')) closeAuthModal();
+    });
+
+    // Edit Modal events
+    $('editCancelBtn').addEventListener('click', closeEditModal);
+    $('editSaveBtn').addEventListener('click', saveEditModal);
+    $('editModal').addEventListener('click', (e) => {
+      if (e.target === $('editModal')) closeEditModal();
+    });
+
+    // Confirm Modal events
+    $('confirmCancelBtn').addEventListener('click', closeConfirm);
+    $('confirmOkBtn').addEventListener('click', async () => {
+      const fn = confirmAction;
+      closeConfirm();
+      if (fn) await fn();
+    });
+    $('confirmModal').addEventListener('click', (e) => {
+      if (e.target === $('confirmModal')) closeConfirm();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if ($('confirmModal').classList.contains('open')) closeConfirm();
+      else if ($('editModal').classList.contains('open')) closeEditModal();
+      else if ($('authModal').classList.contains('open')) closeAuthModal();
+    });
+
+    applyLayout(layoutMode);
+    applyTab(activeTab);
+    loadStatus(false);
+    setInterval(() => {
+      if (document.visibilityState === 'visible' && !busy && !statusPending) {
+        loadStatus(false);
+      }
+    }, 6000);
+  </script>
+</body>
+</html>
