@@ -1,0 +1,2173 @@
+(function (factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory;
+  else (globalThis.__agCsRuntimeParts ||= []).push(factory);
+})(function createComposerHud(runtime) {
+  const {
+    usageCore, setTimeout, clearTimeout, requestAnimationFrame, getLang, uiText,
+    fmtBucketReset, sameCascadeId, ensureHooks, normalizeCascadeId, resolveCascadeId,
+  } = runtime;
+
+  // ── Composer Decorations, Token HUD Inspector, Effort Slider & Smooth Caret ─
+  const MAX_ACTIVE_TRAJ_CACHE = 40;
+  const MAX_SUBAGENT_TRAJ_CACHE = 80;
+  const activeTrajCache = new Map(); // cascadeId -> { fetching, lastMod, lastStep, data }
+  const subagentTrajCache = new Map(); // subId -> { stepCount, status, analysis }
+  function pruneMapCache(map, maxEntries, protectedKeys) {
+    if (!map || map.size <= maxEntries) return;
+    for (const k of map.keys()) {
+      if (map.size <= maxEntries) break;
+      if (protectedKeys && protectedKeys.has(k)) continue;
+      const val = map.get(k);
+      if (val && (val.fetching || val.promise)) continue;
+      map.delete(k);
+    }
+  }
+  const knownModelMaxCtx = new Map(); // normalized model base -> maxContextTokens
+  const expandedHudGroups = new Set();
+  const QUOTA_MANUAL_REFRESH_COOLDOWN_MS =
+    Number(usageCore?.QUOTA_MANUAL_REFRESH_COOLDOWN_MS) || 180000;
+  let cachedQuotaData = null;
+  let quotaFetchPromise = null;
+  let quotaRequestGen = 0;
+  let lastManualQuotaRefreshAt = 0;
+  let manualQuotaSnapshot = null; // { raw, fetchedAt, userConfigsAtFetch }
+  let quotaCacheSource = 'none'; // 'modelQuotaApi' | 'userStatus' | 'manual' | 'none'
+  let quotaCacheUpdatedAt = 0;
+  let quotaPassiveSig = null;
+  let quotaFeedback = null; // { text, kind, until }
+  let quotaFeedbackTimer = null;
+  let openPopover = null;
+  let openPopoverAnchor = null;
+  let quotaTip = null;
+  let quotaTipOwner = null;
+  let openPopoverCascadeId = '';
+  let activeHudTab = 'breakdown';
+
+  function normalizeModelCtxKey(label) {
+    return String(label || '')
+      .replace(/\s*\([^)]*\)\s*/g, ' ')
+      .replace(/\b(?:low|medium|med|high|xhigh|extra|max|minimal|light|none|off|ultra)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+
+  function getKnownMaxContextForCard(card, data) {
+    const key = normalizeModelCtxKey(getCurrentModelLabel(card) || data?.lastModel || '');
+    return (key && knownModelMaxCtx.get(key)) || 0;
+  }
+
+  function createEmptyConvoData(cascadeId = '', maxContextTokens = 0) {
+    const known = maxContextTokens > 0 ? { maxContextTokens } : undefined;
+    if (usageCore && typeof usageCore.analyzeActiveConversation === 'function') {
+      return usageCore.analyzeActiveConversation(null, { cascadeId, knownLimits: known });
+    }
+    const maxCtx = maxContextTokens > 0 ? maxContextTokens : 256000;
+    return {
+      cascadeId: String(cascadeId || ''),
+      turns: 0,
+      turnDetails: [],
+      toolBreakdown: [],
+      chatMsgTokens: 0,
+      toolResultsTokens: 0,
+      overheadTokens: 0,
+      lastModel: '',
+      lastFreshInput: 0,
+      lastCacheRead: 0,
+      lastOutput: 0,
+      lastThinking: 0,
+      totalOutput: 0,
+      subagents: [],
+      subagentCount: 0,
+      subagentCalls: 0,
+      subagentTokens: 0,
+      calls: 0,
+      totalCalls: 0,
+      callList: [],
+      lastCall: null,
+      hasCalls: false,
+      steps: 0,
+      totalSteps: 0,
+      contextUsed: 0,
+      contextRemaining: maxCtx,
+      maxContextTokens: maxCtx,
+      contextPct: 0,
+      contextRemainingPct: 100,
+      sysTokens: 0,
+      toolsTokens: 0,
+      msgTokens: 0,
+      sysChildren: [],
+      toolsChildren: [],
+      msgChildren: [],
+      topSteps: [],
+      userMsgTokens: 0,
+      botMsgTokens: 0,
+      toolIoTokens: 0,
+      sumInput: 0,
+      sumCacheRead: 0,
+      sumCacheWrite: 0,
+      sumOutput: 0,
+      sumThinking: 0,
+      sumResponse: 0,
+      totalTokens: 0,
+      sumAllTokens: 0,
+      cacheHitPct: 0,
+      overallCacheHitPct: 0,
+      overallThinkPct: 0,
+      lastSpeed: 0,
+      lastTtft: 0,
+      avgTtft: 0,
+      avgSpeed: 0,
+      latestValidSpeed: 0,
+      liveSpeed: 0,
+      liveTokens: 0,
+      displaySpeed: 0,
+      isLiveSpeed: false,
+      peakSpeed: 0,
+      sustainedPeakSpeed: 0,
+      checkpointIdx: -1,
+      compactedSteps: 0,
+      truncationReason: 0,
+      budgets: { customizationTokenBudget: 20000, rulesTokenBudget: 20000 },
+      hasActiveLimits: false,
+      isRunning: false,
+      isThinking: false,
+      hasError: false,
+    };
+  }
+
+  function resolveCardConvoData(card, fallbackData) {
+    const ib = card?.closest?.('[data-testid="agent-input-box"]');
+    const cid = resolveCascadeId(ib);
+    if (cid) {
+      const hit = activeTrajCache.get(cid)?.data;
+      if (hit) return hit;
+    }
+    return card?._agCsLastData || fallbackData || createEmptyConvoData(cid, getKnownMaxContextForCard(card, fallbackData));
+  }
+
+  function closeContextPopover() {
+    if (openPopover && openPopover.parentElement) openPopover.parentElement.removeChild(openPopover);
+    openPopover = null;
+    openPopoverAnchor = null;
+    openPopoverCascadeId = '';
+  }
+
+  function formatCompactK(n) {
+    const v = Number(n) || 0;
+    if (v >= 1000000) return (v / 1000000).toFixed(2) + 'M';
+    if (v >= 1000) return (v / 1000).toFixed(1) + 'K';
+    return String(Math.round(v));
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function getCurrentModelLabel(card) {
+    const scope = card || document;
+    const btn = scope.querySelector('[data-testid="model-selector-trigger"]');
+    if (btn) {
+      const aria = btn.getAttribute('aria-label') || '';
+      const jaMatch = aria.match(/（現在[：:]\s*(.+)）$/);
+      if (jaMatch && jaMatch[1]) return jaMatch[1].trim();
+      const m = aria.match(/(?:当前|目前|而家|现在|現在|Current)[：:]\s*(.+)$/i);
+      if (m && m[1]) return m[1].trim();
+      const txt = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt) return txt;
+    }
+    return '';
+  }
+
+  const EDITOR_BLOCK_TAGS = new Set(['P', 'DIV', 'LI', 'BLOCKQUOTE', 'PRE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TR']);
+
+  function isHiddenDraftNode(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (node.hidden === true) return true;
+    const ariaHidden = typeof node.getAttribute === 'function' ? node.getAttribute('aria-hidden') : null;
+    if (ariaHidden === 'true') return true;
+    const st = node.style;
+    if (st && (st.display === 'none' || st.visibility === 'hidden')) return true;
+    const cls = typeof node.className === 'string' ? node.className : '';
+    if (cls && /\b(?:sr-only|hidden)\b/.test(cls)) return true;
+    return false;
+  }
+
+  function readEditorPlainText(ed) {
+    if (!ed) return '';
+    if (!ed.childNodes || ed.childNodes.length === 0) return String(ed.textContent || '');
+    const parts = [];
+    const walk = (node) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        if (node.nodeValue) parts.push(node.nodeValue);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (node !== ed && isHiddenDraftNode(node)) return;
+      const tag = String(node.tagName || '').toUpperCase();
+      if (tag === 'BR') {
+        parts.push('\n');
+        return;
+      }
+      const isBlock = node !== ed && EDITOR_BLOCK_TAGS.has(tag);
+      if (isBlock && parts.length > 0 && !parts[parts.length - 1].endsWith('\n')) {
+        parts.push('\n');
+      }
+      const kids = node.childNodes;
+      if (kids && kids.length) {
+        for (let i = 0; i < kids.length; i += 1) walk(kids[i]);
+      } else if (node.textContent) {
+        parts.push(node.textContent);
+      }
+      if (isBlock && parts.length > 0 && !parts[parts.length - 1].endsWith('\n')) {
+        parts.push('\n');
+      }
+    };
+    walk(ed);
+    return parts.join('');
+  }
+
+  function getDraftInfo(card) {
+    const scope = card || document.querySelector('[data-testid="agent-input-box"]') || document;
+    const ed = scope.querySelector ? scope.querySelector('[contenteditable="true"]') : null;
+    if (!ed || typeof usageCore.estimateTextTokens !== 'function') {
+      return { tokens: 0, chars: 0, cjk: 0, words: 0, codeSymbols: 0 };
+    }
+    const textContentRaw = String(ed.textContent || '');
+    if (!textContentRaw.trim()) {
+      return { tokens: 0, chars: 0, cjk: 0, words: 0, codeSymbols: 0 };
+    }
+    // Extract plain text from DOM nodes without forcing synchronous layout.
+    const raw = readEditorPlainText(ed).trim();
+    if (!raw) {
+      return { tokens: 0, chars: 0, cjk: 0, words: 0, codeSymbols: 0 };
+    }
+    return usageCore.estimateTextTokens(raw);
+  }
+
+  function clearQuotaFeedback() {
+    if (quotaFeedbackTimer) {
+      clearTimeout(quotaFeedbackTimer);
+      quotaFeedbackTimer = null;
+    }
+    quotaFeedback = null;
+  }
+
+  function setQuotaFeedback(text, kind = 'info', durationMs = 3600) {
+    clearQuotaFeedback();
+    if (!text) return;
+    quotaFeedback = { text: String(text), kind, until: Date.now() + durationMs };
+    quotaFeedbackTimer = setTimeout(() => {
+      quotaFeedbackTimer = null;
+      quotaFeedback = null;
+      if (!runtime.destroyed && openPopover && openPopover.isConnected && activeHudTab === 'quotas') {
+        const card = openPopoverAnchor?.closest?.('.surface-composer-card');
+        const latest = openPopover._agCsRenderedData || resolveCardConvoData(card, null);
+        runtime.renderContextPopoverContent(openPopover, latest, openPopoverCascadeId);
+        if (openPopoverAnchor && openPopoverAnchor.isConnected) {
+          runtime.positionPopoverAboveAnchor(openPopover, openPopoverAnchor);
+        }
+      }
+    }, durationMs);
+  }
+
+  function getQuotaManualCooldown(nowMs = Date.now()) {
+    if (typeof usageCore?.getQuotaCooldownStatus === 'function') {
+      return usageCore.getQuotaCooldownStatus(lastManualQuotaRefreshAt, nowMs, QUOTA_MANUAL_REFRESH_COOLDOWN_MS);
+    }
+    if (!(lastManualQuotaRefreshAt > 0)) return { inCooldown: false, remainingMs: 0, remainingSec: 0 };
+    const remainingMs = Math.max(0, QUOTA_MANUAL_REFRESH_COOLDOWN_MS - Math.max(0, nowMs - lastManualQuotaRefreshAt));
+    return { inCooldown: remainingMs > 0, remainingMs, remainingSec: remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0 };
+  }
+
+  function formatQuotaCooldownWait(remainingSec, lang) {
+    if (typeof usageCore?.fmtCooldownWait === 'function') {
+      return usageCore.fmtCooldownWait(remainingSec, lang);
+    }
+    const sec = Math.max(1, Math.ceil(Number(remainingSec) || 0));
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return m > 0 ? (s > 0 ? `${m}m ${s}s` : `${m}m`) : `${s}s`;
+  }
+
+  // Strictly passive quota reader: reads Antigravity host Redux cache (`modelQuotaApi.queries`
+  // or `userStatus.cascadeModelConfigData.clientModelConfigs`) with zero RPC calls or timers.
+  function syncPassiveQuotaCache(forceRecompute = false) {
+    if (typeof usageCore?.normalizeQuotaData !== 'function') {
+      return { data: cachedQuotaData, changed: false };
+    }
+    const h = ensureHooks(true);
+    const store = h?.store || findHostReduxStore();
+    let st = null;
+    try {
+      st = store?.getState?.() || null;
+    } catch {
+      st = null;
+    }
+    const lang = getLang();
+    const userStatusObj =
+      typeof usageCore.unwrapUserStatus === 'function'
+        ? usageCore.unwrapUserStatus(st)
+        : st?.userStatus?.userStatus || st?.userStatus || null;
+    const modelConfigsRef = userStatusObj?.cascadeModelConfigData?.clientModelConfigs || null;
+    const creditsRef = st?.credits || null;
+    const userTierRef = userStatusObj?.userTier || null;
+    const planStatusRef = userStatusObj?.planStatus || null;
+
+    const hostCache =
+      typeof usageCore.extractHostQuotaCache === 'function'
+        ? usageCore.extractHostQuotaCache(st)
+        : { raw: null, source: 'none', updatedAt: 0, readFailed: false, cacheKey: '' };
+
+    const manualGroups = manualQuotaSnapshot?.raw?.response?.groups || manualQuotaSnapshot?.raw?.groups || [];
+    const hasManualGroups = Array.isArray(manualGroups) && manualGroups.length > 0;
+    const manualExpired =
+      Boolean(manualQuotaSnapshot) &&
+      Math.max(0, Date.now() - Number(manualQuotaSnapshot.fetchedAt || 0)) >= QUOTA_MANUAL_REFRESH_COOLDOWN_MS;
+    const hostUserStatusUpdated = Boolean(
+      manualQuotaSnapshot &&
+        hostCache.source === 'userStatus' &&
+        modelConfigsRef &&
+        modelConfigsRef !== manualQuotaSnapshot.userConfigsAtFetch
+    );
+    const hostHasNewerApi =
+      hostCache.source === 'modelQuotaApi' &&
+      !hostCache.readFailed &&
+      (!manualQuotaSnapshot || hostCache.updatedAt >= manualQuotaSnapshot.fetchedAt || manualExpired);
+
+    let chosenRaw = null;
+    let chosenSource = 'none';
+    let chosenUpdatedAt = 0;
+
+    if (hostHasNewerApi) {
+      chosenRaw = hostCache.raw;
+      chosenSource = 'modelQuotaApi';
+      chosenUpdatedAt = hostCache.updatedAt || 0;
+    } else if (hostCache.source === 'userStatus' && hostUserStatusUpdated) {
+      chosenRaw = null;
+      chosenSource = 'userStatus';
+      chosenUpdatedAt = 0;
+    } else if (hasManualGroups) {
+      chosenRaw = manualQuotaSnapshot.raw;
+      chosenSource = 'manual';
+      chosenUpdatedAt = manualQuotaSnapshot.fetchedAt || 0;
+    } else if (hostCache.source === 'modelQuotaApi') {
+      chosenRaw = hostCache.raw;
+      chosenSource = 'modelQuotaApi';
+      chosenUpdatedAt = hostCache.updatedAt || 0;
+    } else if (hostCache.source === 'userStatus') {
+      chosenRaw = null;
+      chosenSource = 'userStatus';
+      chosenUpdatedAt = 0;
+    } else if (manualQuotaSnapshot) {
+      chosenRaw = manualQuotaSnapshot.raw;
+      chosenSource = 'manual';
+      chosenUpdatedAt = manualQuotaSnapshot.fetchedAt || 0;
+    }
+
+    if (
+      !forceRecompute &&
+      quotaPassiveSig &&
+      quotaPassiveSig.raw === chosenRaw &&
+      quotaPassiveSig.source === chosenSource &&
+      quotaPassiveSig.updatedAt === chosenUpdatedAt &&
+      quotaPassiveSig.modelConfigs === modelConfigsRef &&
+      quotaPassiveSig.credits === creditsRef &&
+      quotaPassiveSig.userTier === userTierRef &&
+      quotaPassiveSig.planStatus === planStatusRef &&
+      quotaPassiveSig.lang === lang
+    ) {
+      return { data: cachedQuotaData, changed: false };
+    }
+
+    const nextData =
+      chosenSource === 'none' && !creditsRef && !userTierRef && !planStatusRef
+        ? null
+        : usageCore.normalizeQuotaData(chosenRaw, userStatusObj || st, creditsRef, lang);
+
+    const changed =
+      quotaCacheSource !== chosenSource ||
+      quotaCacheUpdatedAt !== chosenUpdatedAt ||
+      Boolean(cachedQuotaData) !== Boolean(nextData) ||
+      (cachedQuotaData?.groups?.length || 0) !== (nextData?.groups?.length || 0) ||
+      quotaPassiveSig?.raw !== chosenRaw ||
+      quotaPassiveSig?.modelConfigs !== modelConfigsRef ||
+      quotaPassiveSig?.credits !== creditsRef ||
+      quotaPassiveSig?.userTier !== userTierRef ||
+      quotaPassiveSig?.planStatus !== planStatusRef ||
+      quotaPassiveSig?.lang !== lang;
+
+    cachedQuotaData = nextData;
+    quotaCacheSource = chosenSource;
+    quotaCacheUpdatedAt = chosenUpdatedAt;
+    quotaPassiveSig = {
+      raw: chosenRaw,
+      source: chosenSource,
+      updatedAt: chosenUpdatedAt,
+      modelConfigs: modelConfigsRef,
+      credits: creditsRef,
+      userTier: userTierRef,
+      planStatus: planStatusRef,
+      lang,
+    };
+    return { data: cachedQuotaData, changed };
+  }
+
+  // Explicit user-triggered single quota refresh, strictly guarded by a 180s cooldown.
+  async function refreshQuotaManually() {
+    syncPassiveQuotaCache();
+    if (quotaFetchPromise) return quotaFetchPromise;
+    const now = Date.now();
+    const cd = getQuotaManualCooldown(now);
+    if (cd.inCooldown) {
+      return {
+        ok: false,
+        status: 'cooldown',
+        remainingMs: cd.remainingMs,
+        remainingSec: cd.remainingSec,
+        data: cachedQuotaData,
+      };
+    }
+    const h = ensureHooks(true);
+    if (!h || typeof h.svc?.retrieveUserQuotaSummary !== 'function') {
+      return {
+        ok: false,
+        status: 'unavailable',
+        remainingMs: 0,
+        remainingSec: 0,
+        data: cachedQuotaData,
+      };
+    }
+    const reqGen = ++quotaRequestGen;
+    lastManualQuotaRefreshAt = now;
+    const runPromise = Promise.resolve()
+      .then(() => h.svc.retrieveUserQuotaSummary({}))
+      .then(
+        (raw) => {
+          if (runtime.destroyed || reqGen !== quotaRequestGen) {
+            return {
+              ok: false,
+              status: 'aborted',
+              remainingMs: 0,
+              remainingSec: 0,
+              data: cachedQuotaData,
+            };
+          }
+          const doneAt = Date.now();
+          lastManualQuotaRefreshAt = doneAt;
+          const readFailed = Boolean(raw?.readFailed || raw?.response?.readFailed);
+          const hNow = ensureHooks(true);
+          let stNow = null;
+          try {
+            stNow = (hNow?.store || findHostReduxStore())?.getState?.() || null;
+          } catch {
+            stNow = null;
+          }
+          const normalized =
+            !readFailed && raw && typeof usageCore?.normalizeQuotaData === 'function'
+              ? usageCore.normalizeQuotaData(raw, null, stNow?.credits || null, getLang())
+              : null;
+          const hasValidPools = Boolean(
+            !readFailed &&
+              normalized &&
+              Array.isArray(normalized.groups) &&
+              normalized.groups.length > 0
+          );
+          if (!hasValidPools) {
+            return {
+              ok: false,
+              status: readFailed ? 'error' : 'empty',
+              remainingMs: QUOTA_MANUAL_REFRESH_COOLDOWN_MS,
+              remainingSec: Math.ceil(QUOTA_MANUAL_REFRESH_COOLDOWN_MS / 1000),
+              data: cachedQuotaData,
+            };
+          }
+          const userStatusNow =
+            typeof usageCore?.unwrapUserStatus === 'function'
+              ? usageCore.unwrapUserStatus(stNow)
+              : stNow?.userStatus?.userStatus || stNow?.userStatus || null;
+          manualQuotaSnapshot = {
+            raw,
+            fetchedAt: doneAt,
+            userConfigsAtFetch: userStatusNow?.cascadeModelConfigData?.clientModelConfigs || null,
+          };
+          syncPassiveQuotaCache(true);
+          return {
+            ok: true,
+            status: 'refreshed',
+            remainingMs: QUOTA_MANUAL_REFRESH_COOLDOWN_MS,
+            remainingSec: Math.ceil(QUOTA_MANUAL_REFRESH_COOLDOWN_MS / 1000),
+            data: cachedQuotaData,
+          };
+        },
+        () => {
+          if (runtime.destroyed || reqGen !== quotaRequestGen) {
+            return {
+              ok: false,
+              status: 'aborted',
+              remainingMs: 0,
+              remainingSec: 0,
+              data: cachedQuotaData,
+            };
+          }
+          lastManualQuotaRefreshAt = Date.now();
+          return {
+            ok: false,
+            status: 'error',
+            remainingMs: QUOTA_MANUAL_REFRESH_COOLDOWN_MS,
+            remainingSec: Math.ceil(QUOTA_MANUAL_REFRESH_COOLDOWN_MS / 1000),
+            data: cachedQuotaData,
+          };
+        }
+      )
+      .finally(() => {
+        if (quotaFetchPromise === runPromise) {
+          quotaFetchPromise = null;
+        }
+      });
+    quotaFetchPromise = runPromise;
+    return runPromise;
+  }
+
+  function getActiveQuotaForInfo(data, card) {
+    if (typeof usageCore.getActiveQuotaInfo !== 'function') return null;
+    syncPassiveQuotaCache();
+    const modelLabel = getCurrentModelLabel(card) || data?.lastModel || '';
+    return usageCore.getActiveQuotaInfo(cachedQuotaData, modelLabel);
+  }
+
+  function resolveEffectiveRingMode(mode) {
+    if (mode === 'off' || mode === 'context' || mode === 'context-used' || mode === 'quota-used' || mode === 'quota') {
+      return mode;
+    }
+    return 'quota';
+  }
+
+  function isQuotaRingMode(mode) {
+    const eff = resolveEffectiveRingMode(mode);
+    return eff === 'quota' || eff === 'quota-used';
+  }
+
+  function getRingTelemetryForCard(card, data) {
+    const draftEst = getDraftInfo(card);
+    const activeQuota = getActiveQuotaForInfo(data, card);
+    const knownMax = getKnownMaxContextForCard(card, data);
+    const effectiveInfo =
+      data && (data.hasActiveLimits || !knownMax)
+        ? data
+        : { ...(data || {}), maxContextTokens: knownMax || Number(data?.maxContextTokens || 256000) };
+    if (typeof usageCore.computeRingTelemetry === 'function') {
+      const ring = usageCore.computeRingTelemetry({
+        activeInfo: effectiveInfo,
+        quotaInfo: activeQuota,
+        draftTokens: draftEst.tokens,
+        ringMode: resolveEffectiveRingMode(runtime.cfg.ringMode),
+        knownLimits: knownMax > 0 ? { maxContextTokens: knownMax } : null,
+      });
+      // Normalized quota data is cached; countdown text must follow the current time.
+      for (const bucket of [ring.dualQuota?.inner, ring.dualQuota?.outer]) {
+        if (bucket) bucket.resetIn = fmtBucketReset(bucket);
+      }
+      return { ring, draftEst, activeQuota };
+    }
+    const maxTokens = Number(effectiveInfo?.maxContextTokens || 256000);
+    const usedTokens = Number(data?.contextUsed || 0) + draftEst.tokens;
+    const remainingTokens = Math.max(0, maxTokens - usedTokens);
+    const remainingPct = maxTokens > 0 ? Math.max(0, Math.min(100, (remainingTokens / maxTokens) * 100)) : 100;
+    const usedPct = maxTokens > 0 ? Math.max(0, Math.min(100, (usedTokens / maxTokens) * 100)) : 0;
+    const effMode = resolveEffectiveRingMode(runtime.cfg.ringMode);
+    const wantUsed = effMode === 'context-used' || effMode === 'quota-used';
+    const pct = wantUsed ? usedPct : remainingPct;
+    const pctRound = Math.round(pct);
+    const level = remainingPct <= 10 ? 'danger' : remainingPct <= 30 ? 'warn' : 'ok';
+    const color = level === 'danger' ? '#dc3c3d' : level === 'warn' ? '#fbb315' : '#257de0';
+    return {
+      ring: {
+        mode: 'context',
+        display: wantUsed ? 'used' : 'remaining',
+        pct,
+        remainingPct,
+        usedPct,
+        pctRound,
+        level,
+        color,
+        usedTokens,
+        remainingTokens,
+        maxTokens,
+        draftTokens: draftEst.tokens,
+        contextUsedPct: usedPct,
+        contextRemainingPct: remainingPct,
+        quotaRemainingPct: null,
+        quotaUsedPct: null,
+      },
+      draftEst,
+      activeQuota,
+    };
+  }
+
+  const lexCompactUnsubs = new Set();
+
+  function cleanCompactCmd(s) {
+    return String(s || '')
+      .replace(/[\u200B\uFEFF\s]+/g, '')
+      .replace(/^\/+/, '')
+      .toLowerCase();
+  }
+
+  function isIconLigatureNode(node) {
+    if (!node || node.nodeType !== 1) return false;
+    const tag = String(node.tagName || '').toUpperCase();
+    if (tag === 'SVG' || tag === 'STYLE' || tag === 'SCRIPT') return true;
+    if (typeof node.hasAttribute === 'function') {
+      if (node.hasAttribute('data-symbol-name')) return true;
+      if (node.getAttribute('aria-hidden') === 'true') return true;
+    }
+    if (node.classList && typeof node.classList.contains === 'function') {
+      if (
+        node.classList.contains('google-symbols') ||
+        node.classList.contains('material-symbols-outlined') ||
+        node.classList.contains('material-icons')
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function getNonIconText(root) {
+    if (!root) return '';
+    if (root.nodeType === 3) return String(root.nodeValue || '');
+    if (isIconLigatureNode(root)) return '';
+    const kids = root.childNodes || root.children || [];
+    if (!kids || kids.length === 0) {
+      return String(root.textContent || '');
+    }
+    let out = '';
+    for (let i = 0; i < kids.length; i++) {
+      out += getNonIconText(kids[i]);
+    }
+    return out;
+  }
+
+  function parseSlashMentionPayload(node) {
+    const rawData = node?.data && typeof node.data.data === 'string' ? node.data.data : '';
+    const mentionText = cleanCompactCmd(node?.data?.mentionText || '');
+    if (!rawData) return { isSlash: false, cmd: '', rawData: '' };
+    try {
+      const parsed = JSON.parse(rawData);
+      if (parsed && typeof parsed === 'object') {
+        if (parsed.slashCommand && typeof parsed.slashCommand === 'object') {
+          const name = cleanCompactCmd(
+            parsed.slashCommand.info?.name || parsed.slashCommand.name || mentionText || ''
+          );
+          return { isSlash: true, cmd: name || 'slash', rawData };
+        }
+        if (parsed.recipe && typeof parsed.recipe === 'object') {
+          const name = cleanCompactCmd(
+            parsed.recipe.recipeId || parsed.recipe.name || parsed.recipe.title || mentionText || ''
+          );
+          if (name) return { isSlash: true, cmd: name, rawData };
+        }
+        return { isSlash: false, cmd: '', rawData };
+      }
+    } catch {}
+    if (/"(uri|fileUri|filePath|relativePath)"/i.test(rawData)) {
+      return { isSlash: false, cmd: '', rawData };
+    }
+    if (/slashCommand/i.test(rawData) || /"recipe"\s*:\s*\{/i.test(rawData)) {
+      const cmd = /\bcompact\b/i.test(rawData) ? 'compact' : /\bbtw\b/i.test(rawData) ? 'btw' : (mentionText || 'slash');
+      return { isSlash: true, cmd, rawData };
+    }
+    return { isSlash: false, cmd: '', rawData };
+  }
+
+  function isSlashMentionNode(node, cmdName) {
+    if (!node || typeof node !== 'object') return false;
+    if (node.type !== 'beautifulMention' && node.type !== 'contextScopeItemMention') return false;
+    const target = String(cmdName || '').toLowerCase();
+    if (!target) return false;
+    if (node.type === 'beautifulMention' && node.trigger && node.trigger !== '/') return false;
+    const val = cleanCompactCmd(node.value);
+    if (val && val !== 'contextscopeitemmention' && val === target) {
+      return true;
+    }
+    const parsed = parseSlashMentionPayload(node);
+    return parsed.isSlash && parsed.cmd === target;
+  }
+
+  function isCompactMentionNode(node) {
+    return isSlashMentionNode(node, 'compact');
+  }
+
+  function isAnySlashCommandMentionNode(node) {
+    if (!node || typeof node !== 'object') return false;
+    if (node.type !== 'beautifulMention' && node.type !== 'contextScopeItemMention') return false;
+    if (node.type === 'beautifulMention' && node.trigger && node.trigger !== '/') return false;
+    if (node.trigger === '/') return true;
+    const val = cleanCompactCmd(node.value);
+    if (val === 'compact' || val === 'btw') return true;
+    return parseSlashMentionPayload(node).isSlash;
+  }
+
+  function extractSlashCommandNameFromNode(node) {
+    if (!isAnySlashCommandMentionNode(node)) return '';
+    const val = cleanCompactCmd(node.value);
+    if (val && val !== 'contextscopeitemmention') return val;
+    const parsed = parseSlashMentionPayload(node);
+    if (parsed.cmd) return parsed.cmd;
+    const mentionText = cleanCompactCmd(node?.data?.mentionText || '');
+    return mentionText || 'slash';
+  }
+
+  function normalizeComposerWhitespace(str) {
+    return String(str || '').replace(/[\u200B\uFEFF\u00A0]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function getKnownCompactPresetTexts() {
+    const out = new Set();
+    const add = (val) => {
+      const norm = normalizeComposerWhitespace(val);
+      if (norm) out.add(norm);
+    };
+    const curUi = uiText(getLang());
+    add(resolveCompactPresetText(curUi));
+    add(runtime.cfg?.compactCustomText);
+    for (const ui of [curUi, uiText('en')]) {
+      if (!ui) continue;
+      add(ui.compactPresetClean || 'Drop verbose tool I/O, full logs, finished-task trial-and-error, and processed image/video details (keep conclusions only; for active unfinished tasks, extract key visual/content points first). Keep core business logic and architecture, finalized decisions, user preferences and rejected options, key constraints, full context of work in progress, and open TODOs.');
+      add(ui.compactPresetDev || 'Drop verbose tool I/O, raw file dumps, full diffs/logs, finished-task trial-and-error, and processed screenshot/video details (keep conclusions only; for active unfinished tasks, extract visual defects and locations first). Preserve core architecture, key file paths and symbol/API contracts, current branch, uncommitted changes and verification status, error root causes, known pitfalls, hard constraints and rejected options, active task details, and open TODOs.');
+      add(ui.compactPresetContinue || 'Drop verbose tool I/O/logs, finished-task trial-and-error, and processed image/video details (keep conclusions only; for active unfinished tasks, extract key points first). Preserve core architecture, hard constraints, user preferences/rejected options, the interrupted task checkpoint (progress, key paths, uncommitted changes, open errors, next action), and remaining TODOs. After compaction, resume immediately without recapping unless a user decision is required.');
+    }
+    return out;
+  }
+
+  function classifyComposerSlashState(ed) {
+    if (!ed) return { state: 'draft', cmd: '', hasLexical: false };
+    if (ed._agCsComposing) {
+      return { state: 'draft', cmd: '', hasLexical: Boolean(ed.__lexicalEditor) };
+    }
+    const lex = ed.__lexicalEditor;
+    if (lex && typeof lex.getEditorState === 'function') {
+      try {
+        const root = lex.getEditorState()?.toJSON?.()?.root;
+        if (root && Array.isArray(root.children)) {
+          const nonEmpty = root.children.filter((p) => {
+            const kids = Array.isArray(p?.children) ? p.children : [];
+            return kids.some((n) => n?.type !== 'text' || normalizeComposerWhitespace(n.text) !== '');
+          });
+          if (nonEmpty.length === 0) {
+            const domTxt = normalizeComposerWhitespace(getNonIconText(ed));
+            const domDec = Boolean(ed.querySelector?.('[data-lexical-decorator="true"], [data-chip]'));
+            if (domTxt !== '' || domDec) {
+              return { state: 'draft', cmd: '', hasLexical: true };
+            }
+            return { state: 'empty', cmd: '', hasLexical: true };
+          }
+          if (nonEmpty.length > 1) {
+            return { state: 'draft', cmd: '', hasLexical: true };
+          }
+          let slashNode = null;
+          const plainParts = [];
+          for (const node of nonEmpty[0].children) {
+            if (isAnySlashCommandMentionNode(node)) {
+              if (slashNode) return { state: 'draft', cmd: '', hasLexical: true };
+              slashNode = node;
+            } else if (node?.type === 'text') {
+              plainParts.push(String(node.text || ''));
+            } else {
+              return { state: 'draft', cmd: '', hasLexical: true };
+            }
+          }
+          const extraText = normalizeComposerWhitespace(plainParts.join(''));
+          if (!slashNode) {
+            if (extraText === '') {
+              const domTxt = normalizeComposerWhitespace(getNonIconText(ed));
+              const domDec = Boolean(ed.querySelector?.('[data-lexical-decorator="true"], [data-chip]'));
+              if (domTxt !== '' || domDec) {
+                return { state: 'draft', cmd: '', hasLexical: true };
+              }
+              return { state: 'empty', cmd: '', hasLexical: true };
+            }
+            return { state: 'draft', cmd: '', hasLexical: true };
+          }
+          const cmd = extractSlashCommandNameFromNode(slashNode);
+          if (extraText === '') {
+            return { state: 'standalone_slash', cmd, hasPreset: false, hasLexical: true };
+          }
+          if (cmd === 'compact' && getKnownCompactPresetTexts().has(extraText)) {
+            return { state: 'standalone_slash', cmd: 'compact', hasPreset: true, hasLexical: true };
+          }
+          return { state: 'draft', cmd: '', hasLexical: true };
+        }
+      } catch {}
+    }
+
+    const rawTxt = normalizeComposerWhitespace(getNonIconText(ed));
+    const hasDecorators = Boolean(ed.querySelector?.('[data-lexical-decorator="true"], [data-chip]'));
+    if (!hasDecorators && rawTxt === '') {
+      return { state: 'empty', cmd: '', hasLexical: false };
+    }
+    return { state: 'draft', cmd: '', hasLexical: false };
+  }
+
+  function findLexicalCommandByName(lex, name) {
+    if (!lex || !lex._commands || typeof lex._commands.keys !== 'function') return null;
+    for (const key of lex._commands.keys()) {
+      if (key && (key.type === name || key.name === name)) return key;
+    }
+    return null;
+  }
+
+  function clearComposerAndInsertSlashCommand(ed, cmdText) {
+    if (!ed) return false;
+    const targetCmd = cleanCompactCmd(cmdText);
+    const hasExistingContent = () => {
+      const txt = getNonIconText(ed).replace(/[\u200B\uFEFF\u00A0]/g, ' ').trim();
+      const hasDec = Boolean(ed.querySelector?.('[data-lexical-decorator], [data-chip]'));
+      return txt.length > 0 || hasDec;
+    };
+
+    ed.focus();
+
+    if (hasExistingContent()) {
+      const lex = ed.__lexicalEditor;
+      if (!lex) return false;
+      try {
+        const clearSticky = findLexicalCommandByName(lex, 'CLEAR_DISMISSED_STICKY_MENTION_COMMAND');
+        if (clearSticky && typeof lex.dispatchCommand === 'function') {
+          lex.dispatchCommand(clearSticky, undefined);
+        }
+      } catch {}
+      let clearedViaLexical = false;
+      if (typeof lex.update === 'function') {
+        try {
+          lex.update(
+            () => {
+              const root =
+                lex._pendingEditorState?._nodeMap?.get?.('root') ||
+                lex._editorState?._nodeMap?.get?.('root');
+              if (root && typeof root.clear === 'function') {
+                root.clear();
+                if (typeof root.select === 'function') root.select();
+                clearedViaLexical = true;
+              }
+            },
+            { discrete: true }
+          );
+        } catch {}
+      }
+      if (hasExistingContent() && typeof lex.dispatchCommand === 'function') {
+        try {
+          const selAll = findLexicalCommandByName(lex, 'SELECT_ALL_COMMAND');
+          const remTxt = findLexicalCommandByName(lex, 'REMOVE_TEXT_COMMAND');
+          const delChar = findLexicalCommandByName(lex, 'DELETE_CHARACTER_COMMAND');
+          if (selAll) lex.dispatchCommand(selAll, null);
+          if (remTxt) {
+            lex.dispatchCommand(remTxt, null);
+            clearedViaLexical = true;
+          } else if (delChar) {
+            lex.dispatchCommand(delChar, true);
+            clearedViaLexical = true;
+          }
+        } catch {}
+      }
+      if (!clearedViaLexical || hasExistingContent()) {
+        return false;
+      }
+      ed.focus();
+    }
+
+    let inserted = false;
+    const hasExecCommand = typeof document.execCommand === 'function';
+    if (hasExecCommand) {
+      try {
+        document.execCommand('selectAll', false, null);
+        inserted = Boolean(document.execCommand('insertText', false, cmdText));
+      } catch {}
+      return inserted;
+    } else {
+      let beforeInputCancelled = false;
+      if (typeof InputEvent === 'function' && typeof ed.dispatchEvent === 'function') {
+        try {
+          const evRes = ed.dispatchEvent(
+            new InputEvent('beforeinput', { bubbles: true, cancelable: true, data: cmdText, inputType: 'insertText' })
+          );
+          if (evRes === false) beforeInputCancelled = true;
+        } catch {}
+      }
+      if (beforeInputCancelled) return false;
+      if (cleanCompactCmd(getNonIconText(ed)) !== targetCmd) {
+        if (ed.__lexicalEditor) return false;
+        ed.textContent = cmdText;
+        if (typeof InputEvent === 'function') {
+          try {
+            ed.dispatchEvent(new InputEvent('input', { bubbles: true, data: cmdText, inputType: 'insertText' }));
+          } catch {}
+        }
+      }
+    }
+    return cleanCompactCmd(getNonIconText(ed)) === targetCmd || Boolean(findStandaloneSlashChip(ed, targetCmd));
+  }
+
+  function findStandaloneSlashChip(ed, cmdName) {
+    if (!ed || ed._agCsComposing) return null;
+    const target = String(cmdName || '').toLowerCase();
+    if (!target) return null;
+
+    const lex = ed.__lexicalEditor;
+    if (lex && typeof lex.getEditorState === 'function') {
+      try {
+        const root = lex.getEditorState()?.toJSON?.()?.root;
+        const paras = Array.isArray(root?.children) ? root.children : [];
+        const nonEmpty = paras.filter((p) => Array.isArray(p?.children) && p.children.length > 0);
+        if (nonEmpty.length !== 1) return null;
+        let slashMention = null;
+        for (const node of nonEmpty[0].children) {
+          if (isSlashMentionNode(node, target)) {
+            if (slashMention) return null;
+            slashMention = node;
+          } else if (node?.type === 'text' && cleanCompactCmd(node.text) === '') {
+            continue;
+          } else {
+            return null;
+          }
+        }
+        if (!slashMention) return null;
+      } catch {}
+    } else {
+      if (ed.querySelectorAll('p').length > 1) return null;
+      if (cleanCompactCmd(getNonIconText(ed)) !== target) return null;
+    }
+
+    const decorators = Array.from(ed.querySelectorAll('[data-lexical-decorator="true"]'));
+    for (const d of decorators) {
+      if (cleanCompactCmd(getNonIconText(d)) === target) return d;
+    }
+    const bdis = Array.from(ed.querySelectorAll('bdi'));
+    for (const b of bdis) {
+      if (cleanCompactCmd(getNonIconText(b)) === target) return b;
+    }
+    const spans = Array.from(ed.querySelectorAll('span'));
+    for (const sp of spans) {
+      if (
+        cleanCompactCmd(getNonIconText(sp)) === target &&
+        sp.querySelector('[data-symbol-name], .google-symbols, svg')
+      ) {
+        return sp;
+      }
+    }
+    return null;
+  }
+
+  function findStandaloneCompactChip(ed) {
+    return findStandaloneSlashChip(ed, 'compact');
+  }
+
+  function findStandaloneBtwChip(ed) {
+    return findStandaloneSlashChip(ed, 'btw');
+  }
+
+  function removeCompactGuideHint(wrap) {
+    if (!wrap) return;
+    const old = wrap.querySelector('.ag-cs-compact-hint');
+    if (old) old.remove();
+  }
+
+  let compactGuideHintsMounted = false;
+
+  function teardownCompactGuideHints() {
+    compactGuideHintsMounted = false;
+    for (const unsub of Array.from(lexCompactUnsubs)) {
+      try {
+        if (typeof unsub === 'function') unsub();
+      } catch {}
+    }
+    lexCompactUnsubs.clear();
+    if (typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.ag-cs-compact-hint').forEach((el) => {
+        try {
+          el.remove();
+        } catch {}
+      });
+    }
+  }
+
+  function syncCompactGuideHint(card, ui) {
+    if (!card || runtime.destroyed) return;
+    if (runtime.cfg.compactEnhance === false) {
+      if (compactGuideHintsMounted) teardownCompactGuideHints();
+      return;
+    }
+    const ed = card.querySelector('[contenteditable="true"]');
+    const wrap = ed?.parentElement || null;
+    if (!ed || !wrap) return;
+    compactGuideHintsMounted = true;
+
+    if (!ed._agCsCompactHintBound) {
+      ed._agCsCompactHintBound = true;
+      const onUpdate = () => syncCompactGuideHint(card, uiText(getLang()));
+      const onCompStart = () => {
+        ed._agCsComposing = true;
+        removeCompactGuideHint(wrap);
+      };
+      const onCompEnd = () => {
+        ed._agCsComposing = false;
+        onUpdate();
+      };
+      ed.addEventListener('compositionstart', onCompStart);
+      ed.addEventListener('compositionend', onCompEnd);
+      ed.addEventListener('input', onUpdate);
+      ed.addEventListener('keyup', onUpdate);
+      ed.addEventListener('focus', onUpdate);
+      ed.addEventListener('blur', onUpdate);
+      lexCompactUnsubs.add(() => {
+        try {
+          ed.removeEventListener('compositionstart', onCompStart);
+          ed.removeEventListener('compositionend', onCompEnd);
+          ed.removeEventListener('input', onUpdate);
+          ed.removeEventListener('keyup', onUpdate);
+          ed.removeEventListener('focus', onUpdate);
+          ed.removeEventListener('blur', onUpdate);
+        } catch {}
+        delete ed._agCsCompactHintBound;
+        delete ed._agCsComposing;
+      });
+    }
+
+    const lex = ed.__lexicalEditor;
+    if (lex && typeof lex.registerUpdateListener === 'function' && !ed._agCsLexCompactUnsub) {
+      try {
+        const unsub = lex.registerUpdateListener(() => {
+          if (runtime.destroyed) return;
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => syncCompactGuideHint(card, uiText(getLang())));
+          } else {
+            syncCompactGuideHint(card, uiText(getLang()));
+          }
+        });
+        if (typeof unsub === 'function') {
+          ed._agCsLexCompactUnsub = () => {
+            try {
+              unsub();
+            } catch {}
+            delete ed._agCsLexCompactUnsub;
+          };
+          lexCompactUnsubs.add(ed._agCsLexCompactUnsub);
+        } else {
+          ed._agCsLexCompactUnsub = true;
+        }
+      } catch {}
+    }
+
+    let chip = findStandaloneCompactChip(ed);
+    let hintKind = 'compact';
+    if (!chip) {
+      chip = findStandaloneBtwChip(ed);
+      hintKind = 'btw';
+    }
+    if (!chip) {
+      removeCompactGuideHint(wrap);
+      return;
+    }
+
+    let hint = wrap.querySelector('.ag-cs-compact-hint');
+    if (!hint) {
+      hint = document.createElement('span');
+      hint.className = 'ag-cs-compact-hint';
+      hint.setAttribute('aria-hidden', 'true');
+      hint.setAttribute('data-ag-no-i18n', '');
+      wrap.appendChild(hint);
+    }
+    if (hint.getAttribute('data-ag-cs-hint-kind') !== hintKind) {
+      hint.setAttribute('data-ag-cs-hint-kind', hintKind);
+    }
+    const hintText =
+      hintKind === 'btw'
+        ? ui?.btwGuideHint ||
+          'Side question: ask anything without interrupting the current chat · type and press Enter'
+        : ui?.compactGuideHint ||
+          'Optional: guide compaction (e.g. keep open plans, drop finished details) · Enter for default';
+    if (hint.textContent !== hintText) {
+      hint.textContent = hintText;
+    }
+
+    const chipRect = (() => {
+      const bdi = typeof chip.querySelector === 'function' ? chip.querySelector('bdi') : null;
+      if (bdi && typeof bdi.getBoundingClientRect === 'function') {
+        const br = bdi.getBoundingClientRect();
+        if (br && br.width > 0) return br;
+      }
+      return typeof chip.getBoundingClientRect === 'function'
+        ? chip.getBoundingClientRect()
+        : { left: 0, top: 0, right: 0, bottom: 0, height: 22 };
+    })();
+    const wrapRect = typeof wrap.getBoundingClientRect === 'function' ? wrap.getBoundingClientRect() : { left: 0, top: 0, right: 400 };
+    const edRect = typeof ed.getBoundingClientRect === 'function' ? ed.getBoundingClientRect() : wrapRect;
+    let padRight = 8;
+    try {
+      if (typeof getComputedStyle === 'function') {
+        padRight = parseFloat(getComputedStyle(ed)?.paddingRight) || 8;
+      }
+    } catch {}
+
+    const leftVal = `${Math.max(0, Math.round(chipRect.right - wrapRect.left + 8))}px`;
+    const topVal = `${Math.max(0, Math.round(chipRect.top - wrapRect.top))}px`;
+    const heightVal = `${Math.max(20, Math.round(chipRect.height || 22))}px`;
+    const rightVal = `${Math.max(12, Math.round(Math.max(0, wrapRect.right - edRect.right) + padRight + 6))}px`;
+
+    if (hint.style.left !== leftVal) hint.style.left = leftVal;
+    if (hint.style.top !== topVal) hint.style.top = topVal;
+    if (hint.style.height !== heightVal) hint.style.height = heightVal;
+    if (hint.style.lineHeight !== heightVal) hint.style.lineHeight = heightVal;
+    if (hint.style.right !== rightVal) hint.style.right = rightVal;
+  }
+
+  function tryAutoSelectSlashMenu(ed, cmdName) {
+    const target = String(cmdName || '').toLowerCase();
+    if (!target || !ed || !ed.isConnected || findStandaloneSlashChip(ed, target)) return true;
+    if (cleanCompactCmd(getNonIconText(ed)) !== target) return false;
+    const candidates = Array.from(
+      new Set(
+        document.querySelectorAll(
+          '[data-mention-menu] [role="option"], [role="option"], [role="menuitem"], [role="listbox"] button, [role="listbox"] > div'
+        )
+      )
+    );
+    const cmdBoundaryRe = new RegExp(`\\b${target}\\b`, 'i');
+    const cmdPrefixRe = new RegExp(`^\\/?${target}\\b`, 'i');
+    for (const el of candidates) {
+      if (!el || !el.isConnected) continue;
+      if (typeof el.getAttribute === 'function' && el.getAttribute('aria-disabled') === 'true') continue;
+      const labelEl = typeof el.querySelector === 'function' ? el.querySelector('[data-testid="menu-option-label"]') : null;
+      let isTargetOption = false;
+      if (labelEl) {
+        isTargetOption = cleanCompactCmd(getNonIconText(labelEl)) === target;
+      } else {
+        const txt = getNonIconText(el).replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 220) continue;
+        const descMatch =
+          target === 'compact'
+            ? /compact the conversation/i.test(txt)
+            : /side question|旁支|サイド質問|without interrupting/i.test(txt);
+        isTargetOption =
+          cmdBoundaryRe.test(txt) &&
+          (descMatch ||
+            (cmdPrefixRe.test(txt) &&
+              typeof el.matches === 'function' &&
+              el.matches('[role="option"], [role="listbox"] > div, [role="listbox"] button')));
+      }
+      if (!isTargetOption) continue;
+      const clickableTarget =
+        (labelEl && labelEl.parentElement && labelEl.parentElement !== el ? labelEl.parentElement : null) ||
+        (typeof el.querySelector === 'function'
+          ? el.querySelector('[class*="cursor-pointer"], button, a')
+          : null) ||
+        labelEl ||
+        el;
+      if (
+        typeof clickableTarget.getAttribute === 'function' &&
+        clickableTarget.getAttribute('aria-disabled') === 'true'
+      ) {
+        continue;
+      }
+      const rect = typeof clickableTarget.getBoundingClientRect === 'function' ? clickableTarget.getBoundingClientRect() : null;
+      if (rect && (rect.height <= 0 || rect.height >= 120)) continue;
+      try {
+        if (typeof clickableTarget.dispatchEvent === 'function' && typeof MouseEvent === 'function') {
+          clickableTarget.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+        }
+        if (typeof clickableTarget.click === 'function') {
+          clickableTarget.click();
+        } else if (typeof clickableTarget.dispatchEvent === 'function' && typeof MouseEvent === 'function') {
+          clickableTarget.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        }
+        return true;
+      } catch {}
+    }
+    return false;
+  }
+
+  function tryAutoSelectCompactMenu(ed) {
+    return tryAutoSelectSlashMenu(ed, 'compact');
+  }
+
+  function resolveCompactPresetText(ui) {
+    if (runtime.cfg?.compactEnhance === false) return '';
+    const mode = runtime.cfg?.compactPreset || 'clean';
+    if (mode === 'clean') {
+      return String(
+        ui?.compactPresetClean ||
+          'Drop verbose tool I/O, full logs, finished-task trial-and-error, and processed image/video details (keep conclusions only; for active unfinished tasks, extract key visual/content points first). Keep core business logic and architecture, finalized decisions, user preferences and rejected options, key constraints, full context of work in progress, and open TODOs.'
+      ).trim();
+    }
+    if (mode === 'dev') {
+      return String(
+        ui?.compactPresetDev ||
+          'Drop verbose tool I/O, raw file dumps, full diffs/logs, finished-task trial-and-error, and processed screenshot/video details (keep conclusions only; for active unfinished tasks, extract visual defects and locations first). Preserve core architecture, key file paths and symbol/API contracts, current branch, uncommitted changes and verification status, error root causes, known pitfalls, hard constraints and rejected options, active task details, and open TODOs.'
+      ).trim();
+    }
+    if (mode === 'continue') {
+      return String(
+        ui?.compactPresetContinue ||
+          'Drop verbose tool I/O/logs, finished-task trial-and-error, and processed image/video details (keep conclusions only; for active unfinished tasks, extract key points first). Preserve core architecture, hard constraints, user preferences/rejected options, the interrupted task checkpoint (progress, key paths, uncommitted changes, open errors, next action), and remaining TODOs. After compaction, resume immediately without recapping unless a user decision is required.'
+      ).trim();
+    }
+    if (mode === 'custom') {
+      return String(runtime.cfg?.compactCustomText || '').trim();
+    }
+    return '';
+  }
+
+  function insertCompactPresetAfterChip(ed, card, presetText) {
+    if (!ed || !ed.isConnected || !presetText || !findStandaloneCompactChip(ed)) return false;
+    try {
+      ed.focus();
+      try {
+        if (typeof window !== 'undefined' && typeof window.getSelection === 'function' && typeof document.createRange === 'function') {
+          const sel = window.getSelection();
+          if (sel) {
+            const range = document.createRange();
+            const target = ed.lastElementChild || ed;
+            range.selectNodeContents(target);
+            range.collapse(false);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+        }
+      } catch {}
+      const curTxt = getNonIconText(ed);
+      const payload = /\s$/.test(curTxt) ? presetText : ` ${presetText}`;
+      let inserted = false;
+      if (typeof document.execCommand === 'function') {
+        inserted = Boolean(document.execCommand('insertText', false, payload));
+      }
+      if (!inserted) {
+        if (typeof document.createTextNode === 'function') {
+          const target = ed.lastElementChild || ed;
+          target.appendChild(document.createTextNode(payload));
+        }
+        if (typeof InputEvent === 'function') {
+          ed.dispatchEvent(new InputEvent('input', { bubbles: true, data: payload, inputType: 'insertText' }));
+        }
+      }
+      syncCompactGuideHint(card, uiText(getLang()));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function findPrimaryComposerTarget(scopeEl, conversationId = '') {
+    if (scopeEl && (scopeEl.nodeType === 1 || typeof scopeEl.closest === 'function')) {
+      const scopedBox = scopeEl.closest?.('[data-testid="agent-input-box"]') || scopeEl;
+      const card =
+        scopeEl.closest?.('.surface-composer-card') ||
+        scopedBox?.querySelector?.('.surface-composer-card') ||
+        scopeEl;
+      const ed = scopedBox?.querySelector?.('[contenteditable="true"]') || null;
+      return {
+        card: ed ? card : null,
+        ed,
+        reason: ed ? '' : 'conversation_not_found',
+      };
+    }
+    const cards = Array.from(document.querySelectorAll('[data-testid="agent-input-box"] .surface-composer-card'));
+    const rawCid = String(conversationId || '').trim();
+    const hasExplicitCid = Boolean(rawCid);
+    const targetCid = normalizeCascadeId(rawCid);
+    if (hasExplicitCid) {
+      if (!targetCid) {
+        return { card: null, ed: null, reason: 'conversation_not_found' };
+      }
+      const matchedCard =
+        cards.find((c) => {
+          if (c.closest?.('[data-testid="subagent-tab-conversation"]')) return false;
+          const box = c.closest?.('[data-testid="agent-input-box"]');
+          const boxCid = resolveCascadeId(box);
+          return Boolean(boxCid && sameCascadeId(boxCid, targetCid));
+        }) || null;
+      if (!matchedCard) {
+        return { card: null, ed: null, reason: 'conversation_not_found' };
+      }
+      const ed = matchedCard.querySelector?.('[contenteditable="true"]') || null;
+      return {
+        card: matchedCard,
+        ed,
+        reason: ed ? '' : 'conversation_not_found',
+      };
+    }
+    const primaryCard =
+      cards.find((c) => !c.closest?.('[data-testid="subagent-tab-conversation"]')) ||
+      cards[0] ||
+      null;
+    const ed =
+      primaryCard?.querySelector?.('[contenteditable="true"]') ||
+      document.querySelector('[data-testid="agent-input-box"] [contenteditable="true"]') ||
+      null;
+    return { card: primaryCard, ed, reason: ed ? '' : 'composer_not_found' };
+  }
+
+  function fillBtwCommand(scopeEl, opts = {}) {
+    let resolvedScope = scopeEl;
+    let resolvedOpts = opts;
+    if (
+      resolvedScope &&
+      resolvedScope.nodeType !== 1 &&
+      typeof resolvedScope.closest !== 'function' &&
+      typeof resolvedScope === 'object'
+    ) {
+      resolvedOpts = resolvedScope;
+      resolvedScope = resolvedOpts.scopeEl || null;
+    }
+    const target = findPrimaryComposerTarget(resolvedScope, resolvedOpts?.conversationId || '');
+    const { card, ed } = target;
+    if (!ed) return { ok: false, reason: target.reason || 'composer_not_found' };
+    try {
+      const ui = uiText(getLang());
+      if (findStandaloneBtwChip(ed)) {
+        ed.focus();
+        syncCompactGuideHint(card, ui);
+        return { ok: true, reason: 'already_btw' };
+      }
+      const slashState = classifyComposerSlashState(ed);
+      if (slashState.state === 'standalone_slash' && slashState.cmd === 'btw') {
+        ed.focus();
+        syncCompactGuideHint(card, ui);
+        return { ok: true, reason: 'already_btw' };
+      }
+      if (slashState.state === 'draft') {
+        try {
+          ed.focus?.();
+        } catch {}
+        return { ok: false, action: 'draft_present', reason: 'draft_present' };
+      }
+      if (typeof window !== 'undefined' && typeof window.focus === 'function') {
+        try {
+          window.focus();
+        } catch {}
+      }
+      if (!clearComposerAndInsertSlashCommand(ed, '/btw')) {
+        try {
+          ed.focus?.();
+        } catch {}
+        return { ok: false, action: 'insert_failed', reason: 'insert_failed' };
+      }
+      const delays = [60, 100, 140, 200, 260];
+      let step = 0;
+      const scheduleTrackedTimer = (fn, delayMs) => {
+        const tid = setTimeout(() => {
+          runtime.submitSyncTimers.delete(tid);
+          fn();
+        }, delayMs);
+        runtime.submitSyncTimers.add(tid);
+      };
+      const refreshHint = () => {
+        if (!runtime.destroyed && ed.isConnected && card) syncCompactGuideHint(card, uiText(getLang()));
+      };
+      const runAttempt = () => {
+        if (runtime.destroyed || !ed.isConnected) return;
+        if (tryAutoSelectSlashMenu(ed, 'btw')) {
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(refreshHint);
+          scheduleTrackedTimer(refreshHint, 50);
+          scheduleTrackedTimer(refreshHint, 140);
+          return;
+        }
+        if (step < delays.length) {
+          scheduleTrackedTimer(runAttempt, delays[step++]);
+        }
+      };
+      scheduleTrackedTimer(runAttempt, delays[step++]);
+      return { ok: true, reason: 'composer_btw' };
+    } catch {
+      return { ok: false, reason: 'error' };
+    }
+  }
+
+  let cachedHostReduxStore = null;
+  let cachedHostReduxRootEl = null;
+  let cachedHostReduxProviderFiber = null;
+  let cachedHostReduxPath = null;
+
+  function resolveCachedFiberByPath(start, pathSteps) {
+    if (!start || !Array.isArray(pathSteps)) return null;
+    let cur = start;
+    for (let i = 0; i < pathSteps.length; i++) {
+      if (!cur) return null;
+      cur = cur[pathSteps[i]];
+    }
+    return cur || null;
+  }
+
+  function findHostReduxStore() {
+    try {
+      const rootEl = document.getElementById('root') || document.body?.firstElementChild;
+      if (!rootEl) {
+        cachedHostReduxStore = null;
+        cachedHostReduxRootEl = null;
+        cachedHostReduxProviderFiber = null;
+        cachedHostReduxPath = null;
+        return null;
+      }
+      const fk = Object.keys(rootEl).find((k) => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+      const start = fk ? rootEl[fk]?.current || rootEl[fk] : null;
+      if (!start) {
+        cachedHostReduxStore = null;
+        cachedHostReduxRootEl = null;
+        cachedHostReduxProviderFiber = null;
+        cachedHostReduxPath = null;
+        return null;
+      }
+      if (
+        cachedHostReduxStore &&
+        cachedHostReduxRootEl === rootEl &&
+        cachedHostReduxPath
+      ) {
+        const liveProvider = resolveCachedFiberByPath(start, cachedHostReduxPath);
+        const liveStore = liveProvider?.memoizedProps?.value?.store;
+        if (
+          liveProvider &&
+          liveStore &&
+          typeof liveStore.getState === 'function' &&
+          typeof liveStore.dispatch === 'function'
+        ) {
+          try {
+            liveStore.getState();
+            cachedHostReduxProviderFiber = liveProvider;
+            cachedHostReduxStore = liveStore;
+            return liveStore;
+          } catch {
+            cachedHostReduxStore = null;
+            cachedHostReduxRootEl = null;
+            cachedHostReduxProviderFiber = null;
+            cachedHostReduxPath = null;
+          }
+        }
+      }
+      const queue = [{ fiber: start, path: [] }];
+      let visited = 0;
+      while (queue.length && visited < 15000) {
+        const { fiber: f, path } = queue.shift();
+        visited++;
+        const val = f?.memoizedProps?.value;
+        if (
+          val &&
+          typeof val === 'object' &&
+          val.store &&
+          typeof val.store.getState === 'function' &&
+          typeof val.store.dispatch === 'function'
+        ) {
+          cachedHostReduxStore = val.store;
+          cachedHostReduxRootEl = rootEl;
+          cachedHostReduxProviderFiber = f;
+          cachedHostReduxPath = path;
+          return val.store;
+        }
+        if (f?.child) queue.push({ fiber: f.child, path: path.concat('child') });
+        if (f?.sibling) queue.push({ fiber: f.sibling, path: path.concat('sibling') });
+      }
+    } catch {}
+    cachedHostReduxStore = null;
+    cachedHostReduxRootEl = null;
+    cachedHostReduxProviderFiber = null;
+    cachedHostReduxPath = null;
+    return null;
+  }
+
+  function findVisibleConversationView() {
+    try {
+      const views = Array.from(document.querySelectorAll('[data-testid="conversation-view"]')).filter(
+        (v) => !v.closest?.('[data-testid="subagent-tab-conversation"], [data-testid="side-panel-v2"]')
+      );
+      if (views.length === 0) return null;
+      const isHiddenView = (v) => {
+        if (v.getAttribute?.('data-visible') === 'false') return true;
+        if (v.getAttribute?.('aria-hidden') === 'true') return true;
+        if (v.hidden === true) return true;
+        if (v.style?.display === 'none' || v.style?.visibility === 'hidden') return true;
+        if (typeof getComputedStyle === 'function') {
+          try {
+            const cs = getComputedStyle(v);
+            if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return true;
+          } catch {}
+        }
+        return false;
+      };
+      if (views.length === 1) {
+        return isHiddenView(views[0]) ? null : views[0];
+      }
+      const nonHidden = views.filter((v) => !isHiddenView(v));
+      if (nonHidden.length === 0) return null;
+      if (nonHidden.length === 1) return nonHidden[0];
+
+      // Multiple visible conversation views: disambiguate using route or Redux active cascadeId first
+      let authCid = '';
+      try {
+        const m = String(location?.pathname || '').match(/\/c\/([0-9a-f-]{8,})/i);
+        if (m && m[1]) authCid = normalizeCascadeId(m[1]) || m[1];
+      } catch {}
+      if (!authCid) {
+        try {
+          const storeCid = findHostReduxStore()?.getState?.()?.conversation?.convoState?.cascadeId;
+          if (typeof storeCid === 'string' && storeCid.trim()) {
+            authCid = normalizeCascadeId(storeCid) || storeCid.trim();
+          }
+        } catch {}
+      }
+      if (authCid) {
+        const matchedByAuth = nonHidden.find((v) => {
+          const vCid = normalizeCascadeId(v.getAttribute?.('data-cascade-id'));
+          if (vCid && sameCascadeId(vCid, authCid)) return true;
+          const boxCid = resolveCascadeId(v.querySelector?.('[data-testid="agent-input-box"]'));
+          return Boolean(boxCid && sameCascadeId(boxCid, authCid));
+        });
+        if (matchedByAuth) return matchedByAuth;
+      }
+
+      const explicitVisible = nonHidden.find((v) => v.getAttribute?.('data-visible') === 'true' || v.getAttribute?.('data-active') === 'true');
+      if (explicitVisible) return explicitVisible;
+      const withRect = nonHidden.find((v) => {
+        if (typeof v.getBoundingClientRect !== 'function') return false;
+        const r = v.getBoundingClientRect();
+        return Boolean(r && r.width > 0 && r.height > 0);
+      });
+      return withRect || nonHidden[0] || null;
+    } catch {
+      return null;
+    }
+  }
+
+  function layoutHasCascadeId(node, targetCid) {
+    if (!node || typeof node !== 'object' || !targetCid) return false;
+    if (typeof node.cascadeId === 'string' && sameCascadeId(node.cascadeId, targetCid)) return true;
+    if (Array.isArray(node.children)) {
+      for (const ch of node.children) {
+        if (layoutHasCascadeId(ch, targetCid)) return true;
+      }
+    }
+    return false;
+  }
+
+  function doesHostWindowOwnConversation(targetCid, store) {
+    const cleanCid = normalizeCascadeId(targetCid);
+    if (!cleanCid) return false;
+    try {
+      const m = String(location?.pathname || '').match(/\/c\/([0-9a-f-]{8,})/i);
+      if (m && m[1] && sameCascadeId(m[1], cleanCid)) return true;
+    } catch {}
+    try {
+      const views = Array.from(document.querySelectorAll('[data-testid="conversation-view"]'));
+      for (const v of views) {
+        if (v.closest?.('[data-testid="subagent-tab-conversation"], [data-testid="side-panel-v2"]')) continue;
+        const vCid = normalizeCascadeId(v.getAttribute?.('data-cascade-id'));
+        if (vCid && sameCascadeId(vCid, cleanCid)) return true;
+      }
+      const boxes = Array.from(document.querySelectorAll('[data-testid="agent-input-box"]'));
+      for (const b of boxes) {
+        if (b.closest?.('[data-testid="subagent-tab-conversation"], [data-testid="side-panel-v2"]')) continue;
+        const bCid = resolveCascadeId(b);
+        if (bCid && sameCascadeId(bCid, cleanCid)) return true;
+      }
+    } catch {}
+    try {
+      const state = store?.getState?.();
+      if (state) {
+        const activeFromStore = state.conversation?.convoState?.cascadeId;
+        if (activeFromStore && sameCascadeId(activeFromStore, cleanCid)) return true;
+        if (layoutHasCascadeId(state.multiConvoLayout?.rootNode, cleanCid)) return true;
+        if (state.sidePanelV2?.conversationPanes && state.sidePanelV2.conversationPanes[cleanCid]) return true;
+        if (state.sideQuestion?.states && state.sideQuestion.states[cleanCid]) return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  function resolveActiveConversationIdForHost(preferredId, store) {
+    const cleanPref = normalizeCascadeId(preferredId);
+    if (cleanPref) return cleanPref;
+    try {
+      const activeFromStore = store?.getState?.()?.conversation?.convoState?.cascadeId;
+      if (typeof activeFromStore === 'string' && activeFromStore.trim()) {
+        return normalizeCascadeId(activeFromStore) || activeFromStore.trim();
+      }
+    } catch {}
+    try {
+      const m = String(location?.pathname || '').match(/\/c\/([0-9a-f-]{8,})/i);
+      if (m && m[1]) return normalizeCascadeId(m[1]) || m[1];
+    } catch {}
+    try {
+      const layout = store?.getState?.()?.multiConvoLayout;
+      const walk = (node) => {
+        if (!node || typeof node !== 'object') return '';
+        if (typeof node.cascadeId === 'string' && node.cascadeId) return node.cascadeId;
+        if (Array.isArray(node.children)) {
+          for (const ch of node.children) {
+            const hit = walk(ch);
+            if (hit) return hit;
+          }
+        }
+        return '';
+      };
+      const fromLayout = walk(layout?.rootNode);
+      if (fromLayout) return normalizeCascadeId(fromLayout) || fromLayout;
+    } catch {}
+    try {
+      const visibleView = findVisibleConversationView();
+      if (visibleView) {
+        const attrId = normalizeCascadeId(visibleView.getAttribute?.('data-cascade-id'));
+        if (attrId) return attrId;
+        const box = visibleView.querySelector?.('[data-testid="agent-input-box"]');
+        const fromBox = resolveCascadeId(box);
+        if (fromBox) return fromBox;
+        return '';
+      }
+      const primaryBox = Array.from(document.querySelectorAll('[data-testid="agent-input-box"]')).find(
+        (b) => !b.closest?.('[data-testid="subagent-tab-conversation"]') && !b.closest?.('[data-testid="side-panel-v2"]')
+      );
+      const fromDom = resolveCascadeId(primaryBox);
+      if (fromDom) return fromDom;
+    } catch {}
+    return '';
+  }
+
+  function parseSummaryTimestampMs(ts) {
+    if (!ts) return 0;
+    if (typeof ts === 'number' && Number.isFinite(ts)) return ts;
+    if (typeof ts === 'string') {
+      const parsed = Date.parse(ts);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    if (typeof ts === 'object' && ts.seconds != null) {
+      const sec = Number(ts.seconds);
+      if (Number.isFinite(sec) && sec > 0) return sec * 1000;
+    }
+    return 0;
+  }
+
+  function isSummaryRunningStatus(status) {
+    if (status === 2) return true;
+    const s = String(status || '').toUpperCase();
+    return s.includes('RUNNING') || s.includes('CANCELLING');
+  }
+
+  function getSideQuestionsState(preferredConversationId = '') {
+    const store = findHostReduxStore();
+    const rawPref = String(preferredConversationId || '').trim();
+    if (rawPref) {
+      const reqCid = normalizeCascadeId(rawPref);
+      if (!reqCid || !doesHostWindowOwnConversation(reqCid, store)) {
+        return { ok: false, reason: 'conversation_not_found', action: 'conversation_not_found', items: [] };
+      }
+    }
+    const cid = resolveActiveConversationIdForHost(rawPref, store);
+    if (!store || !cid) {
+      return { ok: true, conversationId: cid || '', items: [] };
+    }
+    const state = store.getState() || {};
+    const pane = state.sidePanelV2?.conversationPanes?.[cid] || {};
+    const openTabs = Array.isArray(pane.tabs) ? pane.tabs : [];
+    const closedTabs = Array.isArray(pane.closedTabs) ? pane.closedTabs : [];
+    const summaries = state.trajectorySummaries?.summaries || {};
+    const parentSummary = summaries[cid] || {};
+    const sqTitlesMap =
+      parentSummary?.annotations?.sideQuestionTitles && typeof parentSummary.annotations.sideQuestionTitles === 'object'
+        ? parentSummary.annotations.sideQuestionTitles
+        : {};
+    const persistedSqIds = Array.isArray(parentSummary?.annotations?.sideQuestionCascadeIds)
+      ? parentSummary.annotations.sideQuestionCascadeIds
+      : [];
+    const openSideTabIds = new Set(
+      openTabs
+        .filter((t) => t?.content?.type === 'sideQuestionView')
+        .map((t) => String(t.id || ''))
+    );
+
+    const items = [];
+    const byKey = new Map();
+    const mergeItem = (raw) => {
+      const cascadeId = String(raw.cascadeId || '').trim();
+      const tabId =
+        String(raw.tabId || '').trim() ||
+        (cascadeId ? `side_question__${cascadeId}` : 'side_question__draft');
+      const sqSum = cascadeId ? summaries[cascadeId] : null;
+      const resolvedTitle =
+        String(raw.question || '').trim() ||
+        (cascadeId ? String(sqTitlesMap[cascadeId] || '').trim() : '') ||
+        String(sqSum?.annotations?.title || sqSum?.summary || '').trim();
+      const dedupeKey = cascadeId ? `c:${cascadeId}` : tabId ? `t:${tabId}:${resolvedTitle.slice(0, 48)}` : `q:${resolvedTitle}`;
+      const isOpen = openSideTabIds.has(tabId) || Boolean(raw.isOpenTab);
+      const isRunning = Boolean(raw.isRunning) || isSummaryRunningStatus(sqSum?.status);
+      const stepCount = Math.max(Number(raw.stepCount || 0) || 0, Number(sqSum?.stepCount || 0) || 0);
+      const ts = Math.max(
+        Number(raw.startTimestamp || 0) || 0,
+        parseSummaryTimestampMs(sqSum?.lastModifiedTime),
+        parseSummaryTimestampMs(sqSum?.createdTime)
+      );
+
+      const existing = byKey.get(dedupeKey);
+      if (existing) {
+        if (!existing.question && resolvedTitle) existing.question = resolvedTitle;
+        if (!existing.tabId && tabId) existing.tabId = tabId;
+        if (isOpen) {
+          existing.isOpenTab = true;
+          existing.minimized = false;
+        }
+        if (isRunning) existing.isRunning = true;
+        if (stepCount > existing.stepCount) existing.stepCount = stepCount;
+        if (ts > existing.startTimestamp) existing.startTimestamp = ts;
+        if (existing.index === null && Number.isInteger(raw.index)) existing.index = raw.index;
+        return;
+      }
+
+      const entry = {
+        id: cascadeId || tabId || `sq_${items.length}`,
+        cascadeId,
+        tabId,
+        question: resolvedTitle,
+        mode: String(raw.mode || 'btw'),
+        minimized: isOpen ? Boolean(raw.minimized && !isOpen) : raw.minimized !== false,
+        isOpenTab: isOpen,
+        isRunning,
+        stepCount,
+        index: Number.isInteger(raw.index) ? raw.index : null,
+        startTimestamp: ts,
+      };
+      byKey.set(dedupeKey, entry);
+      items.push(entry);
+    };
+
+    const sqState = state.sideQuestion?.states?.[cid];
+    if (sqState && typeof sqState === 'object') {
+      const hist = Array.isArray(sqState.history) && sqState.history.length > 0
+        ? sqState.history
+        : sqState.question || sqState.cascadeId
+        ? [{ question: sqState.question, cascadeId: sqState.cascadeId, startTimestamp: sqState.startTimestamp, mode: sqState.mode }]
+        : [];
+      hist.forEach((h, idx) => {
+        if (!h || (!h.question && !h.cascadeId)) return;
+        mergeItem({
+          cascadeId: h.cascadeId || '',
+          question: h.question || '',
+          mode: h.mode || sqState.mode || 'btw',
+          minimized: Boolean(sqState.minimized),
+          index: idx,
+          startTimestamp: h.startTimestamp || 0,
+        });
+      });
+    }
+
+    const forks = state.ephemeralFork?.forks || {};
+    for (const [forkId, meta] of Object.entries(forks)) {
+      if (!meta || meta.parentConversationId !== cid) continue;
+      mergeItem({
+        cascadeId: forkId,
+        question: meta.question || '',
+        mode: 'btw',
+        minimized: !openSideTabIds.has(`side_question__${forkId}`),
+        startTimestamp: meta.startTimestamp || 0,
+      });
+    }
+
+    for (const tab of openTabs) {
+      if (tab?.content?.type !== 'sideQuestionView') continue;
+      const fCid = String(tab.content?.sideQuestionView?.cascadeId || '').trim();
+      mergeItem({
+        cascadeId: fCid,
+        tabId: String(tab.id || ''),
+        question: String(tab.content?.sideQuestionView?.question || '').trim(),
+        mode: 'btw',
+        isOpenTab: true,
+        minimized: false,
+      });
+    }
+
+    for (const entry of closedTabs) {
+      const tab = entry?.tab || entry;
+      if (tab?.content?.type !== 'sideQuestionView') continue;
+      const fCid = String(tab.content?.sideQuestionView?.cascadeId || '').trim();
+      mergeItem({
+        cascadeId: fCid,
+        tabId: String(tab.id || ''),
+        question: String(tab.content?.sideQuestionView?.question || '').trim(),
+        mode: 'btw',
+        minimized: true,
+      });
+    }
+
+    for (const sqId of persistedSqIds) {
+      const fCid = String(sqId || '').trim();
+      if (!fCid) continue;
+      mergeItem({
+        cascadeId: fCid,
+        tabId: `side_question__${fCid}`,
+        question: String(sqTitlesMap[fCid] || '').trim(),
+        mode: 'btw',
+        minimized: !openSideTabIds.has(`side_question__${fCid}`),
+      });
+    }
+
+    for (const [sqId, title] of Object.entries(sqTitlesMap)) {
+      const fCid = String(sqId || '').trim();
+      if (!fCid) continue;
+      mergeItem({
+        cascadeId: fCid,
+        tabId: `side_question__${fCid}`,
+        question: String(title || '').trim(),
+        mode: 'btw',
+        minimized: !openSideTabIds.has(`side_question__${fCid}`),
+      });
+    }
+
+    items.sort((a, b) => {
+      if (Boolean(b.isRunning) !== Boolean(a.isRunning)) return b.isRunning ? 1 : -1;
+      if (Boolean(b.isOpenTab) !== Boolean(a.isOpenTab)) return b.isOpenTab ? 1 : -1;
+      return (b.startTimestamp || 0) - (a.startTimestamp || 0);
+    });
+    return { ok: true, conversationId: cid, items };
+  }
+
+  let sideQuestionRestoreGen = 0;
+  let sideQuestionRestoreActive = null;
+  let internalSideQuestionClick = false;
+  const sideQuestionRestoreTimers = new Set();
+
+  function cancelSideQuestionRestore() {
+    sideQuestionRestoreGen += 1;
+    sideQuestionRestoreActive = null;
+    for (const tid of sideQuestionRestoreTimers) {
+      clearTimeout(tid);
+    }
+    sideQuestionRestoreTimers.clear();
+  }
+
+  function openSideQuestion(opts = {}) {
+    const store = findHostReduxStore();
+    const rawCid = String(opts?.conversationId || '').trim();
+    if (rawCid) {
+      const reqCid = normalizeCascadeId(rawCid);
+      if (!reqCid || !doesHostWindowOwnConversation(reqCid, store)) {
+        return {
+          ok: false,
+          action: 'conversation_not_found',
+          reason: 'conversation_not_found',
+          conversationId: '',
+        };
+      }
+    }
+    const cid = resolveActiveConversationIdForHost(rawCid, store);
+    if (opts?.forceNew) {
+      const res = fillBtwCommand({ conversationId: cid });
+      return {
+        ok: Boolean(res?.ok),
+        action: res?.ok ? 'composer_btw' : (res?.action || res?.reason || 'composer_not_found'),
+        reason: res?.ok ? '' : (res?.reason || 'composer_not_found'),
+        conversationId: cid,
+      };
+    }
+
+    const snap = getSideQuestionsState(cid);
+    if (snap && snap.ok === false) {
+      return {
+        ok: false,
+        action: snap.action || 'conversation_not_found',
+        reason: snap.reason || 'conversation_not_found',
+        conversationId: '',
+      };
+    }
+    const items = Array.isArray(snap.items) ? snap.items : [];
+    const reqCascadeId = String(opts?.cascadeId || '').trim();
+    const reqTabId = String(opts?.tabId || '').trim();
+    const hasExplicitIndex = opts?.index !== undefined && opts?.index !== null && opts?.index !== '';
+    const reqIndex = Number.isInteger(opts?.index) && opts.index >= 0 ? opts.index : null;
+    const hasExplicitTarget = Boolean(reqCascadeId || reqTabId || hasExplicitIndex);
+
+    let target = null;
+    if (reqCascadeId) {
+      target = items.find((it) => it.cascadeId === reqCascadeId) || null;
+    } else if (reqTabId) {
+      target = items.find((it) => it.tabId === reqTabId) || null;
+    } else if (hasExplicitIndex) {
+      target = reqIndex !== null ? (items.find((it) => it.index === reqIndex) || null) : null;
+    } else {
+      target = items[0] || null;
+    }
+
+    if (hasExplicitTarget && (!target || !store || !cid)) {
+      return {
+        ok: false,
+        action: 'side_question_not_found',
+        reason: 'side_question_not_found',
+        conversationId: cid,
+      };
+    }
+
+    if (!target || !store || !cid) {
+      const res = fillBtwCommand({ conversationId: cid });
+      return {
+        ok: Boolean(res?.ok),
+        action: res?.ok ? 'composer_btw' : (res?.action || res?.reason || 'composer_not_found'),
+        reason: res?.ok ? '' : (res?.reason || 'composer_not_found'),
+        conversationId: cid,
+      };
+    }
+
+    try {
+      const sqState = store.getState()?.sideQuestion?.states?.[cid];
+      if (sqState) {
+        const idxToSelect = reqIndex !== null ? reqIndex : Number.isInteger(target.index) ? target.index : null;
+        if (idxToSelect !== null) {
+          store.dispatch({ type: 'sideQuestion/setSideQuestionIndex', payload: { conversationId: cid, index: idxToSelect } });
+        }
+        store.dispatch({ type: 'sideQuestion/restoreSideQuestion', payload: cid });
+      }
+
+      const tabId = target.tabId || (target.cascadeId ? `side_question__${target.cascadeId}` : 'side_question__draft');
+      const sideQuestionView = target.cascadeId ? { cascadeId: target.cascadeId } : {};
+      const panelScope = { kind: 'cascadeId', cascadeId: cid };
+      store.dispatch({
+        type: 'sidePanelV2/setContent',
+        payload: {
+          panelScope,
+          content: { type: 'sideQuestionView', sideQuestionView },
+          tabId,
+          keepOpen: true,
+        },
+      });
+      store.dispatch({
+        type: 'sidePanelV2/setActiveTab',
+        payload: {
+          panelScope,
+          tabId,
+        },
+      });
+
+      const auxPane = document.querySelector('[data-aux-pane-open]');
+      if (auxPane && auxPane.getAttribute('data-aux-pane-open') === 'false') {
+        const toggleBtn = document.querySelector('[data-testid="toggle-aux-sidebar"]');
+        if (toggleBtn && typeof toggleBtn.click === 'function') toggleBtn.click();
+      }
+      const toolbarBtn = document.querySelector('[data-testid="side-question-toolbar-button"]');
+      if (toolbarBtn && typeof toolbarBtn.click === 'function' && store.getState()?.sideQuestion?.states?.[cid]?.minimized) {
+        toolbarBtn.click();
+      }
+
+      cancelSideQuestionRestore();
+      const restoreGen = sideQuestionRestoreGen;
+      const initialActiveTabId = document.querySelector('[data-side-panel-strip]')?.getAttribute('data-active-tab-id') || '';
+      sideQuestionRestoreActive = {
+        gen: restoreGen,
+        conversationId: cid,
+        tabId,
+        sawTargetActive: initialActiveTabId === tabId,
+      };
+
+      const focusSideQuestionTab = () => {
+        if (
+          runtime.destroyed ||
+          restoreGen !== sideQuestionRestoreGen ||
+          !sideQuestionRestoreActive ||
+          sideQuestionRestoreActive.gen !== restoreGen
+        ) {
+          return;
+        }
+        const liveCid = resolveActiveConversationIdForHost('', findHostReduxStore());
+        if (cid && liveCid && !sameCascadeId(liveCid, cid)) {
+          cancelSideQuestionRestore();
+          return;
+        }
+        try {
+          const strip = document.querySelector('[data-side-panel-strip]');
+          const curTabId = strip ? (strip.getAttribute('data-active-tab-id') || '') : '';
+          if (curTabId === tabId) {
+            sideQuestionRestoreActive.sawTargetActive = true;
+          } else if (sideQuestionRestoreActive.sawTargetActive) {
+            cancelSideQuestionRestore();
+            return;
+          } else if (curTabId && initialActiveTabId && curTabId !== initialActiveTabId) {
+            cancelSideQuestionRestore();
+            return;
+          }
+          if (strip && curTabId !== tabId) {
+            const tabBtns = Array.from(strip.querySelectorAll('button, [role="tab"]'));
+            const matchBtn = tabBtns.find((btn) => {
+              const idAttr = btn.getAttribute('data-tab-id') || btn.closest?.('[data-tab-id]')?.getAttribute('data-tab-id') || '';
+              return idAttr === tabId;
+            });
+            if (matchBtn && typeof matchBtn.click === 'function') {
+              internalSideQuestionClick = true;
+              try {
+                matchBtn.click();
+              } finally {
+                internalSideQuestionClick = false;
+              }
+            }
+          }
+          const afterTabId = strip ? (strip.getAttribute('data-active-tab-id') || '') : '';
+          if (afterTabId === tabId) {
+            sideQuestionRestoreActive.sawTargetActive = true;
+          }
+          const auxOpenAttr = document.querySelector('[data-aux-pane-open]')?.getAttribute('data-aux-pane-open');
+          const isTargetTabActive = (!strip || afterTabId === tabId) && auxOpenAttr !== 'false';
+          if (isTargetTabActive && restoreGen === sideQuestionRestoreGen) {
+            const sidePane = document.querySelector('[data-aux-pane-open="true"], [data-testid="side-panel-v2"]');
+            const sqEditor = sidePane?.querySelector?.('[data-testid="agent-input-box"] [contenteditable="true"]');
+            if (sqEditor && typeof sqEditor.focus === 'function') {
+              sqEditor.focus();
+            }
+          }
+        } catch {}
+      };
+      focusSideQuestionTab();
+      if (typeof setTimeout === 'function') {
+        for (const delayMs of [40, 140]) {
+          const tid = setTimeout(() => {
+            sideQuestionRestoreTimers.delete(tid);
+            focusSideQuestionTab();
+          }, delayMs);
+          sideQuestionRestoreTimers.add(tid);
+        }
+      }
+
+      return { ok: true, action: 'restored', conversationId: cid, cascadeId: target.cascadeId || '', tabId };
+    } catch {
+      return { ok: false, action: 'restore_failed', conversationId: cid };
+    }
+  }
+
+  function fillCompactCommand(scopeEl) {
+    const scopedBox = scopeEl?.closest?.('[data-testid="agent-input-box"]') || scopeEl;
+    const card =
+      scopeEl?.closest?.('.surface-composer-card') ||
+      scopedBox?.querySelector?.('.surface-composer-card') ||
+      scopeEl;
+    const ed =
+      scopedBox?.querySelector?.('[contenteditable="true"]') ||
+      document.querySelector('[data-testid="agent-input-box"] [contenteditable="true"]');
+    if (!ed) return false;
+    try {
+      const ui = uiText(getLang());
+      const presetText = resolveCompactPresetText(ui);
+      if (findStandaloneCompactChip(ed)) {
+        ed.focus();
+        if (presetText) {
+          insertCompactPresetAfterChip(ed, card, presetText);
+        } else {
+          syncCompactGuideHint(card, ui);
+        }
+        return true;
+      }
+      const slashState = classifyComposerSlashState(ed);
+      if (slashState.state === 'standalone_slash' && slashState.cmd === 'compact') {
+        ed.focus();
+        if (presetText && !slashState.hasPreset) {
+          insertCompactPresetAfterChip(ed, card, presetText);
+        } else {
+          syncCompactGuideHint(card, ui);
+        }
+        return true;
+      }
+      if (slashState.state === 'draft') {
+        try {
+          ed.focus?.();
+        } catch {}
+        return false;
+      }
+      if (!clearComposerAndInsertSlashCommand(ed, '/compact')) {
+        try {
+          ed.focus?.();
+        } catch {}
+        return false;
+      }
+      const delays = [60, 100, 140, 200, 250];
+      let step = 0;
+      const schedulePresetOrHint = () => {
+        if (!presetText) {
+          const refreshHint = () => {
+            if (!runtime.destroyed && ed.isConnected) syncCompactGuideHint(card, uiText(getLang()));
+          };
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(refreshHint);
+          setTimeout(refreshHint, 40);
+          return;
+        }
+        const presetDelays = [40, 80, 140, 220];
+        let pStep = 0;
+        const tryInsertPreset = () => {
+          if (runtime.destroyed || !ed.isConnected) return;
+          if (insertCompactPresetAfterChip(ed, card, presetText)) return;
+          if (pStep < presetDelays.length) {
+            setTimeout(tryInsertPreset, presetDelays[pStep++]);
+          }
+        };
+        setTimeout(tryInsertPreset, presetDelays[pStep++]);
+      };
+      const runAttempt = () => {
+        if (runtime.destroyed || !ed.isConnected) return;
+        if (tryAutoSelectCompactMenu(ed)) {
+          schedulePresetOrHint();
+          return;
+        }
+        if (step < delays.length) {
+          setTimeout(runAttempt, delays[step++]);
+        }
+      };
+      setTimeout(runAttempt, delays[step++]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return {
+    MAX_ACTIVE_TRAJ_CACHE, MAX_SUBAGENT_TRAJ_CACHE, activeTrajCache, subagentTrajCache,
+    pruneMapCache, knownModelMaxCtx, expandedHudGroups, normalizeModelCtxKey,
+    getKnownMaxContextForCard, createEmptyConvoData, resolveCardConvoData, closeContextPopover,
+    formatCompactK, escapeHtml, getCurrentModelLabel, clearQuotaFeedback, setQuotaFeedback,
+    getQuotaManualCooldown, formatQuotaCooldownWait, syncPassiveQuotaCache,
+    refreshQuotaManually, resolveEffectiveRingMode, isQuotaRingMode, getRingTelemetryForCard,
+    teardownCompactGuideHints, syncCompactGuideHint, fillBtwCommand, findHostReduxStore,
+    findVisibleConversationView, resolveActiveConversationIdForHost, getSideQuestionsState,
+    cancelSideQuestionRestore, openSideQuestion, fillCompactCommand,
+    get cachedQuotaData() { return cachedQuotaData; },
+    set cachedQuotaData(value) { cachedQuotaData = value; },
+    get quotaFetchPromise() { return quotaFetchPromise; },
+    set quotaFetchPromise(value) { quotaFetchPromise = value; },
+    get quotaRequestGen() { return quotaRequestGen; },
+    set quotaRequestGen(value) { quotaRequestGen = value; },
+    get lastManualQuotaRefreshAt() { return lastManualQuotaRefreshAt; },
+    set lastManualQuotaRefreshAt(value) { lastManualQuotaRefreshAt = value; },
+    get manualQuotaSnapshot() { return manualQuotaSnapshot; },
+    set manualQuotaSnapshot(value) { manualQuotaSnapshot = value; },
+    get quotaCacheSource() { return quotaCacheSource; },
+    set quotaCacheSource(value) { quotaCacheSource = value; },
+    get quotaCacheUpdatedAt() { return quotaCacheUpdatedAt; },
+    set quotaCacheUpdatedAt(value) { quotaCacheUpdatedAt = value; },
+    get quotaPassiveSig() { return quotaPassiveSig; },
+    set quotaPassiveSig(value) { quotaPassiveSig = value; },
+    get quotaFeedback() { return quotaFeedback; },
+    get openPopover() { return openPopover; },
+    set openPopover(value) { openPopover = value; },
+    get openPopoverAnchor() { return openPopoverAnchor; },
+    set openPopoverAnchor(value) { openPopoverAnchor = value; },
+    get quotaTip() { return quotaTip; },
+    set quotaTip(value) { quotaTip = value; },
+    get quotaTipOwner() { return quotaTipOwner; },
+    set quotaTipOwner(value) { quotaTipOwner = value; },
+    get openPopoverCascadeId() { return openPopoverCascadeId; },
+    set openPopoverCascadeId(value) { openPopoverCascadeId = value; },
+    get activeHudTab() { return activeHudTab; },
+    set activeHudTab(value) { activeHudTab = value; },
+    get compactGuideHintsMounted() { return compactGuideHintsMounted; },
+    get cachedHostReduxStore() { return cachedHostReduxStore; },
+    set cachedHostReduxStore(value) { cachedHostReduxStore = value; },
+    get cachedHostReduxRootEl() { return cachedHostReduxRootEl; },
+    set cachedHostReduxRootEl(value) { cachedHostReduxRootEl = value; },
+    get cachedHostReduxProviderFiber() { return cachedHostReduxProviderFiber; },
+    set cachedHostReduxProviderFiber(value) { cachedHostReduxProviderFiber = value; },
+    get sideQuestionRestoreActive() { return sideQuestionRestoreActive; },
+    get internalSideQuestionClick() { return internalSideQuestionClick; },
+  };
+});

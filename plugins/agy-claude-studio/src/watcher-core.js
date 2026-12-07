@@ -291,7 +291,10 @@ async function startWatchController(options = {}) {
             const scene = msg.scene === 'long' ? 'long' : 'thought';
             const freshCdp = require('./cdp');
             const cfg = freshCdp.readConfig();
-            if (cfg.receivePrerelease !== true || cfg.thoughtTranslate === false) {
+            const allowed = typeof freshCdp.isThoughtTranslateAllowed === 'function'
+              ? freshCdp.isThoughtTranslateAllowed(cfg)
+              : cfg.thoughtTranslate !== false;
+            if (!allowed) {
               if (!session.closed && requestId) {
                 session
                   .evaluate(`window.__agClaudeStudio?.onAiTranslateResult?.(${JSON.stringify({ requestId, ok: false, translatedText: '', provider: '', modelUsed: '', cached: false, latencyMs: 0, fallbackReason: '', error: 'thought_translate_disabled' })})`)
@@ -594,7 +597,7 @@ async function startWatchController(options = {}) {
   }
 
   try {
-    fsWatcher = fs.watch(__dirname, (_, filename) => {
+    fsWatcher = fs.watch(__dirname, { recursive: true }, (_, filename) => {
       if (stopped || !filename) return;
       if (filename.startsWith('.')) return;
       if (!/\.(css|js|json)$/i.test(filename)) return;

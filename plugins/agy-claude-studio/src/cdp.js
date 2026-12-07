@@ -7,7 +7,7 @@ const { execFileSync, spawn } = require('child_process');
 
 const STYLE_ID = 'ag-claude-studio-css';
 const LEGACY_STYLE_ID = 'ag-claude-style-css';
-const PLUGIN_VERSION = '2.4.0';
+const PLUGIN_VERSION = '2.4.2';
 const SETTING_BINDING = '__agClaudeStudioSetting';
 const STARTUP_GRACE_SECONDS = 90;
 const IS_MAC = process.platform === 'darwin';
@@ -135,13 +135,14 @@ function atomicWriteFileSync(filePath, content) {
   }
 }
 
-const CURRENT_CONFIG_SCHEMA_VERSION = 2;
+const CURRENT_CONFIG_SCHEMA_VERSION = 3;
 
 const DEFAULT_CONFIG = {
   configSchemaVersion: CURRENT_CONFIG_SCHEMA_VERSION,
   language: 'zh-CN',
   palette: 'claude',
   glassEffect: true,
+  sidebarGlassOpacity: 100,
   homeLayout: 'studio',
   homeRipple: true,
   composerRestyle: true,
@@ -157,6 +158,7 @@ const DEFAULT_CONFIG = {
   turnBadges: true,
   hudTopBar: true,
   hudTopBarMode: 'remaining',
+  hudTopBarQuota: true,
   hudBottomBar: false,
   hudRimProgress: false,
   effortSliderStyle: 'chatgpt',
@@ -172,8 +174,9 @@ const DEFAULT_CONFIG = {
   orchestratorSwitch: true,
   pluginPageTranslate: true,
   fileLinkContextMenu: true,
+  conversationFork: true,
   thoughtTranslate: true,
-  thoughtAutoTranslate: true,
+  thoughtAutoTranslate: false,
   thoughtAutoExpand: true,
   toolbarPluginPin: true,
   quotaAutoRetry: true,
@@ -201,11 +204,12 @@ const CONFIG_VALIDATORS = {
   pinRightPane: ['off', 'studio'],
   usageStatsEnabled: 'boolean',
   inlineStats: 'boolean',
-  ringMode: ['quota', 'quota-used', 'off'],
+  ringMode: ['quota', 'quota-used', 'context', 'context-used', 'off'],
   nativeContextRing: ['hide', 'auto'],
   turnBadges: 'boolean',
   hudTopBar: 'boolean',
   hudTopBarMode: ['remaining', 'used'],
+  hudTopBarQuota: 'boolean',
   hudBottomBar: 'boolean',
   hudRimProgress: 'boolean',
   effortSliderStyle: ['claude', 'chatgpt', 'off'],
@@ -220,6 +224,7 @@ const CONFIG_VALIDATORS = {
   orchestratorSwitch: 'boolean',
   pluginPageTranslate: 'boolean',
   fileLinkContextMenu: 'boolean',
+  conversationFork: 'boolean',
   thoughtTranslate: 'boolean',
   thoughtAutoTranslate: 'boolean',
   thoughtAutoExpand: 'boolean',
@@ -278,6 +283,9 @@ function sanitizePinnedToolbarPlugins(raw) {
 function validateConfigSetting(key, value) {
   if (key === 'pollIntervalMs') {
     return Number.isInteger(value) && value >= 250 && value <= 60000;
+  }
+  if (key === 'sidebarGlassOpacity') {
+    return Number.isInteger(value) && value >= 0 && value <= 100;
   }
   if (key === 'i18nIgnoreSelectors') {
     if (!Array.isArray(value) || value.length > 50) return false;
@@ -346,11 +354,6 @@ function sanitizeConfig(raw) {
   }
   out.i18nIgnoreSelectors = sanitizeSelectorList(out.i18nIgnoreSelectors);
   out.pinnedToolbarPlugins = sanitizePinnedToolbarPlugins(out.pinnedToolbarPlugins);
-  if (out.ringMode === 'context') {
-    out.ringMode = 'quota';
-  } else if (out.ringMode === 'context-used') {
-    out.ringMode = 'quota-used';
-  }
   if (out.nativeContextRing === true) {
     out.nativeContextRing = 'auto';
   } else if (out.nativeContextRing === false) {
@@ -370,6 +373,22 @@ function sanitizeConfig(raw) {
   if (!Number.isInteger(out.pollIntervalMs) || out.pollIntervalMs < 250 || out.pollIntervalMs > 60000) {
     out.pollIntervalMs = DEFAULT_CONFIG.pollIntervalMs;
   }
+  if (!Number.isInteger(out.sidebarGlassOpacity) || out.sidebarGlassOpacity < 0 || out.sidebarGlassOpacity > 100) {
+    out.sidebarGlassOpacity = DEFAULT_CONFIG.sidebarGlassOpacity;
+  }
+  // Legacy callers passing sidebarGlass before schema v3: preserve explicit true (defaulting to 72%),
+  // and map explicit false to 100% solid so unified glassEffect never turns solid sidebars translucent.
+  // For schema v3+, ignore any stale sidebarGlass field (e.g. written by an older running Sidecar process)
+  // and treat sidebarGlassOpacity as the single source of truth.
+  const rawSchemaVer =
+    raw && typeof raw === 'object' && Number.isInteger(raw.configSchemaVersion) ? raw.configSchemaVersion : null;
+  if (raw && typeof raw === 'object' && 'sidebarGlass' in raw && (rawSchemaVer === null || rawSchemaVer < 3)) {
+    if (raw.sidebarGlass === true && !Number.isInteger(raw.sidebarGlassOpacity)) {
+      out.sidebarGlassOpacity = 72;
+    } else if (raw.sidebarGlass === false) {
+      out.sidebarGlassOpacity = 100;
+    }
+  }
   out.compactCustomText =
     typeof out.compactCustomText === 'string' ? out.compactCustomText.replace(/\0/g, '').slice(0, 600) : '';
   out.configSchemaVersion =
@@ -379,6 +398,10 @@ function sanitizeConfig(raw) {
   return out;
 }
 
+function isThoughtTranslateAllowed(cfg) {
+  return cfg?.thoughtTranslate !== false;
+}
+
 function upgradePersistedConfig(raw) {
   const prevSchema =
     raw && typeof raw === 'object' && Number.isInteger(raw.configSchemaVersion)
@@ -386,10 +409,34 @@ function upgradePersistedConfig(raw) {
       : 1;
   const config = sanitizeConfig(raw);
   let migrated = false;
-  if (prevSchema < CURRENT_CONFIG_SCHEMA_VERSION) {
+  if (prevSchema < 2) {
     // Schema v2: independent 3-column Claude Studio dock no longer blocks browser/files/terminal,
     // so enable pinRightPane ('studio') once when upgrading from v1 configs.
     config.pinRightPane = 'studio';
+    migrated = true;
+  }
+  if (prevSchema < 3) {
+    // Schema v3: unified glassEffect + sidebarGlassOpacity (100 = solid, <100 = frosted).
+    // Preserve translucent opacity only for users who explicitly had sidebarGlass: true;
+    // keep glassEffect unchanged when opacity is 100% (solid).
+    if (raw && typeof raw === 'object' && raw.sidebarGlass === true) {
+      const op = Number.isInteger(raw.sidebarGlassOpacity)
+        ? Math.max(0, Math.min(100, raw.sidebarGlassOpacity))
+        : 72;
+      config.sidebarGlassOpacity = op;
+      if (op < 100) config.glassEffect = true;
+    } else {
+      config.sidebarGlassOpacity = 100;
+    }
+    // Thought translation graduated out of receivePrerelease gate in schema v3:
+    // reset inactive legacy default thoughtAutoTranslate: true to false for stable-channel users,
+    // while preserving explicit choices of beta-channel users who had receivePrerelease: true.
+    if (!raw || typeof raw !== 'object' || raw.receivePrerelease !== true) {
+      config.thoughtAutoTranslate = false;
+    }
+    migrated = true;
+  }
+  if (migrated || prevSchema < CURRENT_CONFIG_SCHEMA_VERSION) {
     config.configSchemaVersion = CURRENT_CONFIG_SCHEMA_VERSION;
     migrated = true;
   }
@@ -896,11 +943,58 @@ class CdpSession {
   }
 }
 
+const STYLE_PARTS = [
+  'style.css',
+  'styles/shell-and-home.css',
+  'styles/composer.css',
+  'styles/mascot-and-conversation.css',
+  'styles/settings.css',
+  'styles/token-hud.css',
+  'styles/effort-and-caret.css',
+  'styles/periodic-selector.css',
+  'styles/glass.css',
+  'styles/chat-tools.css',
+  'styles/dock.css',
+  'styles/thought-translation.css',
+  'styles/quota.css',
+  'styles/stream-steps-and-fork.css',
+];
+
 function readCss() {
-  return fs.readFileSync(path.join(__dirname, 'style.css'), 'utf8');
+  return STYLE_PARTS.map((file) => fs.readFileSync(path.join(__dirname, file), 'utf8')).join('');
 }
 
-const RUNTIME_PARTS = ['i18n-locales.js', 'i18n-core.js', 'sidecar-core.js', 'usage-core.js', 'ripple-core.js', 'mascot-core.js', 'crab-assets.js', 'effort-core.js', 'periodic-core.js', 'quota-retry-core.js', 'stream-steps-core.js', 'ui-runtime.js'];
+const RUNTIME_PARTS = [
+  'i18n-locales.js',
+  'i18n-core.js',
+  'sidecar-core.js',
+  'usage-core.js',
+  'ripple-core.js',
+  'mascot-core.js',
+  'crab-assets.js',
+  'effort-core.js',
+  'periodic-core.js',
+  'quota-retry-core.js',
+  'stream-steps-core.js',
+  'fork-core.js',
+  'runtime/theme.js',
+  'runtime/host-and-home.js',
+  'runtime/composer-hud.js',
+  'runtime/context-inspector.js',
+  'runtime/mascot-and-badges.js',
+  'runtime/effort.js',
+  'runtime/periodic-selector.js',
+  'runtime/caret-and-footer.js',
+  'runtime/dock.js',
+  'runtime/composer-layout.js',
+  'runtime/page-translation.js',
+  'runtime/thought-translation.js',
+  'runtime/quota-retry.js',
+  'runtime/stream-steps.js',
+  'runtime/chat-actions.js',
+  'runtime/script-output.js',
+  'ui-runtime.js',
+];
 
 function readRuntimeBundle() {
   return RUNTIME_PARTS.map((f) => fs.readFileSync(path.join(__dirname, f), 'utf8')).join('\n');
@@ -1207,6 +1301,7 @@ const REMOVE_EXPRESSION = `(() => {
   delete window.__agClaudeStudio;
   delete window.__agClaudeStyle;
   delete window.__agCsI18n;
+  delete globalThis.__agCsRuntimeParts;
   delete globalThis.__agCsUiMain;
   delete globalThis.__agCsCrabAssets;
   delete globalThis.__agCsMascotCore;
@@ -1217,6 +1312,7 @@ const REMOVE_EXPRESSION = `(() => {
   delete globalThis.__agCsPeriodicCore;
   delete globalThis.__agCsQuotaRetryCore;
   delete globalThis.__agCsStreamStepsCore;
+  delete globalThis.__agCsForkCore;
   delete globalThis.__agCsI18nCore;
   delete globalThis.__agCsSidecarCore;
   delete globalThis.__agCsLocales;
@@ -2387,6 +2483,7 @@ module.exports = {
   SETTING_BINDING,
   STARTUP_GRACE_SECONDS,
   RUNTIME_PARTS,
+  STYLE_PARTS,
   PLUGIN_DATA_DIR,
   STATE_DIR,
   PORT_FILE,
@@ -2412,6 +2509,7 @@ module.exports = {
   resolvePluginDataDir,
   atomicWriteFileSync,
   sanitizeConfig,
+  isThoughtTranslateAllowed,
   upgradePersistedConfig,
   ensureMigratedPluginConfig,
   readConfig,

@@ -1,0 +1,678 @@
+
+/* ── 5. Composer Restyle (Home & Conversation — matches Figure 1) ───────── */
+/* Hide antigravity-token-hud duplicate bars when our clean Claude composer is active */
+html[data-ag-cs-style][data-ag-cs-composer="on"] :is(.ag-th-top-bar, .ag-th-bottom-bar, .ag-th-rim-progress, .ag-th-footer-chip) {
+  display: none !important;
+}
+
+/* Strip outer border shell around composer */
+html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\.agentSidePanelInputBox {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  overflow: visible !important;
+}
+
+/* Home top workspace/environment bar -> crisp 28px hairline pills above input box */
+html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\.agentSidePanelInputBox [data-testid="input-box-bottom-toolbar"] {
+  padding: 0 0 8px 0 !important;
+  gap: 8px !important;
+  justify-content: flex-start !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\.agentSidePanelInputBox [data-testid="input-box-bottom-toolbar"] .ml-auto {
+  margin-left: 0 !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\.agentSidePanelInputBox [data-testid="input-box-bottom-toolbar"] > div > div > div {
+  gap: 8px !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\.agentSidePanelInputBox [data-testid="input-box-bottom-toolbar"] button {
+  box-sizing: border-box !important;
+  height: 28px !important;
+  padding: 0 10px !important;
+  border-radius: 8px !important;
+  border: 1px solid var(--ag-cs-pill-border, var(--ag-cs-border-2)) !important;
+  background: var(--ag-cs-pill-bg) !important;
+  color: var(--foreground) !important;
+  font-size: 12.5px !important;
+  font-weight: 400 !important;
+  gap: 6px !important;
+  transition: background-color 120ms ease, border-color 120ms ease !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\.agentSidePanelInputBox [data-testid="input-box-bottom-toolbar"] button > svg + span + svg:last-child {
+  display: none !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\.agentSidePanelInputBox [data-testid="input-box-bottom-toolbar"] button:hover {
+  background: var(--ag-cs-hover-wash) !important;
+  border-color: var(--ag-cs-focus-ring) !important;
+}
+
+/* Surface composer card becomes transparent wrapper separating input box & bottom row */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card {
+  --ag-cs-composer-gap: 6px;
+  --ag-cs-composer-footer-h: 28px;
+  position: relative !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: var(--ag-cs-composer-gap) !important;
+  border-radius: 0 !important;
+  overflow: visible !important;
+}
+
+/* Maximized side panel: Antigravity renders a single-line collapsed floating composer pill whose
+   own `.surface-composer-card` carries the pill chrome. Keep that native pill look instead of the
+   transparent two-tier wrapper above (no `:has()`). Inner box reset lives after Section 13 glass
+   rules so dark-host / `:focus-within` glass halos never override it. */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-floating-composer-pill > .surface-composer-card,
+html[data-ag-cs-style][data-ag-cs-composer="on"] [data-testid="aux-pane-floating-composer"][data-mode="collapsed"] > .surface-composer-card {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  box-sizing: border-box !important;
+  background: var(--ag-cs-composer-bg) !important;
+  border: 1px solid var(--ag-cs-border-2) !important;
+  border-radius: 21px !important;
+  padding: 0 6px 0 14px !important;
+  gap: 6px !important;
+  overflow: hidden !important;
+}
+
+/* Align v2.37.0 drag-over highlight (sidebar conversation mention & media drop) with Tier-1 rounded input box */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card > [data-testid="input-card-drag-highlight"] {
+  border-radius: 14px !important;
+  bottom: calc(var(--ag-cs-composer-footer-h, 28px) + var(--ag-cs-composer-gap, 6px)) !important;
+}
+
+/* Hide v2.38.0 seasonal snow/frost overlays under multi-tier composerRestyle (auto-restores when composerRestyle is off) */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer > [data-testid="holiday-snow-overlay"],
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card > [data-testid="holiday-frost-overlay"] {
+  display: none !important;
+}
+
+/* Tier 1: Rounded input box (+ on left, voice/mic + send/cancel on right inside pill) */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card > div.relative.w-full {
+  position: relative !important;
+  background: var(--ag-cs-composer-bg) !important;
+  border: 1px solid var(--ag-cs-border-2) !important;
+  border-radius: 14px !important;
+  padding: 4px 92px 4px 36px !important;
+  box-sizing: border-box !important;
+  box-shadow: var(--ag-cs-composer-shadow) !important;
+  transition: border-color 150ms ease, box-shadow 150ms ease !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card:focus-within > div.relative.w-full {
+  border-color: var(--ag-cs-focus-ring) !important;
+  box-shadow: 0 0 0 1px var(--ag-cs-focus-halo), var(--ag-cs-composer-shadow) !important;
+}
+
+/* Studio placeholder override via ::before so React/i18n text nodes are untouched */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card p[data-ag-cs-placeholder] {
+  color: transparent !important;
+  opacity: 1 !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card p[data-ag-cs-placeholder]::before {
+  content: attr(data-ag-cs-placeholder);
+  color: var(--placeholder);
+  font-family: var(--font-sans, system-ui, sans-serif);
+}
+
+html[data-ag-cs-style] .surface-composer-card .ag-cs-compact-hint {
+  position: absolute !important;
+  pointer-events: none !important;
+  user-select: none !important;
+  z-index: 1 !important;
+  display: block !important;
+  color: var(--placeholder, var(--muted-foreground, #8e94a0)) !important;
+  opacity: 0.78 !important;
+  font-family: var(--font-sans, system-ui, sans-serif) !important;
+  font-size: 13.5px !important;
+  line-height: 22px !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card [data-lexical-editor="true"] {
+  min-height: 36px !important;
+  font-size: 14px !important;
+  line-height: 22px !important;
+}
+
+/* Quiet return ↵ hint when empty & Antigravity swaps send-button for voice-live-pill */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card:not(:has([data-testid="send-button"], [data-testid="input-cancel-button"])) > div.relative.w-full::after {
+  content: "";
+  position: absolute;
+  right: 12px;
+  bottom: 16px;
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+  background: var(--placeholder);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linejoin='miter'%3E%3Cpath d='M8 3.75h5.25v7H3M6 7.75l-3 3 3 3'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linejoin='miter'%3E%3Cpath d='M8 3.75h5.25v7H3M6 7.75l-3 3 3 3'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* Send button & Cancel button: stay inline inside the Tier-1 right action cluster */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card [data-testid="send-button"],
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card [data-testid="input-cancel-button"] {
+  position: static !important;
+  width: 26px !important;
+  height: 26px !important;
+  min-width: 26px !important;
+  padding: 0 !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: var(--foreground) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card [data-testid="send-button"]:disabled {
+  color: var(--placeholder) !important;
+  opacity: 0.75 !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card [data-testid="send-button"]:not(:disabled):hover,
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card [data-testid="input-cancel-button"]:hover {
+  background: var(--ag-cs-hover-wash) !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card [data-testid="send-button"] svg {
+  display: none !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card [data-testid="send-button"]::after {
+  content: "";
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linejoin='miter'%3E%3Cpath d='M8 3.75h5.25v7H3M6 7.75l-3 3 3 3'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linejoin='miter'%3E%3Cpath d='M8 3.75h5.25v7H3M6 7.75l-3 3 3 3'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* Tier 2: Footer controls directly on canvas below Tier 1.
+   position: relative lets Tier-1 inline buttons (+ on left, mic/voice/send on right) anchor
+   precisely to the top edge of the footer (6px below Tier 1), immune to top/bottom HUD bars. */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer {
+  position: relative !important;
+  height: var(--ag-cs-composer-footer-h, 28px) !important;
+  min-height: var(--ag-cs-composer-footer-h, 28px) !important;
+  padding: 0 2px !important;
+  gap: 4px !important;
+  background: transparent !important;
+  display: flex !important;
+  align-items: center !important;
+}
+
+/* Flatten inner wrappers cleanly without touching React nodes */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer > div:nth-child(1),
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer > div:nth-child(1) > div.flex,
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer > div:nth-child(1) > div.flex > div.flex,
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer > div:nth-child(2) {
+  display: contents !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer > div:nth-child(1) > input[type="file"] {
+  display: none !important;
+}
+
+/* Claude layout footer order: [Stats (optional)] ... [✦] [Model Effort] [协作] [Perm/Turbo] [CtxRing] */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer [data-testid="permissions-selector-trigger"] {
+  order: 9 !important;
+  height: 26px !important;
+  padding: 0 6px !important;
+  border-radius: 6px !important;
+  font-size: 12.5px !important;
+  color: var(--secondary-foreground) !important;
+  background: transparent !important;
+  flex-shrink: 0 !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer [data-testid="permissions-selector-trigger"]:hover {
+  background: var(--ag-cs-hover-wash) !important;
+  color: var(--foreground) !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer [data-testid="permissions-selector-trigger"] svg:last-child {
+  display: none !important;
+}
+
+/* Antigravity v2.38+ native Context and quota indicator: keep anchored on right (between Turbo & Studio ring) */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer [data-testid="context-usage-indicator"] {
+  order: 10 !important;
+  width: 26px !important;
+  height: 26px !important;
+  padding: 0 !important;
+  border-radius: 6px !important;
+  color: var(--secondary-foreground) !important;
+  background: transparent !important;
+  flex-shrink: 0 !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer [data-testid="context-usage-indicator"]:hover {
+  background: var(--ag-cs-hover-wash) !important;
+  color: var(--foreground) !important;
+}
+
+/* Plan A deduplication: hide duplicate native context ring when Studio ring owns it */
+html[data-ag-cs-style][data-ag-cs-native-ctx-ring="hide"] .agy-composer-footer [data-testid="context-usage-indicator"] {
+  display: none !important;
+}
+
+/* "+" Add context button: pinned inside Tier 1 left edge (Claude layout) */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer > div:nth-child(1) > button[aria-haspopup="menu"] {
+  position: absolute !important;
+  left: 8px !important;
+  bottom: calc(100% + 18px) !important;
+  z-index: 6 !important;
+  width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  border-radius: 6px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  color: var(--secondary-foreground) !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer > div:nth-child(1) > button[aria-haspopup="menu"]:hover {
+  background: var(--ag-cs-hover-wash) !important;
+  color: var(--foreground) !important;
+}
+
+/* Any environment / agent selector inside footer */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer > div:nth-child(1) > div.flex > button,
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer > div:nth-child(1) > div.flex > div:not(.flex) {
+  order: 3 !important;
+}
+
+/* Mic, Voice & Send/Cancel action cluster: pinned inside Tier 1 right edge (Claude layout) */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer > div:nth-child(2) > div.flex {
+  position: absolute !important;
+  right: 34px !important;
+  bottom: calc(100% + 18px) !important;
+  z-index: 6 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 2px !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer > div:nth-child(2) > div.flex:has([data-testid="send-button"], [data-testid="input-cancel-button"]) {
+  right: 8px !important;
+  bottom: calc(100% + 17px) !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer [data-testid="voice-live-pill"] {
+  height: 24px !important;
+  width: 24px !important;
+  background: transparent !important;
+  color: var(--muted-foreground) !important;
+  border-radius: 6px !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer [data-testid="voice-live-pill"]:hover {
+  background: var(--ag-cs-hover-wash) !important;
+  color: var(--foreground) !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer [data-testid="voice-live-pill"] > span:nth-child(2) {
+  width: 24px !important;
+  height: 24px !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer [data-testid="voice-live-pill"] svg {
+  width: 14px !important;
+  height: 14px !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer [data-testid="voice-start-button"] {
+  width: 24px !important;
+  height: 24px !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer [data-tooltip-id="input-send-button-record-tooltip"] {
+  width: 24px !important;
+  height: 24px !important;
+  border-radius: 6px !important;
+  color: var(--muted-foreground) !important;
+}
+
+/* Inline stats in conversation footer */
+.ag-cs-inline-stats {
+  order: 4;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 2px;
+  padding: 0 6px;
+  height: 24px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.ag-cs-inline-stats:hover {
+  background: var(--ag-cs-hover-wash);
+  color: var(--foreground);
+}
+.ag-cs-inline-stats strong {
+  font-weight: 500;
+  color: var(--secondary-foreground);
+}
+
+/* Orchestrator quick toggle chip — pinned between model selector and right context ring (0px jump!) */
+.ag-cs-orch-switch {
+  order: 8;
+  margin-left: 2px;
+  margin-right: 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  height: 26px;
+  padding: 0 5.5px;
+  border-radius: 6px;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--secondary-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.ag-cs-orch-switch:hover {
+  background: var(--ag-cs-hover-wash) !important;
+  color: var(--foreground);
+}
+.ag-cs-orch-switch.is-active {
+  background: color-mix(in srgb, #d97757 12%, transparent) !important;
+  color: #d97757 !important;
+  font-weight: 600;
+}
+.ag-cs-orch-switch.is-active:hover {
+  background: color-mix(in srgb, #d97757 18%, transparent) !important;
+}
+.ag-cs-orch-switch.is-disabled,
+.ag-cs-orch-switch[aria-disabled="true"] {
+  opacity: 0.42 !important;
+  cursor: not-allowed !important;
+}
+.ag-cs-orch-switch.is-disabled:hover,
+.ag-cs-orch-switch[aria-disabled="true"]:hover {
+  background: transparent !important;
+  color: var(--secondary-foreground);
+}
+.ag-cs-orch-switch.is-active.is-disabled:hover,
+.ag-cs-orch-switch.is-active[aria-disabled="true"]:hover {
+  background: color-mix(in srgb, #d97757 12%, transparent) !important;
+  color: #d97757 !important;
+}
+.ag-cs-orch-switch.is-inline {
+  order: initial;
+  margin-left: 0;
+  margin-right: 2px;
+}
+.ag-cs-orch-ico {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+.ag-cs-orch-switch.is-active .ag-cs-orch-ico {
+  opacity: 1;
+}
+.ag-cs-orch-lbl {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  letter-spacing: 0.01em;
+}
+.ag-cs-orch-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.28;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+.ag-cs-orch-switch.is-active .ag-cs-orch-dot {
+  opacity: 1;
+  transform: scale(1.1);
+}
+.ag-cs-ps-orch-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--ps-outline) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--ps-text-var);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.ag-cs-ps-orch-toggle:hover {
+  background: var(--ps-hover) !important;
+  color: var(--ps-text);
+}
+.ag-cs-ps-orch-toggle.is-active {
+  border-color: var(--ps-accent) !important;
+  background: color-mix(in srgb, var(--ps-accent) 16%, transparent) !important;
+  color: var(--ps-text);
+  font-weight: 600;
+}
+.ag-cs-ps-orch-toggle .ag-cs-ps-orch-label {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+}
+.ag-cs-ps-orch-toggle.is-active .ag-cs-orch-dot {
+  opacity: 1;
+  background: var(--ps-accent);
+  transform: scale(1.1);
+}
+
+/* Model selector: right-aligned, clean text, chevron hidden, effort colored */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer > div:nth-child(1) > div.flex > div.flex > div.no-focus-agent-input {
+  order: 7 !important;
+  margin-left: auto !important;
+  flex: 0 1 auto !important;
+  min-width: 72px !important;
+}
+
+html[data-ag-cs-style]:is([data-ag-cs-composer="on"], [data-ag-cs-effort-slider="on"]) [data-testid="model-selector-trigger"] {
+  position: relative !important;
+  isolation: isolate !important;
+  height: 26px !important;
+  padding: 0 6px !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer [data-testid="model-selector-trigger"] {
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  color: var(--secondary-foreground) !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+}
+html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-testid="model-selector-trigger"][data-ag-cs-has-effort="1"] {
+  padding: 0 2px 0 6px !important;
+}
+html[data-ag-cs-style]:is([data-ag-cs-composer="on"], [data-ag-cs-effort-slider="on"]) [data-testid="model-selector-trigger"]:hover {
+  background: transparent !important;
+}
+html[data-ag-cs-style]:is([data-ag-cs-composer="on"], [data-ag-cs-effort-slider="on"]) [data-testid="model-selector-trigger"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: var(--ag-cs-effort-cut, 0px);
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 6px;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+html[data-ag-cs-style]:is([data-ag-cs-composer="on"], [data-ag-cs-effort-slider="on"]) [data-testid="model-selector-trigger"]:not(:disabled):not([aria-disabled="true"]):hover:not(:has([data-ag-cs-effort]:hover)),
+html[data-ag-cs-style]:is([data-ag-cs-composer="on"], [data-ag-cs-effort-slider="on"]) .agy-composer-footer[data-ag-cs-periodic-open="1"] [data-testid="model-selector-trigger"],
+html[data-ag-cs-style]:is([data-ag-cs-composer="on"], [data-ag-cs-effort-slider="on"]) [data-testid="model-selector-trigger"][data-ag-cs-periodic-open="1"] {
+  color: var(--foreground) !important;
+}
+html[data-ag-cs-style]:is([data-ag-cs-composer="on"], [data-ag-cs-effort-slider="on"]) [data-testid="model-selector-trigger"]:not(:disabled):not([aria-disabled="true"]):hover:not(:has([data-ag-cs-effort]:hover))::before,
+html[data-ag-cs-style]:is([data-ag-cs-composer="on"], [data-ag-cs-effort-slider="on"]) .agy-composer-footer[data-ag-cs-periodic-open="1"] [data-testid="model-selector-trigger"]::before,
+html[data-ag-cs-style]:is([data-ag-cs-composer="on"], [data-ag-cs-effort-slider="on"]) [data-testid="model-selector-trigger"][data-ag-cs-periodic-open="1"]::before {
+  background: var(--ag-cs-hover-wash) !important;
+}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer [data-testid="model-selector-trigger"] > svg {
+  display: none !important;
+}
+html[data-ag-cs-style]:is([data-ag-cs-composer="on"], [data-ag-cs-effort-slider="on"]) [data-testid="model-selector-trigger"] > span {
+  height: 26px !important;
+  line-height: 26px !important;
+}
+
+/* Effort level colors & interactive effort badge pill.
+   Keep display: inline (NOT inline-flex) so Chromium's text-overflow: ellipsis on the parent
+   span truncates smoothly character-by-character instead of hiding the entire span atomically. */
+html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-ag-cs-effort] {
+  opacity: 1 !important;
+  font-weight: 600;
+  display: inline;
+  padding: 5px 7px 5px 4px;
+  margin-left: 10px !important;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-ag-cs-effort]:hover {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 28%, transparent);
+}
+html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-testid="model-selector-trigger"]:disabled [data-ag-cs-effort],
+html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-testid="model-selector-trigger"][aria-disabled="true"] [data-ag-cs-effort] {
+  cursor: not-allowed !important;
+  opacity: 0.65 !important;
+  filter: saturate(0.35);
+  background: transparent !important;
+  box-shadow: none !important;
+}
+html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-testid="model-selector-trigger"]:disabled [data-ag-cs-effort]:hover,
+html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-testid="model-selector-trigger"][aria-disabled="true"] [data-ag-cs-effort]:hover {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-ag-cs-effort="low"] { color: var(--ag-cs-effort-low) !important; }
+html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-ag-cs-effort="medium"] { color: var(--ag-cs-effort-med) !important; }
+html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-ag-cs-effort="high"] { color: var(--ag-cs-effort-high) !important; }
+html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-ag-cs-effort="xhigh"],
+html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-ag-cs-effort="max"],
+html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-ag-cs-effort="extra"] { color: var(--ag-cs-effort-xhigh) !important; }
+
+/* Context meter mini ring on far right (conversation mode) */
+.ag-cs-context-ring {
+  order: 11;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--secondary-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.ag-cs-context-ring:hover {
+  background: var(--ag-cs-hover-wash);
+  color: var(--foreground);
+}
+.ag-cs-context-ring svg {
+  width: 14px;
+  height: 14px;
+  transform: rotate(-90deg);
+}
+.ag-cs-context-ring[data-ring-dual="1"] svg {
+  width: 22px;
+  height: 22px;
+}
+.ag-cs-ctx-quota-top svg,
+.ag-cs-hud-quota-pill svg {
+  flex: none;
+  transform: rotate(-90deg);
+}
+.ag-cs-context-ring[data-ctx-low="warn"] {
+  background: transparent;
+  color: var(--ag-cs-warn-fg, #9a5b13);
+}
+.ag-cs-context-ring[data-ctx-low="danger"] {
+  background: rgba(220, 60, 61, 0.16);
+  color: #f87171;
+  box-shadow: 0 0 0 1px rgba(220, 60, 61, 0.35);
+}
+
+/* Native composer mode (composerRestyle = off): keep native flex untouched unless
+   inline stats or context ring are actually mounted inside the footer. */
+html[data-ag-cs-composer="off"] .agy-composer-footer[data-ag-cs-has-hud-widgets="1"] > div:nth-child(1) {
+  order: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+html[data-ag-cs-composer="off"] .agy-composer-footer > .ag-cs-inline-stats {
+  order: 1;
+  flex: 0 2 auto;
+  max-width: 220px;
+  margin-left: 4px;
+}
+html[data-ag-cs-composer="off"] .agy-composer-footer > .ag-cs-context-ring {
+  order: 1;
+  margin-left: 2px;
+}
+html[data-ag-cs-composer="off"] .agy-composer-footer[data-ag-cs-has-hud-widgets="1"] > div:nth-child(2) {
+  order: 2;
+}
+
+/* Progressive narrow-footer collapse ladder via Antigravity's @container/input-footer */
+@container input-footer (max-width: 630px) {
+  .ag-cs-stat-cache { display: none; }
+}
+@container input-footer (max-width: 560px) {
+  .ag-cs-stat-total { display: none; }
+}
+@container input-footer (max-width: 500px) {
+  .ag-cs-stat-speed { display: none; }
+}
+@container input-footer (max-width: 450px) {
+  .ag-cs-inline-stats { display: none; }
+}
+@container input-footer (max-width: 340px) {
+  .ag-cs-context-ring > span,
+  .ag-cs-um-ctx-proxy > span { display: none; }
+}

@@ -2052,6 +2052,52 @@
       .trim();
   }
 
+  function includesNormalizedModelToken(haystack, needle) {
+    if (!haystack || !needle) return false;
+    const isTokenChar = (ch) => /[a-z0-9._-]/i.test(ch);
+    let idx = haystack.indexOf(needle);
+    while (idx !== -1) {
+      const before = idx > 0 ? haystack[idx - 1] : '';
+      const after = idx + needle.length < haystack.length ? haystack[idx + needle.length] : '';
+      if ((!before || !isTokenChar(before)) && (!after || !isTokenChar(after))) {
+        return true;
+      }
+      idx = haystack.indexOf(needle, idx + 1);
+    }
+    return false;
+  }
+
+  function classifyQuotaFallbackProvider(label, modelIdStr) {
+    const text = `${String(label || '')} ${String(modelIdStr || '')}`;
+    if (/\b(?:claude|sonnet|opus|haiku|gpt|openai)\b/i.test(text)) return 'claude_gpt';
+    if (/\b(?:gemini|orchestrator)\b/i.test(text)) return 'gemini';
+    return '';
+  }
+
+  function deriveFallbackPoolName(provider, families, usedNames) {
+    if (!Array.isArray(families) || families.length <= 1) {
+      return families?.[0] || '';
+    }
+    let candidate = '';
+    if (provider === 'claude_gpt') {
+      const hasClaude = families.some((f) => /\b(?:claude|sonnet|opus|haiku)\b/i.test(f));
+      const hasGpt = families.some((f) => /\b(?:gpt|openai)\b/i.test(f));
+      candidate = hasClaude && hasGpt ? 'Claude / GPT' : hasClaude ? 'Claude' : hasGpt ? 'GPT' : families[0];
+    } else if (provider === 'gemini') {
+      if (families.every((f) => /\bflash\b/i.test(f))) candidate = 'Gemini Flash';
+      else if (families.every((f) => /\bargon\b/i.test(f))) candidate = 'Gemini 4 Argon';
+      else candidate = 'Gemini';
+    } else {
+      candidate = families[0];
+    }
+    if (!usedNames || !usedNames.has(candidate)) return candidate;
+    const withLead = `${candidate} (${families[0]})`;
+    if (!usedNames.has(withLead)) return withLead;
+    let idx = 2;
+    while (usedNames.has(`${candidate} #${idx}`)) idx += 1;
+    return `${candidate} #${idx}`;
+  }
+
   // Passively read host Redux quota cache without triggering network requests.
   // Matches Antigravity v2.37+ RTK Query slice `modelQuotaApi.queries` (endpoint `getModelQuota`, key `all`)
   // and falls back to `userStatus.cascadeModelConfigData.clientModelConfigs` when `queries` is cold.
@@ -2210,42 +2256,102 @@
     }));
 
     if (groups.length === 0 && modelConfigs.length > 0) {
-      const seenFamilies = new Map();
+      const familyMap = new Map();
       for (const mc of modelConfigs) {
         if (mc.disabled || typeof mc.remainingPct !== 'number') continue;
         const family = normalizeQuotaFamilyName(mc.label) || mc.label;
-        const existing = seenFamilies.get(family);
-        if (!existing) {
-          const bWeek = {
-            id: mc.modelIdStr || 'model',
-            name: family,
-            window: 'weekly',
-            disabled: false,
+        let entry = familyMap.get(family);
+        if (!entry) {
+          entry = {
+            family,
+            provider: classifyQuotaFallbackProvider(family, mc.modelIdStr),
             remainingPct: mc.remainingPct,
+            pctKey: Math.round(mc.remainingPct * 100),
             resetSeconds: mc.resetSeconds,
-            resetIn: mc.resetSeconds > 0 ? fmtResetTime(mc.resetSeconds, lang) : '',
-            desc: '',
-          };
-          seenFamilies.set(family, {
-            name: family,
-            groupName: family,
-            desc: '',
-            buckets: [bWeek],
-            b5h: null,
-            bWeek,
-            effectiveRemainingPct: mc.remainingPct,
-            isPerModelFallback: true,
+            firstModelIdStr: mc.modelIdStr,
             modelIds: mc.modelIdStr ? [mc.modelIdStr] : [],
             modelNums: mc.modelNum ? [mc.modelNum] : [],
             modelLabels: mc.label ? [mc.label] : [],
-          });
+          };
+          familyMap.set(family, entry);
         } else {
-          if (mc.modelIdStr && !existing.modelIds.includes(mc.modelIdStr)) existing.modelIds.push(mc.modelIdStr);
-          if (mc.modelNum && !existing.modelNums.includes(mc.modelNum)) existing.modelNums.push(mc.modelNum);
-          if (mc.label && !existing.modelLabels.includes(mc.label)) existing.modelLabels.push(mc.label);
+          if (mc.modelIdStr && !entry.modelIds.includes(mc.modelIdStr)) entry.modelIds.push(mc.modelIdStr);
+          if (mc.modelNum && !entry.modelNums.includes(mc.modelNum)) entry.modelNums.push(mc.modelNum);
+          if (mc.label && !entry.modelLabels.includes(mc.label)) entry.modelLabels.push(mc.label);
         }
       }
-      groups.push(...seenFamilies.values());
+
+      const fallbackPools = [];
+      for (const entry of familyMap.values()) {
+        const matchedPool =
+          entry.provider !== ''
+            ? fallbackPools.find(
+                (pool) =>
+                  pool.provider === entry.provider &&
+                  pool.pctKey === entry.pctKey &&
+                  ((entry.resetSeconds === 0 && pool.resetSeconds === 0) ||
+                    (entry.resetSeconds > 0 &&
+                      pool.resetSeconds > 0 &&
+                      Math.abs(entry.resetSeconds - pool.resetSeconds) <= 5))
+              )
+            : null;
+        if (!matchedPool) {
+          fallbackPools.push({
+            provider: entry.provider,
+            remainingPct: entry.remainingPct,
+            pctKey: entry.pctKey,
+            resetSeconds: entry.resetSeconds,
+            firstModelIdStr: entry.firstModelIdStr,
+            memberFamilies: [entry.family],
+            modelIds: [...entry.modelIds],
+            modelNums: [...entry.modelNums],
+            modelLabels: [...entry.modelLabels],
+          });
+        } else {
+          if (!matchedPool.memberFamilies.includes(entry.family)) {
+            matchedPool.memberFamilies.push(entry.family);
+          }
+          for (const id of entry.modelIds) {
+            if (!matchedPool.modelIds.includes(id)) matchedPool.modelIds.push(id);
+          }
+          for (const num of entry.modelNums) {
+            if (!matchedPool.modelNums.includes(num)) matchedPool.modelNums.push(num);
+          }
+          for (const lbl of entry.modelLabels) {
+            if (!matchedPool.modelLabels.includes(lbl)) matchedPool.modelLabels.push(lbl);
+          }
+        }
+      }
+
+      const usedNames = new Set();
+      for (const pool of fallbackPools) {
+        const poolName = deriveFallbackPoolName(pool.provider, pool.memberFamilies, usedNames);
+        usedNames.add(poolName);
+        const fallbackBucket = {
+          id: pool.firstModelIdStr || 'model',
+          name: poolName,
+          window: 'unknown',
+          disabled: false,
+          remainingPct: pool.remainingPct,
+          resetSeconds: pool.resetSeconds,
+          resetIn: pool.resetSeconds > 0 ? fmtResetTime(pool.resetSeconds, lang) : '',
+          desc: '',
+        };
+        groups.push({
+          name: poolName,
+          groupName: poolName,
+          desc: '',
+          buckets: [fallbackBucket],
+          b5h: null,
+          bWeek: fallbackBucket,
+          effectiveRemainingPct: pool.remainingPct,
+          isPerModelFallback: true,
+          memberFamilies: pool.memberFamilies,
+          modelIds: pool.modelIds,
+          modelNums: pool.modelNums,
+          modelLabels: pool.modelLabels,
+        });
+      }
     }
 
     const tier = userStatus?.userTier || {};
@@ -2300,8 +2406,8 @@
         (normTarget &&
           modelConfigs.find((m) => normalizeQuotaFamilyName(m.label).toLowerCase() === normTarget)) ||
         modelConfigs.find((m) => {
-          const clean = m.label.toLowerCase().replace(/[()]/g, '').trim();
-          return Boolean(clean && lower.includes(clean));
+          const clean = normalizeQuotaFamilyName(m.label).toLowerCase().replace(/[()]/g, '').trim();
+          return Boolean(clean && includesNormalizedModelToken(lower, clean));
         }) ||
         null;
     }
@@ -2333,15 +2439,24 @@
         preferred =
           groups.find((g) => {
             const gn = String(g.name || '').trim().toLowerCase();
-            if (!gn) return false;
-            return gn === lower || (normTarget && normalizeQuotaFamilyName(g.name).toLowerCase() === normTarget);
+            if (gn && (gn === lower || (normTarget && normalizeQuotaFamilyName(g.name).toLowerCase() === normTarget))) {
+              return true;
+            }
+            return (
+              Array.isArray(g.memberFamilies) &&
+              g.memberFamilies.some((f) => {
+                const fl = String(f || '').trim().toLowerCase();
+                return Boolean(fl && (fl === lower || (normTarget && normalizeQuotaFamilyName(f).toLowerCase() === normTarget)));
+              })
+            );
           }) || null;
       }
 
-      // 2. Most specific group-name substring match
+      // 2. Most specific group-name substring match (skip synthetic fallback pools to prevent unlisted model leakage)
       if (!preferred && (lower || normTarget)) {
         let bestLen = 0;
         for (const g of groups) {
+          if (g.isPerModelFallback) continue;
           const gn = String(g.name || '').trim().toLowerCase();
           if (gn && (lower.includes(gn) || (normTarget && normTarget.includes(gn))) && gn.length > bestLen) {
             bestLen = gn.length;
@@ -2386,6 +2501,7 @@
 
       return {
         groupName: preferred.name,
+        isPerModelFallback: Boolean(preferred.isPerModelFallback),
         b5h,
         bWeek,
         buckets: preferred.buckets,
@@ -2397,11 +2513,12 @@
     if (matchedModel && typeof matchedModel.remainingPct === 'number') {
       return {
         groupName: matchedModel.label,
+        isPerModelFallback: true,
         b5h: null,
         bWeek: {
           id: matchedModel.modelIdStr || 'model',
           name: matchedModel.label,
-          window: 'weekly',
+          window: 'unknown',
           disabled: matchedModel.disabled,
           remainingPct: matchedModel.remainingPct,
           resetSeconds: matchedModel.resetSeconds,
@@ -2413,6 +2530,24 @@
     }
 
     return null;
+  }
+
+  function computeDualQuotaRings(quotaInfo, display = 'remaining') {
+    const { b5h, bWeek, isPerModelFallback } = quotaInfo || {};
+    function readBucket(bucket, window, healthyColor) {
+      if (!bucket || bucket.disabled || bucket.window !== window || !Number.isFinite(bucket.remainingPct)) return null;
+      const remainingPct = Math.max(0, Math.min(100, bucket.remainingPct));
+      const usedPct = 100 - remainingPct;
+      const pct = display === 'used' ? usedPct : remainingPct;
+      const level = remainingPct <= 10 ? 'danger' : remainingPct <= 30 ? 'warn' : 'ok';
+      const color = level === 'danger' ? '#dc3c3d' : level === 'warn' ? '#fbb315' : healthyColor;
+      return { window, remainingPct, usedPct, pct, pctRound: Math.round(pct), level, color,
+        resetSeconds: bucket.resetSeconds || 0, resetIn: bucket.resetIn || '' };
+    }
+    const inner = !isPerModelFallback ? readBucket(b5h, '5h', '#14b8a6') : null;
+    // For a single-window pool the host normalizer may alias bWeek to buckets[0].
+    const outer = !isPerModelFallback && bWeek !== b5h ? readBucket(bWeek, 'weekly', '#257de0') : null;
+    return { isDual: Boolean(outer && inner), outer, inner };
   }
 
   // Compute capacity telemetry for the bottom-right circular ring (.ag-cs-context-ring).
@@ -2473,6 +2608,7 @@
       contextRemainingPct,
       quotaRemainingPct,
       quotaUsedPct,
+      dualQuota: computeDualQuotaRings(quotaInfo, display),
     };
   }
 
@@ -2482,6 +2618,11 @@
     const maxTok = data.maxContextTokens || 256000;
     const remTok = Math.max(0, maxTok - (data.contextUsed || 0));
     const remPct = maxTok > 0 ? (remTok / maxTok) * 100 : 100;
+    function quotaSummary(hourLabel, weekLabel, remainingLabel) {
+      const { inner, outer } = computeDualQuotaRings(activeQuota);
+      return [inner && `${hourLabel} ${fmtPct(inner.remainingPct, 1)}`, outer && `${weekLabel} ${fmtPct(outer.remainingPct, 1)}`]
+        .filter(Boolean).join(' | ') || `${remainingLabel} ${fmtPct(activeQuota.effectiveRemainingPct, 1)}`;
+    }
     if (l === 'en') {
       const speedLine =
         data.displaySpeed || data.avgSpeed
@@ -2489,7 +2630,7 @@
           : null;
       const quotaLine =
         activeQuota && activeQuota.effectiveRemainingPct != null
-          ? `- Model Quota (${activeQuota.groupName}): ${activeQuota.b5h && !activeQuota.b5h.disabled ? `5h ${fmtPct(activeQuota.b5h.remainingPct, 1)} | ` : ''}${activeQuota.bWeek ? `Weekly ${fmtPct(activeQuota.bWeek.remainingPct, 1)}` : `Remaining ${fmtPct(activeQuota.effectiveRemainingPct, 1)}`}`
+          ? `- Model Quota (${activeQuota.groupName}): ${quotaSummary('5h', 'Weekly', 'Remaining')}`
           : null;
       const lines = [
         `# Claude Studio Token HUD Report`,
@@ -2523,7 +2664,7 @@
         : null;
     const quotaLine =
       activeQuota && activeQuota.effectiveRemainingPct != null
-        ? `- ${labels.quota} (${activeQuota.groupName}): ${activeQuota.b5h && !activeQuota.b5h.disabled ? `${labels.q5h} ${fmtPct(activeQuota.b5h.remainingPct, 1)} | ` : ''}${activeQuota.bWeek ? `${labels.qwk} ${fmtPct(activeQuota.bWeek.remainingPct, 1)}` : `${labels.qrem} ${fmtPct(activeQuota.effectiveRemainingPct, 1)}`}`
+        ? `- ${labels.quota} (${activeQuota.groupName}): ${quotaSummary(labels.q5h, labels.qwk, labels.qrem)}`
         : null;
     const lines = [
       labels.title,
@@ -2589,6 +2730,7 @@
     fmtCooldownWait,
     normalizeQuotaData,
     getActiveQuotaInfo,
+    computeDualQuotaRings,
     computeRingTelemetry,
     buildTelemetryReport,
   };

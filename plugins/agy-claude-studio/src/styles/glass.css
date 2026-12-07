@@ -1,0 +1,198 @@
+
+/* ── 13. Standalone Frosted Glass Polish (glassEffect, zero aurora wallpaper) ── */
+
+/* When disabled, strip all backdrop-filter blur for pure flat solid rendering */
+html[data-ag-cs-style][data-ag-cs-glass="off"] .ag-cs-home-panel,
+html[data-ag-cs-style][data-ag-cs-glass="off"] .ag-cs-ps-drawer,
+html[data-ag-cs-style][data-ag-cs-glass="off"] .ag-cs-script-chat-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 13.1 Frosted glass surfaces & 1px specular highlight borders */
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-composer="on"] .surface-composer-card > div.relative.w-full {
+  background: color-mix(in srgb, var(--ag-cs-composer-bg, var(--card, #ffffff)) 74%, transparent) !important;
+  backdrop-filter: blur(18px) saturate(1.22) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.22) !important;
+  border: 1px solid color-mix(in srgb, var(--ag-cs-accent, #4d6bfe) 32%, rgba(255, 255, 255, 0.72)) !important;
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--ag-cs-accent, #4d6bfe) 11%, transparent),
+    0 8px 24px color-mix(in srgb, var(--ag-cs-accent, #4d6bfe) 11%, rgba(15, 23, 42, 0.08)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78) !important;
+}
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-composer="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] .surface-composer-card > div.relative.w-full,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-composer="on"][data-ag-cs-palette$="-dark"] .surface-composer-card > div.relative.w-full {
+  background: color-mix(in srgb, var(--ag-cs-composer-bg, var(--card, #1c1f28)) 72%, transparent) !important;
+  border-color: color-mix(in srgb, var(--ag-cs-accent, #4d6bfe) 36%, rgba(255, 255, 255, 0.14)) !important;
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--ag-cs-accent, #4d6bfe) 14%, transparent),
+    0 10px 28px color-mix(in srgb, var(--ag-cs-accent, #4d6bfe) 14%, rgba(0, 0, 0, 0.42)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10) !important;
+}
+html[data-ag-cs-style][data-ag-cs-glass="on"] .ag-cs-home-panel,
+html[data-ag-cs-style][data-ag-cs-glass="on"] .ag-cs-ctx-popover,
+html[data-ag-cs-style][data-ag-cs-glass="on"] .ag-cs-effort-popover,
+html[data-ag-cs-style][data-ag-cs-glass="on"] .ag-cs-ps-drawer,
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="title-menu-bar"] [role="menu"],
+html[data-ag-cs-style][data-ag-cs-glass="on"] button[aria-label*="Scroll to bottom" i],
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-ag-cs-glass-search="1"],
+html[data-ag-cs-style][data-ag-cs-glass="on"] nav[data-testid="plugins-tabs"],
+html[data-ag-cs-style][data-ag-cs-glass="on"] .settings-modal-container div.rounded-xl.border.border-border {
+  backdrop-filter: blur(18px) saturate(1.22) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.22) !important;
+  box-shadow:
+    0 10px 28px rgba(15, 23, 42, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72) !important;
+}
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] .ag-cs-home-panel,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] .ag-cs-home-panel,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] .ag-cs-ctx-popover,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] .ag-cs-ctx-popover,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] .ag-cs-effort-popover,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] .ag-cs-effort-popover,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] .ag-cs-ps-drawer,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] .ag-cs-ps-drawer,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] [data-testid="title-menu-bar"] [role="menu"],
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] [data-testid="title-menu-bar"] [role="menu"],
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] button[aria-label*="Scroll to bottom" i],
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] button[aria-label*="Scroll to bottom" i],
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] [data-ag-cs-glass-search="1"],
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] [data-ag-cs-glass-search="1"],
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] nav[data-testid="plugins-tabs"],
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] nav[data-testid="plugins-tabs"],
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] .settings-modal-container div.rounded-xl.border.border-border,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] .settings-modal-container div.rounded-xl.border.border-border {
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09) !important;
+}
+
+/* 13.2 Media preview floating frosted-glass capsules */
+/* Soften and blur modal backdrop in glass mode so media stands out cleanly */
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="modal-backdrop"] {
+  background: rgba(0, 0, 0, 0.56) !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+}
+/* Keep the out-of-flow floating header above sibling media-modal-stage /
+   transformed media-modal-image (which follow it in DOM order inside z-[5000]
+   media-modal), while staying below portaled tooltips/menus (z-index 8000)
+   and avoiding isolation: isolate so child backdrop-filter still blurs media. */
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="media-modal-header"] {
+  position: absolute !important;
+  top: 18px !important;
+  left: 0 !important;
+  right: 0 !important;
+  z-index: 20 !important;
+  padding: 0 !important;
+  display: flex !important;
+  justify-content: center !important;
+  pointer-events: none !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="media-modal-header"] > div,
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="media-modal-zoom-controls"] {
+  pointer-events: auto !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 2px !important;
+  height: 40px !important;
+  padding: 0 4px !important;
+  border-radius: 9999px !important;
+  background: color-mix(in srgb, var(--ag-cs-popover-bg, var(--card, #ffffff)) 86%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--foreground, #111827) 10%, rgba(255, 255, 255, 0.65)) !important;
+  backdrop-filter: blur(18px) saturate(1.25) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.25) !important;
+  box-shadow:
+    0 10px 28px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72) !important;
+}
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] [data-testid="media-modal-header"] > div,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] [data-testid="media-modal-header"] > div,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] [data-testid="media-modal-zoom-controls"],
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] [data-testid="media-modal-zoom-controls"] {
+  background: color-mix(in srgb, var(--ag-cs-popover-bg, var(--card, #232323)) 84%, transparent) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="media-modal-header"] button {
+  width: 32px !important;
+  height: 32px !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: var(--foreground, #111827) !important;
+  transition: transform 120ms ease, background-color 120ms ease !important;
+}
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="media-modal-zoom-controls"] button {
+  background: transparent !important;
+  border: none !important;
+  color: var(--foreground, #111827) !important;
+  transition: transform 120ms ease, background-color 120ms ease !important;
+}
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="media-modal-header"] button:hover,
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="media-modal-zoom-controls"] button:hover {
+  background: color-mix(in srgb, var(--foreground, #111827) 10%, transparent) !important;
+  transform: scale(1.04) !important;
+}
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="media-modal-header"] button:active,
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="media-modal-zoom-controls"] button:active {
+  transform: scale(0.95) !important;
+}
+
+/* 13.3 Micro-interaction focus halos & soft elevation shadows */
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-composer="on"] .surface-composer-card > div.relative.w-full:focus-within,
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="new-tab-search-input"]:focus,
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="new-tab-search-input"]:focus-within {
+  border-color: color-mix(in srgb, var(--ag-cs-accent, #4d6bfe) 58%, transparent) !important;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--ag-cs-accent, #4d6bfe) 18%, transparent),
+    0 8px 24px color-mix(in srgb, var(--ag-cs-accent, #4d6bfe) 16%, rgba(0, 0, 0, 0.08)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85) !important;
+}
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-composer="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] .surface-composer-card > div.relative.w-full:focus-within,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-composer="on"][data-ag-cs-palette$="-dark"] .surface-composer-card > div.relative.w-full:focus-within,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] [data-testid="new-tab-search-input"]:focus,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] [data-testid="new-tab-search-input"]:focus,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] [data-testid="new-tab-search-input"]:focus-within,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] [data-testid="new-tab-search-input"]:focus-within {
+  border-color: color-mix(in srgb, var(--ag-cs-accent, #4d6bfe) 62%, transparent) !important;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--ag-cs-accent, #4d6bfe) 22%, transparent),
+    0 10px 28px color-mix(in srgb, var(--ag-cs-accent, #4d6bfe) 20%, rgba(0, 0, 0, 0.46)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+}
+/* Keep maximized side-panel collapsed floating pill inner box flat even under glass + focus-within */
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-floating-composer-pill > .surface-composer-card > div.relative.w-full:not(.ag-cs-na):not(.ag-cs-nb):not(.ag-cs-nc),
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-floating-composer-pill > .surface-composer-card > div.relative.w-full:focus-within:not(.ag-cs-na):not(.ag-cs-nb):not(.ag-cs-nc),
+html[data-ag-cs-style][data-ag-cs-composer="on"] [data-testid="aux-pane-floating-composer"][data-mode="collapsed"] > .surface-composer-card > div.relative.w-full:not(.ag-cs-na):not(.ag-cs-nb):not(.ag-cs-nc),
+html[data-ag-cs-style][data-ag-cs-composer="on"] [data-testid="aux-pane-floating-composer"][data-mode="collapsed"] > .surface-composer-card > div.relative.w-full:focus-within:not(.ag-cs-na):not(.ag-cs-nb):not(.ag-cs-nc) {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  border-color: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-ag-cs-style][data-ag-cs-glass="on"] [data-testid="user-message-bubble"],
+html[data-ag-cs-style][data-ag-cs-glass="on"] .agy-user-bubble {
+  box-shadow:
+    0 3px 14px color-mix(in srgb, var(--ag-cs-accent, #4d6bfe) 10%, rgba(0, 0, 0, 0.08)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55) !important;
+}
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] [data-testid="user-message-bubble"],
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] [data-testid="user-message-bubble"],
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] .agy-user-bubble,
+html[data-ag-cs-style][data-ag-cs-glass="on"][data-ag-cs-palette$="-dark"] .agy-user-bubble {
+  box-shadow:
+    0 4px 16px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}

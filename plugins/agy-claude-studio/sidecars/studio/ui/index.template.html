@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Claude Studio</title>
+  <script src="/preload.js"></script>
+  <style>
+    /* __STUDIO_STYLES__ */
+  </style>
+</head>
+<body>
+  <div class="studio-shell">
+  <div class="header-card">
+    <div class="header-top">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true"><img alt="Claude Studio" src="data:image/png;base64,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" /></div>
+        <div class="brand-info">
+          <div class="brand-title" id="brand-title">Claude Studio</div>
+          <div class="brand-sub" id="meta-line">...</div>
+        </div>
+      </div>
+      <div class="header-right">
+        <button type="button" class="upgrade-pill" id="btn-header-upgrade" hidden>↓ 升级</button>
+        <div class="status-pill" id="status-pill">
+          <span class="dot" id="status-dot"></span>
+          <span id="status-text">...</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-bar" role="tablist">
+      <button type="button" class="tab-btn is-active" id="tab-btn-chat" data-tab="chat" role="tab" aria-selected="true">对话</button>
+      <button type="button" class="tab-btn" id="tab-btn-tools" data-tab="tools" role="tab" aria-selected="false">工具</button>
+      <button type="button" class="tab-btn" id="tab-btn-settings" data-tab="settings" role="tab" aria-selected="false">设置</button>
+    </div>
+  </div>
+
+  <div class="banner" id="cdp-banner">
+    <div class="banner-title" id="cdp-banner-title"></div>
+    <div class="banner-desc" id="cdp-banner-desc"></div>
+    <div class="banner-desc" id="cdp-banner-meta" style="margin-top:4px"></div>
+    <div style="margin-top:9px">
+      <button class="primary" id="btn-relaunch"></button>
+    </div>
+  </div>
+
+  <div id="panel-chat" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-chat">
+    <div class="cd-inspector" id="cd-inspector">
+      <div class="cd-section" id="cd-env-section">
+        <div class="cd-section-head">
+          <span class="cd-heading" id="cd-env-heading">环境</span>
+          <button type="button" class="cd-icon-btn" id="btn-inspector-refresh" title="刷新">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          </button>
+        </div>
+        <div class="cd-env-list">
+          <div class="cd-env-row">
+            <div class="cd-env-main">
+              <svg class="cd-env-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
+              <span class="cd-env-text" id="cd-env-host">本机</span>
+            </div>
+          </div>
+          <button type="button" class="cd-env-trigger" id="cd-env-ws-row" aria-haspopup="menu" aria-expanded="false" hidden>
+            <svg class="cd-env-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
+            <span class="cd-env-text" id="cd-env-ws-tip">
+              <span class="cd-env-ws-name" id="cd-env-ws-name"></span>
+              <span class="cd-env-ws-path" id="cd-env-ws-path"></span>
+            </span>
+          </button>
+          <div class="cd-env-branch-row" id="cd-env-branch-row" hidden>
+            <button type="button" class="cd-env-trigger cd-env-branch-btn" id="cd-env-branch-btn" aria-haspopup="menu" aria-expanded="false">
+              <svg class="cd-env-icon" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M27.0002,12.0001c0-2.2056-1.7939-4-4-4s-4,1.7944-4,4c0,1.8584,1.2795,3.4109,3,3.858v1.142c0,.5513-.4482,1-1,1h-10c-.3523,0-.6857.0723-1,.1843v-8.3263c1.7205-.4471,3-1.9996,3-3.858,0-2.2056-1.7939-4-4-4s-4,1.7944-4,4c0,1.8584,1.2795,3.4109,3,3.858v12.2839c-1.7205.4471-3,1.9996-3,3.858,0,2.2056,1.7939,4,4,4s4-1.7944,4-4c0-1.8584-1.2795-3.4109-3-3.858v-1.142c0-.5513.4482-1,1-1h10c1.6543,0,3-1.3457,3-3v-1.142c1.7205-.4471,3-1.9996,3-3.858ZM11.0002,26.0001c0,1.103-.8975,2-2,2s-2-.897-2-2,.8975-2,2-2,2,.897,2,2ZM7.0002,6.0001c0-1.103.8975-2,2-2s2,.897,2,2-.8975,2-2,2-2-.897-2-2ZM23.0002,14.0001c-1.1025,0-2-.897-2-2s.8975-2,2-2,2,.897,2,2-.8975,2-2,2Z"/></svg>
+              <span class="cd-env-branch-text" id="cd-env-branch"></span>
+            </button>
+            <span class="cd-env-worktree-tag" id="cd-env-worktree-tag" hidden>Worktree</span>
+          </div>
+        </div>
+        <div class="cd-env-popover" id="cd-env-popover" role="menu" hidden></div>
+        <div class="cd-env-tooltip" id="cd-env-branch-tooltip" role="tooltip" hidden>
+          <div class="cd-env-tooltip-title" id="cd-env-tooltip-title">Branch</div>
+          <div class="cd-env-tooltip-value" id="cd-env-tooltip-value"></div>
+          <div class="cd-env-tooltip-meta" id="cd-env-tooltip-meta" hidden></div>
+        </div>
+      </div>
+
+      <div class="cd-section" id="cd-ctx-section">
+        <div class="cd-section-head">
+          <span class="cd-heading" id="cd-ctx-heading">上下文</span>
+          <span class="cd-model-pill" id="cd-ctx-model"></span>
+        </div>
+        <div class="cd-ctx-hero">
+          <span class="cd-ctx-pct" id="cd-ctx-pct">—</span>
+          <span class="cd-ctx-ratio" id="cd-ctx-ratio">—</span>
+        </div>
+        <div class="cd-ctx-bar" id="cd-ctx-bar"></div>
+        <div class="cd-ctx-rows" id="cd-ctx-rows"></div>
+        <div class="cd-ctx-subrows">
+          <button type="button" class="cd-expand-btn" id="cd-mcp-toggle" aria-expanded="false">
+            <span class="cd-expand-left">
+              <span class="cd-chev" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+              <span id="cd-mcp-label">MCP 工具</span>
+            </span>
+            <span class="cd-expand-count" id="cd-mcp-count">0</span>
+          </button>
+          <div class="cd-expand-list" id="cd-mcp-list" hidden></div>
+
+          <button type="button" class="cd-expand-btn" id="cd-skills-toggle" aria-expanded="false">
+            <span class="cd-expand-left">
+              <span class="cd-chev" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+              <span id="cd-skills-label">技能与规则</span>
+            </span>
+            <span class="cd-expand-count" id="cd-skills-count">0</span>
+          </button>
+          <div class="cd-expand-list" id="cd-skills-list" hidden></div>
+        </div>
+      </div>
+
+      <div class="cd-section" id="cd-conn-section">
+        <button type="button" class="cd-connector-btn" id="cd-conn-toggle" aria-expanded="false">
+          <span class="cd-expand-left">
+            <span id="cd-conn-label">连接器</span>
+            <span class="cd-chev" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+          </span>
+          <span class="cd-expand-count" id="cd-conn-count">0</span>
+        </button>
+        <div class="cd-expand-list" id="cd-conn-list" hidden></div>
+      </div>
+
+      <div class="cd-section cd-live-section" id="live-tasks-section">
+        <div class="cd-section-head">
+          <span class="cd-heading" id="live-tasks-title">运行状态</span>
+          <div class="cd-live-head-right">
+            <span class="cd-live-status-text" id="live-tasks-badge">空闲</span>
+            <button type="button" class="cd-icon-btn" id="btn-live-tasks-refresh" title="刷新">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="cd-live-list" id="live-tasks-list">
+          <div class="cd-empty">…</div>
+        </div>
+      </div>
+
+      <div class="cd-section cd-btw-section" id="live-btw-block"></div>
+    </div>
+  </div>
+
+  <div id="panel-tools" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-tools" hidden>
+    <div class="overview-actions-card">
+      <div class="actions">
+        <button class="primary" id="btn-reinject"></button>
+        <div class="actions-secondary">
+          <button id="btn-remove"></button>
+          <button id="btn-refresh"></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="section" id="overview-notify-card" data-group-id="ovNotify">
+      <button type="button" class="section-head" id="ov-notify-head" aria-expanded="true">
+        <span class="section-title" id="ov-notify-title">手机推送</span>
+        <span class="section-head-right">
+          <span class="section-badge" id="ov-notify-badge">未开启</span>
+          <span class="section-chevron" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </span>
+        </span>
+      </button>
+      <div class="overview-card-body">
+        <div class="ov-notify-row">
+          <div class="overview-notify-summary" id="ov-notify-summary">…</div>
+          <label class="switch" title="启用/暂停手机推送">
+            <input type="checkbox" id="ov-notify-toggle" />
+            <span class="switch-track"></span>
+          </label>
+        </div>
+        <div class="ov-notify-foot">
+          <select class="ov-notify-dur-select" id="ov-notify-min-duration" aria-label="推送耗时门槛"></select>
+          <div class="ov-notify-actions">
+            <button type="button" class="update-pill-btn" id="btn-ov-notify-test">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/></svg>
+              <span id="btn-ov-notify-test-lbl">发送测试</span>
+            </button>
+            <button type="button" class="update-pill-btn" id="btn-ov-notify-config">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span id="btn-ov-notify-config-lbl">配置渠道</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section" id="scripts-section" data-group-id="scripts">
+      <button type="button" class="section-head" id="scripts-head" aria-expanded="true">
+        <span class="section-title" id="scripts-title">自定义脚本</span>
+        <span class="section-head-right">
+          <span class="section-badge" id="scripts-badge">0 个</span>
+          <span class="section-chevron" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </span>
+        </span>
+      </button>
+      <div class="scripts-body">
+        <div class="script-list" id="scripts-list"></div>
+        <div class="script-form-box" id="script-form-box" hidden>
+          <input type="hidden" id="script-field-id" />
+          <div class="script-field">
+            <label for="script-field-name" id="script-lbl-name">脚本名称</label>
+            <input type="text" id="script-field-name" placeholder="例如：AGY 更新巡检" />
+          </div>
+          <div class="script-field">
+            <label for="script-field-path" id="script-lbl-path">脚本路径</label>
+            <input type="text" id="script-field-path" placeholder="例如：D:\...\scripts\fetch-agy-changelog.mjs" />
+          </div>
+          <div class="script-form-row2">
+            <div class="script-field">
+              <label for="script-field-cmd" id="script-lbl-cmd">启动命令（可选，留空自动识别）</label>
+              <input type="text" id="script-field-cmd" placeholder="node / python / pwsh" />
+            </div>
+            <div class="script-field">
+              <label for="script-field-timeout" id="script-lbl-timeout">超时(秒)</label>
+              <input type="number" id="script-field-timeout" min="5" max="300" value="60" />
+            </div>
+          </div>
+          <div class="script-field">
+            <label for="script-field-args" id="script-lbl-args">启动参数（可选，空格分隔）</label>
+            <input type="text" id="script-field-args" placeholder="例如：--bvid BV1xxx --push" />
+          </div>
+          <div class="script-field">
+            <label for="script-field-cwd" id="script-lbl-cwd">工作目录（可选，默认脚本所在目录）</label>
+            <input type="text" id="script-field-cwd" placeholder="留空自动使用脚本所在文件夹" />
+          </div>
+          <div class="script-form-actions">
+            <button type="button" class="script-mini-btn" id="btn-script-cancel">取消</button>
+            <button type="button" class="script-mini-btn is-run" id="btn-script-save">保存脚本</button>
+          </div>
+        </div>
+        <div class="update-card-actions">
+          <button type="button" class="update-pill-btn" id="btn-script-add">
+            <span id="btn-script-add-lbl">+ 添加脚本</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="panel-settings" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-settings" hidden>
+    <div class="settings-split">
+      <nav class="settings-rail" id="settings-rail" role="tablist" aria-orientation="vertical"></nav>
+      <div class="settings-stage" id="settings-stage">
+        <div id="sections"></div>
+
+        <div class="section" id="notify-section" data-group-id="notify">
+      <button type="button" class="section-head" id="notify-section-head" aria-expanded="false">
+        <span class="section-title" id="notify-section-title">手机推送</span>
+        <span class="section-head-right">
+          <span class="section-badge" id="notify-section-badge">未开启</span>
+          <span class="section-chevron" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </span>
+        </span>
+      </button>
+      <div class="section-body" id="notify-section-body">
+        <div class="row">
+          <div class="row-label">
+            <div class="row-name" id="notify-enabled-name"></div>
+            <div class="row-desc" id="notify-enabled-desc"></div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="notify-enabled" />
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="row">
+          <div class="row-label">
+            <div class="row-name" id="notify-channel-name"></div>
+            <div class="row-desc" id="notify-channel-desc"></div>
+          </div>
+          <select id="notify-channel"></select>
+        </div>
+
+        <div class="notify-creds-panel" id="notify-creds-box"></div>
+
+        <div class="row">
+          <div class="row-label">
+            <div class="row-name" id="notify-min-dur-name"></div>
+            <div class="row-desc" id="notify-min-dur-desc"></div>
+          </div>
+          <select id="notify-min-duration"></select>
+        </div>
+
+        <div class="row">
+          <div class="row-label">
+            <div class="row-name" id="notify-only-idle-name"></div>
+            <div class="row-desc" id="notify-only-idle-desc"></div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="notify-only-idle" />
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="row">
+          <div class="row-label">
+            <div class="row-name" id="notify-on-error-name"></div>
+            <div class="row-desc" id="notify-on-error-desc"></div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="notify-on-error" />
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="row">
+          <div class="row-label">
+            <div class="row-name" id="notify-skip-canceled-name"></div>
+            <div class="row-desc" id="notify-skip-canceled-desc"></div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="notify-skip-canceled" />
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="row">
+          <div class="row-label">
+            <div class="row-name" id="notify-include-summary-name"></div>
+            <div class="row-desc" id="notify-include-summary-desc"></div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="notify-include-summary" />
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="notify-footer">
+          <span class="notify-dirty-hint" id="notify-dirty-hint"></span>
+          <div class="notify-footer-btns">
+            <button type="button" class="update-pill-btn" id="btn-notify-test">
+              <span id="btn-notify-test-lbl"></span>
+            </button>
+            <button type="button" class="update-pill-btn primary" id="btn-notify-save">
+              <span id="btn-notify-save-lbl"></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section" id="update-section" data-group-id="updates">
+      <button type="button" class="section-head" id="update-section-head" aria-expanded="true">
+        <span class="section-title" id="update-section-title">版本更新</span>
+        <span class="section-head-right">
+          <span class="section-badge" id="update-section-badge">v2.2.3</span>
+          <span class="section-chevron" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </span>
+        </span>
+      </button>
+      <div class="update-card-body">
+        <div class="update-item-row">
+          <div class="update-meta-block">
+            <div class="update-meta-k" id="version-meta-k">当前版本</div>
+            <div class="update-meta-v" id="version-meta-v">…</div>
+            <div class="update-meta-sub" id="version-meta-sub">…</div>
+          </div>
+          <div class="update-row-action">
+            <button type="button" class="update-pill-btn" id="btn-check-update">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+              <span id="btn-check-update-lbl"></span>
+            </button>
+            <button type="button" class="update-pill-btn primary" id="btn-self-update" style="display:none">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+              <span id="btn-self-update-lbl"></span>
+            </button>
+          </div>
+        </div>
+        <div class="update-item-row">
+          <div class="update-meta-block">
+            <div class="update-meta-v" id="prerelease-meta-title">接受测试版本推送</div>
+            <div class="update-meta-sub" id="prerelease-meta-desc">测试版本可能会有各种预期之外的问题，请慎重考虑选择</div>
+          </div>
+          <div class="update-row-action">
+            <label class="switch">
+              <input type="checkbox" id="chk-receive-prerelease">
+              <span class="switch-track"></span>
+            </label>
+          </div>
+        </div>
+        <div class="update-item-row">
+          <div class="update-meta-block">
+            <div class="update-meta-k" id="i18n-pack-meta-k">翻译词库</div>
+            <div class="update-meta-v" id="i18n-pack-meta-v">…</div>
+            <div class="update-meta-sub" id="i18n-pack-meta-sub">…</div>
+          </div>
+          <div class="update-row-action">
+            <button type="button" class="update-pill-btn" id="btn-sync-i18n-pack">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+              <span id="btn-sync-i18n-pack-lbl"></span>
+            </button>
+            <button type="button" class="update-pill-btn" id="btn-reset-i18n-pack" style="display:none">
+              <span id="btn-reset-i18n-pack-lbl"></span>
+            </button>
+          </div>
+        </div>
+        <div class="update-item-row">
+          <div class="update-meta-block">
+            <div class="update-meta-k" id="compat-meta-k">翻译保护名单</div>
+            <div class="update-meta-v" id="compat-meta-v">…</div>
+            <div class="update-meta-sub" id="compat-meta-sub">…</div>
+          </div>
+          <div class="update-row-action">
+            <button type="button" class="update-pill-btn" id="btn-sync-compat">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+              <span id="btn-sync-compat-lbl"></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer-actions">
+      <button class="ghost-reset" id="btn-reset"></button>
+    </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  </div>
+
+  <script>
+    /* __STUDIO_SCRIPTS__ */
+  </script>
+</body>
+</html>

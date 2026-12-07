@@ -1,0 +1,228 @@
+
+/* ── 6. Pixel Crab Mascot (Clawd on Composer Top-Right Edge) ────────────── */
+[data-ag-cs-crab-anchor="composer"] {
+  position: relative !important;
+}
+
+.ag-cs-crab {
+  position: absolute;
+  right: 6px;
+  bottom: calc(100% + var(--ag-cs-crab-lift, 0px));
+  z-index: 8;
+  width: 104px;
+  height: 72px;
+  pointer-events: none;
+  user-select: none;
+  contain: layout style;
+  transition: opacity 120ms ease, bottom 160ms ease;
+}
+[data-ag-cs-crab-lifted="1"] .ag-cs-crab {
+  z-index: 14;
+}
+.ag-cs-crab:not([data-ready]) {
+  visibility: hidden;
+}
+/* Tuck crab smoothly away when slash-command / mention popup opens directly above composer.
+   Tagged in JS by syncCrabClearance() to avoid :has([role=...]) invalidations on PDF textLayer spans. */
+[data-testid="agent-input-box"][data-ag-cs-crab-tucked="1"] .ag-cs-crab {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.ag-cs-crab-sprite {
+  position: absolute;
+  left: calc(var(--ag-cs-mascot-x, 0) * 2px);
+  top: calc(var(--ag-cs-mascot-y, 0) * 2px);
+  width: calc(var(--ag-cs-mascot-w, 0) * 2px);
+  height: calc(var(--ag-cs-mascot-h, 0) * 2px);
+  overflow: hidden;
+  contain: strict;
+}
+
+.ag-cs-crab-strip {
+  position: relative;
+  display: block;
+  width: calc(var(--ag-cs-mascot-cell-w, 0) * var(--ag-cs-mascot-columns, 8) * 2px);
+  height: calc(var(--ag-cs-mascot-strip-h, 0) * 2px);
+  background-image: var(--ag-cs-mascot-sheet, none);
+  background-repeat: no-repeat;
+  background-size: calc(var(--ag-cs-mascot-cell-w, 0) * var(--ag-cs-mascot-columns, 8) * 2px) auto;
+  image-rendering: pixelated;
+  will-change: transform;
+}
+
+.ag-cs-crab-strip::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--muted-foreground, #88929f);
+  -webkit-mask: var(--ag-cs-crab-ink, none) no-repeat 0 0 / 100% 100%;
+  mask: var(--ag-cs-crab-ink, none) no-repeat 0 0 / 100% 100%;
+  image-rendering: pixelated;
+}
+
+.ag-cs-crab-hit {
+  position: absolute;
+  left: 48px;
+  top: 40px;
+  width: 48px;
+  height: 32px;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+.ag-cs-crab-hit:active {
+  cursor: grabbing;
+}
+
+/* Prevent Queued-Message ("排队中的消息 / 待发消息"), Q&A / Permission Takeover Card,
+   Side-Question Panel, and active Running-Tasks Panel from overlapping Clawd mascot.
+   Tagged in JS by syncCrabClearance() to avoid document-wide sibling :has() selectors. */
+html[data-ag-cs-style="1"] [data-ag-cs-queued="1"],
+html[data-ag-cs-style="1"] [data-ag-cs-takeover="1"] {
+  margin-bottom: 46px !important;
+  position: relative !important;
+  z-index: 12 !important;
+}
+
+/* ── 7. Sidebar & Conversation Polish ───────────────────────────────────── */
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] [data-testid="new-conversation-button"],
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] [data-testid="automations-button"] {
+  height: 28px !important;
+  min-height: 28px !important;
+  border: none !important;
+  background: transparent !important;
+  border-radius: 6px !important;
+  font-weight: 500 !important;
+}
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] [data-testid="new-conversation-button"]:hover,
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] [data-testid="automations-button"]:hover {
+  background: var(--ag-cs-hover-wash) !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] [data-testid="conversation-row-sidebar"] {
+  min-height: 28px !important;
+  height: auto !important;
+  border-radius: 6px !important;
+  font-size: 13px !important;
+}
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] button[data-testid="project-header"] {
+  min-height: 28px !important;
+  height: 28px !important;
+  border-radius: 6px !important;
+  font-size: 13px !important;
+}
+html[data-ag-cs-style][data-ag-cs-sidebar-compact="on"] [data-testid="conversation-row-sidebar"] {
+  min-height: 24px !important;
+  height: auto !important;
+}
+html[data-ag-cs-style][data-ag-cs-sidebar-compact="on"] button[data-testid="project-header"] {
+  min-height: 24px !important;
+  height: 24px !important;
+}
+/* Adaptive height & padding for two-line conversation rows with project/workspace badge */
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] [data-testid="conversation-row-sidebar"][data-subtext]:not([data-subtext=""]),
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] [data-testid="conversation-row-sidebar"][data-ag-cs-has-glyph="1"],
+html[data-ag-cs-style][data-ag-cs-sidebar-compact="on"] [data-testid="conversation-row-sidebar"][data-subtext]:not([data-subtext=""]),
+html[data-ag-cs-style][data-ag-cs-sidebar-compact="on"] [data-testid="conversation-row-sidebar"][data-ag-cs-has-glyph="1"] {
+  min-height: 46px !important;
+  height: auto !important;
+  padding-top: 5px !important;
+  padding-bottom: 5px !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] [data-testid="conversation-row-sidebar"]:hover,
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] [data-testid="conversation-row-sidebar"][data-selected="true"],
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] .agy-sidebar-row:hover,
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] .agy-sidebar-row[data-selected="true"] {
+  background: var(--ag-cs-hover-wash) !important;
+  --row-bg: color-mix(in srgb, var(--foreground) 8%, var(--sidebar)) !important;
+  --sidebar-muted: color-mix(in srgb, var(--foreground) 8%, var(--sidebar)) !important;
+  box-shadow: none !important;
+}
+
+/* Override Antigravity compiled_tailwind.css triple-gradient backdrop on row action buttons */
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] body[data-agy-theme] .agy-sidebar-row .agy-row-actions,
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] .agy-sidebar-row .agy-row-actions,
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] [data-testid="conversation-row-sidebar"] .agy-row-actions {
+  background: transparent !important;
+  background-image: none !important;
+}
+
+/* Conversation bottom clearance so last turn / badges clear pixel crab cleanly */
+html[data-ag-cs-style] [data-testid="conversation-view"][data-ag-cs-convo-crab="1"] [data-testid="autoscroll-viewport"] > div.mx-auto.w-full {
+  padding-bottom: 44px !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] button[data-testid="project-header"],
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] button[data-testid="project-header"]:hover {
+  background: transparent !important;
+  color: var(--secondary-foreground) !important;
+  font-weight: 500 !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-sidebar="on"] [data-testid="section-header"] h2 {
+  opacity: 1 !important;
+  color: var(--muted-foreground) !important;
+}
+
+/* Conversation user bubble, process rows & prose polish (active only with a Claude/Obsidian palette) */
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="user-input-step"] {
+  --card: var(--ag-cs-bubble) !important;
+  --color-card: var(--ag-cs-bubble) !important;
+  --card-border: transparent !important;
+  --color-card-border: transparent !important;
+}
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .agy-user-bubble-frame {
+  background: transparent !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+}
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="user-message-bubble"],
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .agy-user-bubble {
+  background-color: var(--ag-cs-bubble) !important;
+  border: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  border-radius: 14px !important;
+}
+
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="worked-for-collapsible"],
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="thinking-collapsible-trigger"] {
+  color: var(--muted-foreground) !important;
+  border-radius: 8px !important;
+  transition: color 120ms ease, background-color 120ms ease !important;
+}
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="worked-for-collapsible"]:hover,
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="thinking-collapsible-trigger"]:hover {
+  color: var(--foreground) !important;
+  background-color: var(--ag-cs-hover-wash) !important;
+}
+
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="planner-response-text"] table {
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  border: 1px solid var(--ag-cs-border-1) !important;
+  border-radius: 10px !important;
+}
+/* Round the outer corner cells instead of `overflow: hidden` on the table, so wide Markdown
+   tables keep scrolling horizontally inside the host's wrapper without clipping columns. */
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="planner-response-text"] table thead tr:first-child > :first-child {
+  border-top-left-radius: 9px;
+}
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="planner-response-text"] table thead tr:first-child > :last-child {
+  border-top-right-radius: 9px;
+}
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="planner-response-text"] table tbody tr:last-child > :first-child {
+  border-bottom-left-radius: 9px;
+}
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="planner-response-text"] table tbody tr:last-child > :last-child {
+  border-bottom-right-radius: 9px;
+}
+
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="planner-response-text"] a {
+  color: var(--link) !important;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent);
+  text-underline-offset: 2px;
+}

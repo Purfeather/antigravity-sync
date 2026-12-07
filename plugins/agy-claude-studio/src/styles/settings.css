@@ -1,0 +1,185 @@
+
+/* ── 8. Settings Panel Section ─────────────────────────────────────────── */
+html[data-ag-cs-style] #ag-cs-settings-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 0;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-subhead {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  letter-spacing: 0.02em;
+  padding: 0 2px;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .divide-y {
+  border-radius: 12px;
+  border: 1px solid var(--border, var(--ag-cs-border-1));
+  overflow: hidden;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .divide-y > * + * {
+  border-top: 1px solid var(--border, var(--ag-cs-border-1));
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-details-body {
+  border-radius: 0;
+  border: none;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .py-2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 12px;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec [data-ag-cs-subrow="1"] > .py-2 {
+  position: relative;
+  padding-left: 24px;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec [data-ag-cs-subrow="1"] > .py-2::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--ag-cs-border-2, var(--border));
+}
+html[data-ag-cs-style] #ag-cs-settings-sec [data-ag-cs-dim="1"] {
+  opacity: 0.54;
+  transition: opacity 120ms ease;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-hint-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+  background: var(--ag-cs-pill-bg, rgba(128, 128, 128, 0.12));
+  border: 1px solid var(--border, var(--ag-cs-border-1));
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-details {
+  width: 100%;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  background: var(--ag-cs-pill-bg, transparent);
+  user-select: none;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-summary::-webkit-details-marker {
+  display: none;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-summary:hover {
+  color: var(--foreground);
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-summary-label::before {
+  content: "▸";
+  display: inline-block;
+  margin-right: 6px;
+  font-size: 11px;
+  opacity: 0.8;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-details[open] .ag-cs-settings-summary-label::before {
+  content: "▾";
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-details[open] .ag-cs-settings-summary {
+  color: var(--foreground);
+  border-bottom: 1px solid var(--border, var(--ag-cs-border-1));
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .ag-cs-settings-summary-meta {
+  font-size: 11px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .flex-1 {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 160px;
+  min-width: 160px;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec [data-k="t"] {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+html[data-ag-cs-style] #ag-cs-settings-sec [data-k="d"] {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  line-height: 1.4;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec .shrink-0 {
+  max-width: 100%;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec [role="group"] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  height: auto;
+  min-height: 32px;
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border, var(--ag-cs-border-1));
+  background: var(--ag-cs-pill-bg);
+}
+html[data-ag-cs-style] #ag-cs-settings-sec [role="group"] button {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 8px;
+  white-space: nowrap;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--secondary-foreground);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+html[data-ag-cs-style] #ag-cs-settings-sec [role="group"] button:hover {
+  color: var(--foreground);
+}
+html[data-ag-cs-style] #ag-cs-settings-sec [role="group"] button[data-pressed] {
+  background: var(--ag-cs-tab-active, var(--secondary));
+  color: var(--foreground);
+}
+html[data-ag-cs-style] #ag-cs-settings-sec [data-ag-cs-row="palette"] [role="group"] {
+  gap: 4px;
+  padding: 4px;
+}

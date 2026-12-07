@@ -4,7 +4,7 @@
   "label": "简体中文",
   "bundled": true,
   "agyVersion": "2.38.0",
-  "updatedAt": "2026-12-04",
+  "updatedAt": "2026-12-06",
   "cjkLatinSpacing": true,
   "units": {
     "singleMin": "分钟",
@@ -2179,7 +2179,230 @@
     "No pinned conversations": "暂无置顶对话",
     "Moved conversation up": "已上移对话",
     "Moved conversation down": "已下移对话",
-    "Resolving link…": "正在解析链接…"
+    "Resolving link…": "正在解析链接…",
+    "Environments": "环境",
+    "Credentials": "凭据",
+    "Environment variables": "环境变量",
+    "Network secrets": "网络密钥",
+    "Available directly inside your environment. Code running in the environment can read these values.": "可直接在环境内部读取。环境中运行的代码可访问这些值。",
+    "Never exposed inside your environment. Injected by the proxy only on requests to allowed hosts.": "绝不暴露在环境内部。仅在向允许的主机发起请求时由代理注入。",
+    "+ Add variable": "+ 添加变量",
+    "+ Add secret": "+ 添加密钥",
+    "No environment variables saved for this project yet.": "此项目尚未保存任何环境变量。",
+    "No global environment variables saved yet.": "尚未保存任何全局环境变量。",
+    "No network secrets saved for this project yet.": "此项目尚未保存任何网络密钥。",
+    "No global network secrets saved yet.": "尚未保存任何全局网络密钥。",
+    "Environment error": "环境错误",
+    "Saved securely. Secret values are hidden after saving.": "已安全保存。保存后将隐藏密钥值。",
+    "Failed to save credential.": "保存凭据失败。",
+    "Failed to delete credential.": "删除凭据失败。",
+    "Configure": {
+      "[data-testid^=\"credential-row-\"], [role=\"dialog\"]": "配置"
+    },
+    "Replace": {
+      "[data-testid^=\"credential-row-\"], [role=\"dialog\"]": "替换"
+    },
+    "Add Environment Variable": "添加环境变量",
+    "Add Network Secret": "添加网络密钥",
+    "Network Secret": "网络密钥",
+    "Environment Variable": "环境变量",
+    "Code in the environment can read this value directly. Use Network Secrets for API keys instead.": "环境中的代码可直接读取此值。API 密钥请改用“网络密钥”。",
+    "Never exposed inside your environment. The proxy injects this secret only on requests to allowed hosts.": "绝不暴露在环境内部。代理仅在向允许的主机发起请求时注入此密钥。",
+    "Paste a single KEY=VALUE line or fill fields below": "粘贴单行 KEY=VALUE，或填写下方字段",
+    "Paste .env": "粘贴 .env",
+    "Paste .env entries": "粘贴 .env 条目",
+    "Parse .env": "解析 .env",
+    "No KEY=VALUE entries found in .env text.": "未在 .env 文本中找到 KEY=VALUE 条目。",
+    "e.g. App Environment": "例如 App Environment",
+    "e.g. Service API Key": "例如 Service API Key",
+    "Key": {
+      "[role=\"dialog\"]": "键名"
+    },
+    "Value": {
+      "[role=\"dialog\"]": "值"
+    },
+    "Scope": {
+      "[role=\"dialog\"]": "作用域"
+    },
+    "New value": "新值",
+    "Enter value (hidden after saving; multiline supported)": "输入值（保存后隐藏；支持多行）",
+    "New secret value": "新密钥值",
+    "Secret value": "密钥值",
+    "Paste secret key (hidden after saving)": "粘贴密钥（保存后隐藏）",
+    "Allowed hosts": "允许的主机",
+    "At least one host is required (comma-separated). Leaving this empty does not allow all hosts.": "至少需要填写一个主机（英文逗号分隔）。留空并不表示允许所有主机。",
+    "Auth format": "鉴权格式",
+    "Custom Header": "自定义请求头",
+    "Query": {
+      "[role=\"dialog\"], [role=\"listbox\"]": "Query 参数"
+    },
+    "Header name": "请求头名称",
+    "Header prefix (optional)": "请求头前缀（可选）",
+    "Cookie name": "Cookie 名称",
+    "Query param": "查询参数名",
+    "Username (optional)": "用户名（可选）",
+    "Placeholder env var": "占位环境变量",
+    "Your environment gets a fake placeholder value under this name. The proxy swaps in the real secret only on requests to allowed hosts.": "你的环境将使用此名称获得一个伪占位值，仅在向允许的主机发起请求时由代理替换为真实密钥。",
+    "Global (all projects)": "全局（所有项目）",
+    "Saving...": "正在保存…",
+    "Deleting...": "正在删除…",
+    "Replace Variable": "替换变量",
+    "Replace Secret": "替换密钥",
+    "Save Variable": "保存变量",
+    "Save Secret": "保存密钥",
+    "Name is required.": "名称不能为空。",
+    "Key is required.": "键名不能为空。",
+    "Value is required.": "值不能为空。",
+    "Secret value is required.": "密钥值不能为空。",
+    "Placeholder env var is required.": "占位环境变量不能为空。",
+    "At least one allowed host is required.": "至少需要一个允许的主机。",
+    "Cookie name is required.": "Cookie 名称不能为空。",
+    "Query param is required.": "查询参数名不能为空。",
+    "Key can only use letters, numbers, and underscores, and cannot start with a number or $.": "键名只能包含字母、数字和下划线，且不能以数字或 $ 开头。",
+    "Environment variable name can only use letters, numbers, and underscores, and cannot start with a number or $.": "环境变量名只能包含字母、数字和下划线，且不能以数字或 $ 开头。",
+    "Delete Environment Variable": "删除环境变量",
+    "Delete Network Secret": "删除网络密钥",
+    "Deleted environment variables cannot be recovered.": "环境变量删除后无法恢复。",
+    "Deleted secrets cannot be recovered.": "密钥删除后无法恢复。",
+    "Are you sure you want to delete": "确定要删除",
+    "Enter the required configuration values to install this MCP server.": "填写所需的配置值以安装此 MCP 服务器。",
+    "Failed to save configuration": "保存配置失败",
+    "Enabling...": "正在启用…",
+    "Installing...": "正在安装…",
+    "Enter value": "输入值",
+    "Install": {
+      "[role=\"dialog\"]": "安装"
+    },
+    "Send after the current tool call.": "在当前工具调用结束后发送。",
+    "Enter to send": "按 Enter 发送",
+    "Send messages with the keyboard's Enter key instead of starting a new line.": "按键盘 Enter 键直接发送消息，而不是换行。",
+    "Press Cmd+Enter to send, Enter for a new line.": "按 Cmd+Enter 发送，Enter 换行。",
+    "Terminal placement": "终端显示位置",
+    "Choose where terminal sessions appear.": "选择终端会话的显示位置。",
+    "Bottom Panel": "底部面板",
+    "Side Panel": "侧边面板",
+    "Side Panel Preview": "侧边面板预览",
+    "Terminal commands automatically proceed inside the sandbox. A command that needs to leave the sandbox proceeds only if an agent judges it reversible, and otherwise requests review.": "终端命令在沙箱内自动继续执行。需要离开沙箱的命令仅在智能体判断其可逆时才自动执行，否则请求你的审阅。",
+    "Controls whether terminal commands require your approval before running.\n\nNote: A change to this setting will only apply to new messages sent to the agent. In-progress responses will use the previous setting value.": "控制终端命令在运行前是否需要你的批准。\n\n注意：修改此设置仅对之后发送给智能体的新消息生效，进行中的回复仍沿用先前的设置。",
+    "The agent never asks for confirmation before executing terminal commands (except those in the Deny list). This provides the agent with the maximum ability to operate over long periods without intervention, but also has the highest risk of the agent executing an unsafe terminal command.": "智能体在执行终端命令前绝不会请求确认（拒绝列表中的命令除外）。这能让智能体在无需人工干预的情况下持续自主运行，但也存在执行不安全命令的最高风险。",
+    "Enable browser agent": "启用浏览器智能体",
+    "Let the agent open URLs, read web pages, and interact with browser content. This gives the agent access to important (and often critical) knowledge and methods of validation, but any browser integration does increase exposure to external malicious parties for security exploits.": "允许智能体打开网址、读取网页并与浏览器内容交互。这能让智能体获取重要知识并验证结果，但接入浏览器也会增加暴露于外部恶意内容的安全风险。",
+    "Block all browser JavaScript execution.": "阻止所有浏览器 JavaScript 执行。",
+    "Prompt for approval before running browser scripts.": "运行浏览器脚本前先请求批准。",
+    "Allow full browser script execution without prompting.": "无需提示即可完整执行浏览器脚本。",
+    "Hide name and email": "隐藏姓名与邮箱",
+    "Hide your name, email, and profile photo from the greeting, settings, and feedback screens.": "在欢迎页、设置与反馈界面中隐藏你的姓名、邮箱和头像。",
+    "Include Jetski default customizations": "包含 Jetski 默认自定义配置",
+    "Labs": {
+      "[role=\"dialog\"]": "实验室"
+    },
+    "Nickname": {
+      "[role=\"dialog\"]": "昵称"
+    },
+    "App": {
+      "[role=\"dialog\"]": "应用"
+    },
+    "Default workspace VCS": "默认工作区版本控制 (VCS)",
+    "VCS used when creating a new workspace, including workspaces generated based off your initial prompt.": "创建新工作区（包括根据初始提示词自动生成的工作区）时使用的版本控制系统。",
+    "Default Cog repository": "默认 Cog 仓库",
+    "Git-on-Borg repository used when creating a new Cog workspace from your initial prompt (e.g., chromium/chromium/src or android/platform/superproject).": "根据初始提示词创建新 Cog 工作区时使用的 Git-on-Borg 仓库（例如 chromium/chromium/src 或 android/platform/superproject）。",
+    "Default Cog branch / ref": "默认 Cog 分支 / 引用",
+    "Optional branch or ref used when creating a new Cog workspace (defaults to main if unset).": "创建新 Cog 工作区时使用的可选分支或引用（未设置时默认为 main）。",
+    "Sync JJ worktrees to head": "将 JJ 工作树同步到最新提交",
+    "Sync newly created JJ worktrees to head when starting a conversation.": "开始对话时将新建的 JJ 工作树同步到最新提交 (head)。",
+    "Use full VCS clones for Best of N": "为 Best of N 使用完整 VCS 克隆",
+    "Use full Git clones for Best of N": "为 Best of N 使用完整 Git 克隆",
+    "Give each Best of N fork a full clone of your workspace, including its local commit history. Choosing a winner then gives your workspace that fork's state, so the commits it made are kept. Forks take longer to create than the default CitC clone.": "为每个 Best of N 分支提供工作区的完整克隆（包含本地提交历史）。选定胜出分支后，工作区将采用该分支的状态并保留其提交。创建耗时比默认 CitC 克隆更长。",
+    "Give each Best of N fork its own clone of your Git repository instead of a copy-on-write overlay. Each fork is then a real repository, so commits it makes are kept when you choose it as the winner. Forks take longer to create, and the wait grows with the size of your repository.": "为每个 Best of N 分支创建 Git 仓库的独立克隆，而非写时复制叠层。每个分支都是真实仓库，选为胜出分支时其提交将被保留。创建耗时更长，且随仓库体积增大而增加。",
+    "Console Telemetry": "控制台遥测",
+    "Print telemetry to the console": "将遥测输出到控制台",
+    "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "在触发时将每条遥测事件连同引发它的点击或按键记录到浏览器 DevTools 控制台。除非手动关闭，否则刷新后仍保持开启。",
+    "Custom Flags": "自定义标志",
+    "Search flags": "搜索标志",
+    "No matching flags": "无匹配标志",
+    "Custom flag to turn on": "要启用的自定义标志",
+    "Turn on a flag you don't have": "启用当前未列出的标志",
+    "This client was started with no custom flags.": "此客户端启动时未携带任何自定义标志。",
+    "No custom flag matches your search.": "没有符合搜索条件的自定义标志。",
+    "Reset overrides": "重置覆盖项",
+    "Flags come from Mendel experiments and from the host app. Overrides are local to this browser and change how every feature gated on the flag resolves. Some features are only read at startup — reload the window if a change does not take effect.": "标志来自 Mendel 实验和宿主应用。覆盖设置仅保存在当前浏览器中，会影响所有受该标志控制的功能。部分功能仅在启动时读取——若更改未生效，请重载窗口。",
+    "Feature Environment Override": "功能环境覆盖",
+    "Override feature environment": "覆盖功能环境",
+    "When enabled, the values below replace the auto-detected OS, host, and user type used for feature gating.": "启用后，下方设置的值将替换用于功能开关判定的自动检测操作系统、宿主与用户类型。",
+    "Simulate running on a different OS.": "模拟在不同的操作系统上运行。",
+    "Host environment": "宿主环境",
+    "Simulate a different host (Electron, desktop or mobile Web, Extension, remote control, or installed PWA).": "模拟不同的宿主环境（Electron、桌面/移动 Web、扩展、远程控制或已安装的 PWA）。",
+    "User type": "用户类型",
+    "Simulate a different user cohort (Google, External, Enterprise).": "模拟不同的用户分组（Google、外部用户、企业用户）。",
+    "Voice engine address": "语音引擎地址",
+    "ELMO Composite": "ELMO 复合音色",
+    "Run Jetski Live on the ELMO composite voice actor.": "使用 ELMO 复合语音音色运行 Jetski Live。",
+    "Custom…": "自定义…",
+    "Type a voice variant name, such as rev27.": "输入语音变体名称，例如 rev27。",
+    "Workspace URI Switcher": "工作区 URI 切换器",
+    "Workspace URI query parameter": "工作区 URI 查询参数",
+    "Current parameter:": "当前参数：",
+    "Select or enter a workspace URI": "选择或输入工作区 URI",
+    "Workspace URI to switch to": "要切换到的工作区 URI",
+    "No matching project folders. Apply to use the custom URI.": "没有匹配的项目文件夹。点击“应用”即可使用此自定义 URI。",
+    "Sort and filter conversations": "排序与筛选对话",
+    "Filter workspaces": "筛选工作区",
+    "Filter projects": "筛选项目",
+    "Sort Workspaces": "工作区排序",
+    "Sort Projects": "项目排序",
+    "Project + Worktree": "项目 + 工作树",
+    "Workspace + Worktree": "工作区 + 工作树",
+    "Only Archived": "仅已归档",
+    "Only Automations": "仅自动化",
+    "Recent Conversations": "最近对话",
+    "Show in Sidebar": "在侧边栏中显示",
+    "Loading conversations...": "正在加载对话…",
+    "Untitled Conversation": "未命名对话",
+    "The conversation is read-only": "此对话为只读模式",
+    "Use Existing": "使用现有目录",
+    "Select Folder(s)": "选择文件夹",
+    "Select Resource(s)": "选择资源",
+    "Repo": {
+      "[role=\"menu\"], [role=\"dialog\"]": "代码仓库"
+    },
+    "Subtitle": {
+      "[role=\"menu\"], [role=\"dialog\"]": "副标题"
+    },
+    "Subtitles": {
+      "[role=\"menu\"], [role=\"dialog\"]": "副标题"
+    },
+    "Decorations": {
+      "[role=\"menu\"], [role=\"dialog\"]": "角标与提示"
+    },
+    "Last User Prompt": "最近一次用户提问",
+    "Manual Order": "手动顺序",
+    "Apps": "应用",
+    "Category": "分类",
+    "Clear category": "清除分类",
+    "Connected": "已连接",
+    "Reconnect": "重新连接",
+    "Loading apps...": "正在加载应用…",
+    "No apps available.": "暂无可用应用。",
+    "No apps connected yet. Connect one from Marketplace.": "尚未连接任何应用，请从市场中连接。",
+    "Apps connected to your account": "已连接到你账号的应用",
+    "Sign in to an app once and your agent can use it on any device. Newly connected apps are available in new conversations. Open an app to see the account it uses or to disconnect it.": "只需登录一次应用，你的智能体即可在任意设备上使用它。新连接的应用将在新对话中生效。打开应用即可查看所使用的账号或断开连接。",
+    "Failed to load your customizations. Please try again.": "加载自定义配置失败，请重试。",
+    "Failed to upload skill.": "上传技能失败。",
+    "Failed to open folder picker.": "打开文件夹选择器失败。",
+    "Failed to read skill folder.": "读取技能文件夹失败。",
+    "Creating Fork...": "正在创建分叉…",
+    "Fork in Current Workspace": "在当前工作区中分叉",
+    "Fork in Shared Workspace": "在共享工作区中分叉",
+    "Fork in New Workspace": "在新工作区中分叉",
+    "Shares this repository, with a working copy of its own. Uncommitted changes stay behind.": "共享同一仓库并拥有独立工作副本；未提交的更改会留在原处。",
+    "A copy of the workspace snapshot recorded at this step.": "创建此步骤所记录工作区快照的副本。",
+    "A full copy of this workspace, uncommitted changes included.": "创建当前工作区的完整副本（包含未提交的更改）。",
+    "Rewinds the conversation only. Files in this workspace stay as they are now.": "仅回退对话历史；此工作区中的文件保持当前状态不变。",
+    "Keeps working in this workspace. Nothing is copied.": "继续在当前工作区中操作，不复制任何内容。",
+    "Creating worktree for the forked conversation...": "正在为分叉对话创建工作树…",
+    "Creating workspace for the forked conversation...": "正在为分叉对话创建工作区…",
+    "Creating the forked conversation...": "正在创建分叉对话…",
+    "The server returned no conversation to fork into.": "服务器未返回可供分叉的目标对话。"
   },
   "rules": [
     [
@@ -3016,6 +3239,81 @@
       "^Your plan's baseline quota will refresh on (.+?)\\. To continue using this model now, enable AI Credit overages\\.$",
       "",
       "你当前套餐的基础配额将于 $1 刷新。如需立即继续使用此模型，请开启 AI 额度超额计费。"
+    ],
+    [
+      "^Configure global network secrets and environment variables for your (.+?) environments\\.$",
+      "",
+      "为你的 $1 环境配置全局网络密钥与环境变量。"
+    ],
+    [
+      "^Configure global network secrets for your (.+?) environments\\.$",
+      "",
+      "为你的 $1 环境配置全局网络密钥。"
+    ],
+    [
+      "^Replace environment variable:\\s*(.+)$",
+      "",
+      "替换环境变量：$1"
+    ],
+    [
+      "^Replace secret:\\s*(.+)$",
+      "",
+      "替换密钥：$1"
+    ],
+    [
+      "^Add environment variable:\\s*(.+)$",
+      "",
+      "添加环境变量：$1"
+    ],
+    [
+      "^Add network secret:\\s*(.+)$",
+      "",
+      "添加网络密钥：$1"
+    ],
+    [
+      "^Environment variable \"(.+?)\" is reserved by the system and cannot be used\\. Choose a different (key|name)\\.$",
+      "",
+      "环境变量“$1”为系统保留名称，无法使用，请更换其他名称。"
+    ],
+    [
+      "^Give each Best of N fork a full clone of your workspace, including its local commit history\\. Choosing a winner then gives your workspace that fork's state, so the commits it made are kept\\. Forks take longer to create than the default CitC clone\\. See (.+)\\.$",
+      "",
+      "为每个 Best of N 分支提供工作区的完整克隆（包含本地提交历史）。选定胜出分支后，工作区将采用该分支的状态并保留其提交。创建耗时比默认 CitC 克隆更长。详见 $1。"
+    ],
+    [
+      "^Give each Best of N fork its own clone of your Git repository instead of a copy-on-write overlay\\. Each fork is then a real repository, so commits it makes are kept when you choose it as the winner\\. Forks take longer to create, and the wait grows with the size of your repository\\. See (.+)\\.$",
+      "",
+      "为每个 Best of N 分支创建 Git 仓库的独立克隆，而非写时复制叠层。每个分支都是真实仓库，选为胜出分支时其提交将被保留。创建耗时更长，且随仓库体积增大而增加。详见 $1。"
+    ],
+    [
+      "^Reset (\\d+) overrides?$",
+      "",
+      "重置 $1 项覆盖"
+    ],
+    [
+      "^Not referenced by any feature \\((\\d+)\\)$",
+      "",
+      "未被任何功能引用 ($1)"
+    ],
+    [
+      "^Sort and filter conversations \\((\\d+) active\\)$",
+      "",
+      "排序与筛选对话（已启用 $1 项）"
+    ],
+    [
+      "^No apps found for \"(.+)\"\\.$",
+      "",
+      "未找到与“$1”匹配的应用。"
+    ],
+    [
+      "^(\\d+) days?$",
+      "",
+      "$1 天"
+    ],
+    [
+      "^\\(([\\d,]+) tokens\\)$",
+      "",
+      "($1 tokens)"
     ]
   ],
   "timeRules": [

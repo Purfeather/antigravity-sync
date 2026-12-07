@@ -1,0 +1,726 @@
+import { queryHostSideQuestions, getLiveTasksCdpFallback } from './cdp-bridge.mjs';
+import { callConversationService, callLanguageServer, createHostReadCache, snapshotHostEnv, summaryCachePolicy } from './host-services.mjs';
+
+function extractShortBaseName(rawUri) {
+  if (!rawUri || typeof rawUri !== 'string') return '';
+  let clean = rawUri.trim();
+  try {
+    clean = decodeURIComponent(clean);
+  } catch {}
+  clean = clean.replace(/^file:\/+/i, '').replace(/[\\/]+$/, '');
+  const parts = clean.split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : '';
+}
+
+function parseJsonSafe(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+const BOOKKEEPING_TOOLS = new Set(['update_steps', 'update_focus']);
+const IGNORED_ACTIVITY_STEP_TYPES = new Set([
+  'CORTEX_STEP_TYPE_EPHEMERAL_MESSAGE',
+  'CORTEX_STEP_TYPE_CHECKPOINT',
+  'CORTEX_STEP_TYPE_CONVERSATION_HISTORY',
+  'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+  'CORTEX_STEP_TYPE_KNOWLEDGE_ARTIFACTS',
+  'CORTEX_STEP_TYPE_USER_INPUT',
+]);
+
+function extractLiveTextSnippet(rawText, { preferTail = false, maxLen = 72 } = {}) {
+  if (!rawText || typeof rawText !== 'string') return '';
+  const cleanLine = (line) =>
+    String(line || '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/^[#>*\-\d.\s]+/, '')
+      .replace(/[*_`~]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const lines = rawText
+    .split(/\r?\n/)
+    .map(cleanLine)
+    .filter((l) => l.length > 0);
+  if (!lines.length) return '';
+  const picked = preferTail ? lines[lines.length - 1] : lines[0];
+  return picked.slice(0, maxLen);
+}
+
+function extractSingleStepActivity(step) {
+  if (!step || typeof step !== 'object') return null;
+  const type = String(step.type || '').toUpperCase();
+  const status = String(step.status || '').toUpperCase();
+  const waiting = status === 'CORTEX_STEP_STATUS_WAITING';
+  const toolCall = step.metadata?.toolCall || step.generic?.toolCall || null;
+  const toolName = String(toolCall?.name || '').trim().toLowerCase();
+  const toolArgs = parseJsonSafe(toolCall?.argumentsJson) || {};
+  const toolSummary = String(
+    step.metadata?.toolSummary || step.runCommand?.toolSummary || toolArgs.toolSummary || ''
+  ).trim();
+  const startedAt = step.metadata?.createdAt || null;
+  const isIgnored = IGNORED_ACTIVITY_STEP_TYPES.has(type) || BOOKKEEPING_TOOLS.has(toolName);
+
+  let kind = 'running';
+  let detail = toolSummary;
+  let isToolStep = false;
+
+  if (waiting) {
+    kind = 'waiting';
+  } else if (type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') {
+    const pr = step.plannerResponse || {};
+    const respText = String(pr.modifiedResponse || pr.response || '').trim();
+    const thinkText = String(pr.thinking || '').trim();
+    const hasResp = Boolean(respText);
+    const hasThink = Boolean(thinkText);
+    if (hasResp) {
+      kind = 'responding';
+      detail = extractLiveTextSnippet(respText, { preferTail: false });
+    } else if (hasThink) {
+      kind = 'thinking';
+      detail = extractLiveTextSnippet(thinkText, { preferTail: true });
+    } else if (status === 'CORTEX_STEP_STATUS_PENDING') {
+      kind = 'waiting_ttft';
+    } else {
+      // Model is actively generating hidden/encrypted thinking or tool-call JSON
+      kind = 'thinking';
+    }
+  } else if (type === 'CORTEX_STEP_TYPE_VIEW_FILE' || toolName === 'read_file' || toolName === 'view_file') {
+    kind = 'reading_file';
+    isToolStep = true;
+    const file = extractShortBaseName(
+      step.viewFile?.absolutePathUri || toolArgs.Path || toolArgs.AbsolutePath || ''
+    );
+    const startLine = Number(toolArgs.StartLine || (step.viewFile?.startLine != null ? Number(step.viewFile.startLine) + 1 : 0));
+    const endLine = Number(toolArgs.EndLine || (step.viewFile?.endLine != null ? Number(step.viewFile.endLine) + 1 : 0));
+    if (file) {
+      detail = startLine > 0 && endLine >= startLine ? `${file}:${startLine}-${endLine}` : file;
+    }
+  } else if (
+    type === 'CORTEX_STEP_TYPE_CODE_ACTION' ||
+    toolName === 'edit_file' ||
+    toolName === 'write_file' ||
+    toolName === 'write_to_file' ||
+    toolName === 'replace_file_content' ||
+    toolName === 'multi_replace_file_content'
+  ) {
+    kind = 'editing_file';
+    isToolStep = true;
+    const file = extractShortBaseName(
+      step.codeAction?.actionSpec?.editFile?.path?.absoluteUri ||
+        step.codeAction?.actionSpec?.createFile?.path?.absoluteUri ||
+        toolArgs.Path ||
+        toolArgs.TargetFile ||
+        ''
+    );
+    if (file) detail = file;
+  } else if (type === 'CORTEX_STEP_TYPE_COMMAND_STATUS' || toolName === 'command_status') {
+    kind = 'waiting_command';
+    isToolStep = true;
+    if (!detail) {
+      const cmdLine = String(step.commandStatus?.commandLine || step.runCommand?.commandLine || toolArgs.CommandId || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (cmdLine) detail = cmdLine.slice(0, 44);
+    }
+  } else if (type === 'CORTEX_STEP_TYPE_RUN_COMMAND' || toolName === 'run_command') {
+    kind = 'running_command';
+    isToolStep = true;
+    if (!detail) {
+      const cmdLine = String(step.runCommand?.commandLine || toolArgs.CommandLine || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (cmdLine) detail = cmdLine.slice(0, 44);
+    }
+  } else if (
+    type === 'CORTEX_STEP_TYPE_GREP_SEARCH' ||
+    type === 'CORTEX_STEP_TYPE_FIND' ||
+    type === 'CORTEX_STEP_TYPE_LIST_DIRECTORY' ||
+    toolName === 'grep_search' ||
+    toolName === 'find_by_name' ||
+    toolName === 'list_dir'
+  ) {
+    kind = 'searching';
+    isToolStep = true;
+    if (!detail) {
+      detail = String(toolArgs.Query || toolArgs.Pattern || extractShortBaseName(toolArgs.SearchPath || toolArgs.DirectoryPath || '') || '').slice(0, 40);
+    }
+  } else if (type === 'CORTEX_STEP_TYPE_SEARCH_WEB' || toolName === 'search_web' || toolName === 'read_url_content') {
+    kind = 'web_search';
+    isToolStep = true;
+    if (!detail) detail = String(toolArgs.query || toolArgs.Url || '').slice(0, 40);
+  } else if (
+    type === 'CORTEX_STEP_TYPE_BROWSER_SUBAGENT' ||
+    toolName === 'invoke_subagent' ||
+    toolName === 'swarm' ||
+    toolName === 'browser_subagent'
+  ) {
+    kind = 'subagent';
+    isToolStep = true;
+    if (!detail) detail = String(toolArgs.Role || toolArgs.name || toolArgs.TaskName || '').slice(0, 40);
+  } else if (type === 'CORTEX_STEP_TYPE_MCP_TOOL' || toolName === 'call_mcp_tool') {
+    kind = 'mcp_tool';
+    isToolStep = true;
+    if (!detail) detail = String(toolArgs.ToolName || toolArgs.ServerName || '').slice(0, 40);
+  } else if (toolName === 'ask_question') {
+    kind = 'waiting';
+    isToolStep = true;
+  } else if (toolName) {
+    kind = 'tool';
+    isToolStep = true;
+    if (!detail) detail = toolName;
+  }
+
+  return {
+    kind,
+    detail: String(detail || '').slice(0, 72),
+    toolName,
+    status,
+    waiting,
+    startedAt,
+    isToolStep,
+    isBookkeeping: BOOKKEEPING_TOOLS.has(toolName),
+    isIgnored,
+  };
+}
+
+function classifyLiveStepActivity(steps) {
+  if (!Array.isArray(steps) || steps.length === 0) return null;
+  const ACTIVE_STATUSES = new Set([
+    'CORTEX_STEP_STATUS_RUNNING',
+    'CORTEX_STEP_STATUS_GENERATING',
+    'CORTEX_STEP_STATUS_WAITING',
+    'CORTEX_STEP_STATUS_PENDING',
+  ]);
+
+  const parsed = steps.map((s) => (s ? extractSingleStepActivity(s) : null));
+  let targetIdx = -1;
+  // 1. Prefer an active meaningful step (skipping bookkeeping / ephemeral / system steps)
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const info = parsed[i];
+    if (info && !info.isIgnored && ACTIVE_STATUSES.has(info.status)) {
+      targetIdx = i;
+      break;
+    }
+  }
+  const findLatestTurnFocus = (beforeIdx) => {
+    for (let i = Math.min(beforeIdx, steps.length) - 1; i >= 0; i -= 1) {
+      const st = steps[i];
+      if (!st) continue;
+      const tp = String(st.type || '').toUpperCase();
+      if (tp === 'CORTEX_STEP_TYPE_USER_INPUT') break;
+      const tc = st.metadata?.toolCall || st.generic?.toolCall || null;
+      if (String(tc?.name || '').toLowerCase() === 'update_focus') {
+        const args = parseJsonSafe(tc?.argumentsJson) || {};
+        const f = String(args.focus || '').trim();
+        if (f) return f.slice(0, 72);
+      }
+    }
+    return '';
+  };
+
+  const hasCompletedToolInTurn = (beforeIdx) => {
+    for (let i = beforeIdx - 1; i >= 0; i -= 1) {
+      const tp = String(steps[i]?.type || '').toUpperCase();
+      if (tp === 'CORTEX_STEP_TYPE_USER_INPUT') return false;
+      const info = parsed[i];
+      if (!info || info.isIgnored) continue;
+      if (info.isToolStep) return true;
+      if (tp === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') return false;
+    }
+    return false;
+  };
+
+  // 2. Otherwise the turn is still running between steps:
+  // right after USER_INPUT -> waiting_ttft; after completed tools -> thinking (with active focus if any).
+  if (targetIdx < 0) {
+    const lastStep = [...steps].reverse().find(Boolean) || null;
+    const lastTs = lastStep?.metadata?.completedAt || lastStep?.metadata?.createdAt || null;
+    const postTool = hasCompletedToolInTurn(steps.length);
+    return {
+      kind: postTool ? 'thinking' : 'waiting_ttft',
+      detail: postTool ? findLatestTurnFocus(steps.length) : '',
+      toolName: '',
+      status: 'CORTEX_STEP_STATUS_RUNNING',
+      waiting: false,
+      startedAt: lastTs,
+      batch: null,
+    };
+  }
+
+  const targetInfo = parsed[targetIdx];
+  if (!targetInfo) return null;
+
+  // Enrich active thinking (when hidden thoughts/tool-call JSON produce no visible thinking snippet)
+  // with the current turn's live update_focus label instead of leaving stale tool paths.
+  if (targetInfo.kind === 'thinking' && !targetInfo.detail) {
+    const focusText = findLatestTurnFocus(targetIdx);
+    if (focusText) {
+      return {
+        kind: 'thinking',
+        detail: focusText,
+        toolName: targetInfo.toolName,
+        status: targetInfo.status,
+        waiting: false,
+        startedAt: targetInfo.startedAt,
+        batch: null,
+      };
+    }
+  }
+
+  // Detect parallel tool call batch within the current turn (after the latest PLANNER_RESPONSE)
+  let batch = null;
+  let combinedDetail = targetInfo.detail;
+  if (targetInfo.isToolStep) {
+    let lastPlannerIdx = -1;
+    let plannedToolCount = 0;
+    for (let i = targetIdx - 1; i >= 0; i -= 1) {
+      const st = steps[i];
+      if (!st) continue;
+      const tp = String(st.type || '').toUpperCase();
+      if (tp === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') {
+        lastPlannerIdx = i;
+        const pTools = Array.isArray(st.plannerResponse?.toolCalls) ? st.plannerResponse.toolCalls : [];
+        const nonBook = pTools.filter((tc) => !BOOKKEEPING_TOOLS.has(String(tc?.name || '').toLowerCase()));
+        plannedToolCount = nonBook.length;
+        break;
+      }
+      if (tp === 'CORTEX_STEP_TYPE_USER_INPUT') break;
+    }
+
+    const turnItems = [];
+    for (let i = lastPlannerIdx + 1; i < steps.length; i += 1) {
+      const info = extractSingleStepActivity(steps[i]);
+      if (info && info.isToolStep && !info.isBookkeeping) {
+        turnItems.push(info);
+      }
+    }
+
+    const sameKindItems = turnItems.filter((it) => it.kind === targetInfo.kind);
+    const batchItems = sameKindItems.length >= 2 ? sameKindItems : turnItems;
+    const total = Math.max(batchItems.length, sameKindItems.length >= 2 ? sameKindItems.length : plannedToolCount);
+    if (total >= 2) {
+      const done = batchItems.filter((it) => it.status === 'CORTEX_STEP_STATUS_DONE').length;
+      batch = { done: Math.min(done, total), total };
+      const uniqDetails = [];
+      for (const it of batchItems) {
+        if (it.detail && !uniqDetails.includes(it.detail)) uniqDetails.push(it.detail);
+      }
+      if (uniqDetails.length > 0) {
+        combinedDetail = uniqDetails.slice(0, 2).join(', ');
+      }
+    }
+  }
+
+  return {
+    kind: targetInfo.kind,
+    detail: String(combinedDetail || '').slice(0, 72),
+    toolName: targetInfo.toolName,
+    status: targetInfo.status,
+    waiting: targetInfo.waiting,
+    startedAt: targetInfo.startedAt,
+    batch,
+  };
+}
+
+function normalizeChildSubagent(conv, trajSummary) {
+  const meta = trajSummary?.trajectoryMetadata || {};
+  const spec = meta.subagentSpec || {};
+  const scriptName = String(meta.agentScript?.name || '').trim();
+  const typeName = String(spec.typeName || '').toLowerCase();
+  const rawRole = String(spec.role || '').trim();
+  const isSwarm = typeName === 'worker' || /^swarm\s+worker/i.test(rawRole) || /^@/.test(String(conv?.annotations?.title || ''));
+
+  let title = '';
+  if (isSwarm) {
+    const swarmName = scriptName || rawRole.replace(/^Swarm Worker\s*\((.+)\)$/i, '$1').trim() || String(conv?.annotations?.title || '').trim();
+    title = swarmName ? (swarmName.startsWith('@') ? swarmName : `@${swarmName}`) : 'Swarm Worker';
+  } else {
+    title =
+      rawRole ||
+      String(conv?.annotations?.title || '').trim() ||
+      String(trajSummary?.summary || '').trim() ||
+      scriptName ||
+      'Subagent';
+  }
+
+  const runState = String(conv?.state?.runState || '').toUpperCase();
+  const sumStatus = String(trajSummary?.status || '').toUpperCase();
+  const term = String(trajSummary?.latestExecutorTerminationReason || '').toUpperCase();
+
+  let state = 'done';
+  if (runState === 'RUN_STATE_RUNNING' || sumStatus.includes('RUNNING')) {
+    state = 'running';
+  } else if (runState === 'RUN_STATE_CANCELLING' || sumStatus.includes('CANCELLING')) {
+    state = 'cancelling';
+  } else if (term.includes('CANCELED') || term.includes('TERMINAL_CUSTOM_HOOK') || sumStatus.includes('CANCELLED')) {
+    state = 'stopped';
+  } else if (term.includes('ERROR') || sumStatus.includes('ERROR')) {
+    state = 'error';
+  }
+
+  return {
+    id: String(conv?.id || ''),
+    title,
+    kind: isSwarm ? 'swarm' : 'subagent',
+    state,
+    runState: runState || 'RUN_STATE_IDLE',
+    stepCount: Number(trajSummary?.stepCount || 0),
+    createdAt: String(conv?.metadata?.createTime || meta.createdAt || trajSummary?.createdTime || ''),
+  };
+}
+
+function isSummaryStatusRunning(status) {
+  if (status === 2) return true;
+  const s = String(status || '').toUpperCase();
+  return s.includes('RUNNING') || s.includes('CANCELLING');
+}
+
+function normalizeSummaryRunState(status) {
+  const s = String(status || '').toUpperCase();
+  if (s.includes('CANCELLING')) return 'RUN_STATE_CANCELLING';
+  if (status === 2 || s.includes('RUNNING')) return 'RUN_STATE_RUNNING';
+  return 'RUN_STATE_IDLE';
+}
+
+function parseTimestampMs(raw) {
+  if (!raw) return 0;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string') {
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (typeof raw === 'object' && raw.seconds != null) {
+    const sec = Number(raw.seconds);
+    return Number.isFinite(sec) ? sec * 1000 : 0;
+  }
+  return 0;
+}
+
+function mergeSideQuestionItems(cdpItems, activeConvoId, summaries) {
+  const byKey = new Map();
+  const list = [];
+  const parentSummary = activeConvoId && summaries && typeof summaries === 'object' ? summaries[activeConvoId] : null;
+  const sqTitles =
+    parentSummary?.annotations?.sideQuestionTitles && typeof parentSummary.annotations.sideQuestionTitles === 'object'
+      ? parentSummary.annotations.sideQuestionTitles
+      : {};
+  const persistedIds = Array.isArray(parentSummary?.annotations?.sideQuestionCascadeIds)
+    ? parentSummary.annotations.sideQuestionCascadeIds
+    : [];
+
+  const upsert = (raw) => {
+    const cascadeId = String(raw?.cascadeId || '').trim();
+    const tabId =
+      String(raw?.tabId || '').trim() ||
+      (cascadeId ? `side_question__${cascadeId}` : 'side_question__draft');
+    const sqSum = cascadeId && summaries ? summaries[cascadeId] : null;
+    const question =
+      String(raw?.question || '').trim() ||
+      (cascadeId ? String(sqTitles[cascadeId] || '').trim() : '') ||
+      String(sqSum?.annotations?.title || sqSum?.summary || '').trim();
+    const key = cascadeId ? `c:${cascadeId}` : `t:${tabId}:${question.slice(0, 48)}`;
+    const isOpenTab = Boolean(raw?.isOpenTab);
+    const isRunning = Boolean(raw?.isRunning) || isSummaryStatusRunning(sqSum?.status);
+    const stepCount = Math.max(Number(raw?.stepCount || 0) || 0, Number(sqSum?.stepCount || 0) || 0);
+    const startTimestamp = Math.max(
+      Number(raw?.startTimestamp || 0) || 0,
+      parseTimestampMs(sqSum?.lastModifiedTime),
+      parseTimestampMs(sqSum?.createdTime)
+    );
+
+    const existing = byKey.get(key);
+    if (existing) {
+      if (!existing.question && question) existing.question = question;
+      if (!existing.tabId && tabId) existing.tabId = tabId;
+      if (isOpenTab) {
+        existing.isOpenTab = true;
+        existing.minimized = false;
+      }
+      if (isRunning) existing.isRunning = true;
+      if (stepCount > existing.stepCount) existing.stepCount = stepCount;
+      if (startTimestamp > existing.startTimestamp) existing.startTimestamp = startTimestamp;
+      if (existing.index === null && Number.isInteger(raw?.index)) existing.index = raw.index;
+      return;
+    }
+
+    const entry = {
+      id: cascadeId || tabId || `sq_${list.length}`,
+      cascadeId,
+      tabId,
+      question,
+      mode: String(raw?.mode || 'btw'),
+      minimized: isOpenTab ? false : raw?.minimized !== false,
+      isOpenTab,
+      isRunning,
+      stepCount,
+      index: Number.isInteger(raw?.index) ? raw.index : null,
+      startTimestamp,
+    };
+    byKey.set(key, entry);
+    list.push(entry);
+  };
+
+  if (Array.isArray(cdpItems)) {
+    for (const item of cdpItems) upsert(item);
+  }
+  for (const sqId of persistedIds) {
+    const cleanId = String(sqId || '').trim();
+    if (!cleanId) continue;
+    upsert({
+      cascadeId: cleanId,
+      tabId: `side_question__${cleanId}`,
+      question: String(sqTitles[cleanId] || '').trim(),
+      minimized: true,
+    });
+  }
+  for (const [sqId, title] of Object.entries(sqTitles)) {
+    const cleanId = String(sqId || '').trim();
+    if (!cleanId) continue;
+    upsert({
+      cascadeId: cleanId,
+      tabId: `side_question__${cleanId}`,
+      question: String(title || '').trim(),
+      minimized: true,
+    });
+  }
+
+  list.sort((a, b) => {
+    if (Boolean(b.isRunning) !== Boolean(a.isRunning)) return b.isRunning ? 1 : -1;
+    if (Boolean(b.isOpenTab) !== Boolean(a.isOpenTab)) return b.isOpenTab ? 1 : -1;
+    return (b.startTimestamp || 0) - (a.startTimestamp || 0);
+  });
+  return list;
+}
+
+// Retain only the small display value, never the (potentially large) tail steps.
+const readActivity = createHostReadCache(32);
+
+async function getLiveTasksApi({
+  env = process.env,
+  fetchFn = typeof fetch === 'function' ? fetch : null,
+  allowCdpFallback = true,
+  conversationId = '',
+  unbound = false,
+} = {}) {
+  env = snapshotHostEnv(env);
+  const reqConvoId = String(conversationId || '').trim();
+  const isUnbound = Boolean(unbound);
+  const sideQPromise =
+    allowCdpFallback && !isUnbound
+      ? queryHostSideQuestions(reqConvoId).catch(() => ({ ok: false, conversationId: reqConvoId, items: [] }))
+      : Promise.resolve({ ok: false, conversationId: '', items: [] });
+  const sumPromise = callLanguageServer('GetAllCascadeTrajectories', {}, { env, fetchFn, timeoutMs: 2500 }).catch(() => ({
+    ok: false,
+  }));
+
+  const listRes = await callConversationService(
+    'ListConversations',
+    { pageSize: 30, includeArchived: false },
+    { env, fetchFn }
+  );
+  if (!listRes.ok) {
+    if (allowCdpFallback) {
+      const [fallback, sideQ, sumRes] = await Promise.all([getLiveTasksCdpFallback(), sideQPromise, sumPromise]);
+      const summaries =
+        sumRes?.ok && sumRes.data?.trajectorySummaries && typeof sumRes.data.trajectorySummaries === 'object'
+          ? sumRes.data.trajectorySummaries
+          : {};
+      const sideQMatchesReq = !isUnbound && (!reqConvoId || !sideQ?.conversationId || sideQ.conversationId === reqConvoId);
+      const activeConvoId = isUnbound ? '' : reqConvoId || sideQ?.conversationId || '';
+      return {
+        ...fallback,
+        sideQuestionConvoId: activeConvoId,
+        sideQuestions: isUnbound ? [] : mergeSideQuestionItems(sideQMatchesReq ? sideQ?.items : [], activeConvoId, summaries),
+      };
+    }
+    return {
+      ok: true,
+      available: false,
+      source: 'none',
+      reason: listRes.reason || 'unavailable',
+      running: [],
+      recent: [],
+      sideQuestionConvoId: reqConvoId || '',
+      sideQuestions: [],
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  const convos = Array.isArray(listRes.data?.conversations) ? listRes.data.conversations : [];
+  const normalizeConvo = (c) => ({
+    id: String(c?.id || ''),
+    title: String(c?.annotations?.title || c?.state?.summary || 'Untitled Conversation').trim(),
+    runState: String(c?.state?.runState || 'RUN_STATE_IDLE'),
+    updateTime: c?.state?.updateTime || c?.metadata?.createTime || null,
+    createTime: c?.metadata?.createTime || null,
+    pinned: Boolean(c?.annotations?.pinned),
+    isSideQuestion: false,
+    parentConversationId: '',
+    parentTitle: '',
+    subagentCount: 0,
+    activeSubagentCount: 0,
+    subagents: [],
+    stepCount: 0,
+    activity: null,
+  });
+
+  const normalized = convos.map(normalizeConvo);
+  const running = normalized.filter(
+    (c) => c.runState === 'RUN_STATE_RUNNING' || c.runState === 'RUN_STATE_CANCELLING'
+  );
+  const idleNormalized = normalized.filter(
+    (c) => c.runState !== 'RUN_STATE_RUNNING' && c.runState !== 'RUN_STATE_CANCELLING'
+  );
+
+  const [sumRes, sideQ] = await Promise.all([sumPromise, sideQPromise]);
+  const summaries =
+    sumRes?.ok && sumRes.data?.trajectorySummaries && typeof sumRes.data.trajectorySummaries === 'object'
+      ? sumRes.data.trajectorySummaries
+      : {};
+
+  // Ensure the active conversation is prioritized in recent (and recovered from summaries if outside ListConversations pageSize)
+  let recent = idleNormalized.slice(0, 3);
+  if (!isUnbound && reqConvoId && !running.some((c) => c.id === reqConvoId)) {
+    let activeIdle = idleNormalized.find((c) => c.id === reqConvoId) || null;
+    if (!activeIdle) {
+      const reqSum = summaries[reqConvoId];
+      if (reqSum && typeof reqSum === 'object') {
+        const sumItem = {
+          id: reqConvoId,
+          title: String(reqSum?.annotations?.title || reqSum?.summary || 'Untitled Conversation').trim(),
+          runState: normalizeSummaryRunState(reqSum.status),
+          updateTime: reqSum?.lastModifiedTime || reqSum?.createdTime || null,
+          createTime: reqSum?.createdTime || null,
+          pinned: false,
+          isSideQuestion: false,
+          parentConversationId: '',
+          parentTitle: '',
+          subagentCount: 0,
+          activeSubagentCount: 0,
+          subagents: [],
+          stepCount: Number(reqSum?.stepCount || 0),
+          activity: null,
+        };
+        if (isSummaryStatusRunning(reqSum.status)) {
+          running.unshift(sumItem);
+        } else {
+          activeIdle = sumItem;
+        }
+      }
+    }
+    if (activeIdle) {
+      recent = [activeIdle, ...idleNormalized.filter((c) => c.id !== reqConvoId)].slice(0, 3);
+    }
+  }
+
+  // Discover any active/running side-question (ephemeral /btw) sessions so they are counted in Live Tasks too
+  const runningIds = new Set(running.map((c) => c.id));
+  const seenRunningSq = new Set();
+  for (const [parentId, parentSum] of Object.entries(summaries)) {
+    const sqIds = Array.isArray(parentSum?.annotations?.sideQuestionCascadeIds)
+      ? parentSum.annotations.sideQuestionCascadeIds
+      : [];
+    const sqTitles =
+      parentSum?.annotations?.sideQuestionTitles && typeof parentSum.annotations.sideQuestionTitles === 'object'
+        ? parentSum.annotations.sideQuestionTitles
+        : {};
+    const allSqIds = new Set([...sqIds, ...Object.keys(sqTitles)]);
+    const parentTitle = String(parentSum?.annotations?.title || parentSum?.summary || '').trim();
+    for (const rawSqId of allSqIds) {
+      const sqId = String(rawSqId || '').trim();
+      if (!sqId || runningIds.has(sqId) || seenRunningSq.has(sqId)) continue;
+      const sqSum = summaries[sqId];
+      if (!sqSum || !isSummaryStatusRunning(sqSum.status)) continue;
+      seenRunningSq.add(sqId);
+      runningIds.add(sqId);
+      running.push({
+        id: sqId,
+        title: String(sqTitles[sqId] || sqSum?.annotations?.title || sqSum?.summary || 'Side Question').trim(),
+        runState: normalizeSummaryRunState(sqSum.status),
+        updateTime: sqSum?.lastModifiedTime || sqSum?.createdTime || null,
+        createTime: sqSum?.createdTime || null,
+        pinned: false,
+        isSideQuestion: true,
+        parentConversationId: parentId,
+        parentTitle,
+        tabId: `side_question__${sqId}`,
+        subagentCount: 0,
+        activeSubagentCount: 0,
+        subagents: [],
+        stepCount: Number(sqSum?.stepCount || 0),
+        activity: null,
+      });
+    }
+  }
+
+  if (!isUnbound && reqConvoId && running.length > 1) {
+    const priorityOf = (c) => (c.id === reqConvoId ? 0 : c.parentConversationId === reqConvoId ? 1 : 2);
+    running.sort((a, b) => priorityOf(a) - priorityOf(b));
+  }
+
+  const targetsToEnrich = running.length > 0 ? running.slice(0, 6) : recent.slice(0, 1);
+  if (targetsToEnrich.length > 0) {
+    await Promise.all(
+      targetsToEnrich.map(async (item) => {
+        const isRunningItem = item.runState === 'RUN_STATE_RUNNING' || item.runState === 'RUN_STATE_CANCELLING';
+        const subPromise = item.isSideQuestion
+          ? Promise.resolve({ ok: false })
+          : callConversationService(
+              'ListConversations',
+              { pageSize: 30, parentConversationId: item.id, includeArchived: false },
+              { env, fetchFn, timeoutMs: 2500 }
+            );
+        const stepCount = Number(summaries?.[item.id]?.stepCount || item.stepCount || 0);
+        item.stepCount = stepCount;
+        const req = { cascadeId: item.id, stepOffset: Math.max(0, stepCount - 16) };
+        const activityPromise = isRunningItem && stepCount > 0
+          ? readActivity({ env, fetchFn }, req, { ...summaryCachePolicy(summaries[item.id]), usable: Boolean }, async () => {
+              const res = await callLanguageServer('GetCascadeTrajectorySteps', req, { env, fetchFn, timeoutMs: 2500 });
+              return res.ok && Array.isArray(res.data?.steps) && res.data.steps.some(Boolean)
+                ? classifyLiveStepActivity(res.data.steps) : null;
+            })
+          : null;
+
+        const [subRes, activity] = await Promise.all([subPromise, activityPromise]);
+        if (subRes.ok && Array.isArray(subRes.data?.conversations)) {
+          const subs = subRes.data.conversations;
+          const mapped = subs
+            .map((s) => normalizeChildSubagent(s, summaries?.[s?.id]))
+            .sort((a, b) => (Date.parse(a.createdAt || 0) || 0) - (Date.parse(b.createdAt || 0) || 0));
+          item.subagents = mapped;
+          item.subagentCount = mapped.length;
+          item.activeSubagentCount = mapped.filter(
+            (s) => s.state === 'running' || s.state === 'cancelling'
+          ).length;
+        }
+        item.activity = activity;
+      })
+    );
+  }
+
+  const sideQMatchesReq = !isUnbound && (!reqConvoId || !sideQ?.conversationId || sideQ.conversationId === reqConvoId);
+  const activeConvoId = isUnbound
+    ? ''
+    : reqConvoId || sideQ?.conversationId || running.find((r) => !r.isSideQuestion)?.id || recent[0]?.id || '';
+  const mergedSideQuestions = isUnbound
+    ? []
+    : mergeSideQuestionItems(sideQMatchesReq ? sideQ?.items : [], activeConvoId, summaries);
+
+  return {
+    ok: true,
+    available: true,
+    source: 'conversation_service',
+    running,
+    recent,
+    sideQuestionConvoId: activeConvoId,
+    sideQuestions: mergedSideQuestions,
+    totalCount: normalized.length,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+export { classifyLiveStepActivity, getLiveTasksApi };

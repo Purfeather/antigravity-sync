@@ -1,0 +1,1040 @@
+(function (factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory;
+  else (globalThis.__agCsRuntimeParts ||= []).push(factory);
+})(function createContextInspector(runtime) {
+  const {
+    usageCore, setTimeout, clearTimeout, getLang, uiText, fmtBucketReset, cloudOnlyCascadeIds, MAX_HOME_FULL_STEPS,
+    ensureHooks, findCascadeAgentStateProvider, watchAgentStateProvider,
+    resolveTrajectoryPayload, resolveCascadeId, usageRecords, saveUsageCache,
+    MAX_ACTIVE_TRAJ_CACHE, MAX_SUBAGENT_TRAJ_CACHE, activeTrajCache, subagentTrajCache,
+    pruneMapCache, knownModelMaxCtx, expandedHudGroups, normalizeModelCtxKey,
+    getKnownMaxContextForCard, createEmptyConvoData, closeContextPopover, formatCompactK,
+    escapeHtml, getCurrentModelLabel, clearQuotaFeedback, setQuotaFeedback,
+    getQuotaManualCooldown, formatQuotaCooldownWait, syncPassiveQuotaCache,
+    refreshQuotaManually, getRingTelemetryForCard, fillCompactCommand, scheduleSync,
+  } = runtime;
+
+  function ringDasharray(radius, pct) {
+    const length = 2 * Math.PI * Number(radius);
+    return `${(pct * length / 100).toFixed(2)} ${length.toFixed(2)}`;
+  }
+
+  function quotaCircle(center, radius, pct, color, cls, bucket) {
+    const circle = `cx="${center}" cy="${center}" r="${radius}" fill="none" stroke-width="2.2"`;
+    const ink = bucket ? ` data-quota-level="${bucket.level}" data-ring-window="${bucket.window}"` : '';
+    return `<circle ${circle} stroke="var(--ag-cs-heat-empty)"/><circle ${circle} class="${cls}"${ink} stroke="${color}" stroke-opacity="${pct > 0 ? 1 : 0}" stroke-dasharray="${ringDasharray(radius, pct)}" stroke-linecap="round"/>`;
+  }
+
+  function singleRingSvg(pct, color, bucket) {
+    return `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">${quotaCircle(8, 5.5, pct, color, 'ag-cs-ring-fill', bucket)}</svg>`;
+  }
+
+  function dualRingSvg({ outer, inner }, metric = 'remainingPct') {
+    return `<svg viewBox="0 0 22 22" width="22" height="22" aria-hidden="true">${quotaCircle(11, '8.6', outer[metric], outer.color, 'ag-cs-ring-fill ag-cs-ring-outer', outer)}${quotaCircle(11, '5.0', inner[metric], inner.color, 'ag-cs-ring-inner', inner)}</svg>`;
+  }
+
+  function quotaTag(bucket, ui) {
+    return bucket.window === '5h' ? ui.quota5hTag : bucket.window === 'weekly' ? ui.quota7dTag : ui.quotaFallbackWindowLabel;
+  }
+
+  function compactQuotaHtml(buckets, ui) {
+    return buckets.map((b) => `<span data-quota-level="${b.level}">${escapeHtml(quotaTag(b, ui))} ${Math.round(b.remainingPct)}%</span>`).join(' · ');
+  }
+
+  function quotaAccent(remaining, window) {
+    const ink = remaining <= 10 ? 'danger' : remaining <= 30 ? 'warn' : window === '5h' ? 'inner' : 'outer';
+    return `var(--ag-cs-quota-${ink})`;
+  }
+
+  function quotaBucketBar(bucket, label, lang) {
+    const reset = fmtBucketReset(bucket, lang);
+    return `<div class="ag-cs-ctx-quota-bucket" data-quota-window="${bucket.window}">
+      <div class="ag-cs-ctx-quota-sub"><strong>${escapeHtml(label)}: ${bucket.remainingPct.toFixed(1)}%</strong>${reset ? `<span>${escapeHtml(reset)}</span>` : ''}</div>
+      <div class="ag-cs-ctx-quota-bar"><span style="width:${bucket.remainingPct}%;background:${quotaAccent(bucket.remainingPct, bucket.window)}"></span></div>
+    </div>`;
+  }
+
+  function renderContextPopoverContent(pop, data, cascadeId) {
+    const lang = getLang();
+    const ui = uiText(lang);
+    const card = runtime.openPopoverAnchor?.closest?.('.surface-composer-card') || document.querySelector('[data-testid="agent-input-box"] .surface-composer-card');
+    const { ring, draftEst, activeQuota } = getRingTelemetryForCard(card, data);
+    const totalW = ring.maxTokens || 256000;
+    const sys = Number(data?.sysTokens || 0);
+    const tools = Number(data?.toolsTokens || 0);
+    const toolRes = Number(data?.toolResultsTokens || 0);
+    const msgs = Number(
+      data?.chatMsgTokens != null ? data.chatMsgTokens : Math.max(0, Number(data?.msgTokens || 0) - toolRes)
+    );
+    const overhead = Number(data?.overheadTokens || 0);
+    const draft = Number(draftEst.tokens || 0);
+    const modelName = data?.lastModel || getCurrentModelLabel(card) || ui.activeModelFallback || 'Active Model';
+    const remStr = `${formatCompactK(ring.remainingTokens)} / ${formatCompactK(totalW)} (${ring.contextRemainingPct.toFixed(1)}%)`;
+    const usedStr = `${formatCompactK(ring.usedTokens)} (${ring.contextUsedPct.toFixed(1)}%)`;
+    const isLowCtx = Boolean((data?.calls > 0 || ring.usedTokens > 0) && ring.contextRemainingPct <= 20);
+    const lowCtxLevel = ring.contextRemainingPct <= 10 ? 'danger' : 'warn';
+    const lowCtxBannerHtml = isLowCtx
+      ? `<button type="button" class="ag-cs-ctx-warn-banner" data-ctx-act="compact" data-ctx-low="${lowCtxLevel}">${escapeHtml(
+          typeof ui.lowCtxBanner === 'function'
+            ? ui.lowCtxBanner(Math.round(ring.contextRemainingPct))
+            : `Low context (${Math.round(ring.contextRemainingPct)}% free) — click to fill /compact`
+        )}</button>`
+      : '';
+    const activeReset5h = fmtBucketReset(activeQuota?.b5h, lang);
+    const activeResetWeek = fmtBucketReset(activeQuota?.bWeek, lang);
+    const windows = ring.dualQuota;
+    const quotaBadgeHtml = windows?.isDual
+      ? `<span class="ag-cs-ctx-quota-pill">${escapeHtml(ui.quotaRemShort)} ${compactQuotaHtml([windows.inner, windows.outer], ui)}</span>`
+      : activeQuota && typeof activeQuota.effectiveRemainingPct === 'number'
+        ? `<span class="ag-cs-ctx-quota-pill" style="color:${quotaAccent(activeQuota.effectiveRemainingPct)}">${escapeHtml(ui.quotaRemShort || 'Quota Rem')} ${activeQuota.effectiveRemainingPct.toFixed(1)}%${activeReset5h ? ' · ' + escapeHtml(activeReset5h) : activeResetWeek ? ' · ' + escapeHtml(activeResetWeek) : ''}</span>`
+        : '';
+    const statusBadgeHtml = data?.isRunning
+      ? `<span class="ag-cs-ctx-live-pill">${escapeHtml(data.isThinking ? ui.thinkingEllipsis || 'Thinking…' : ui.streamingEllipsis || 'Streaming…')}</span>`
+      : '';
+
+    const pctOf = (v) => Math.max(0, Math.min(100, (v / totalW) * 100)).toFixed(2);
+    const turnCount = Array.isArray(data?.turnDetails) ? data.turnDetails.length : data?.turns || 0;
+    const toolCount = (Array.isArray(data?.toolBreakdown) ? data.toolBreakdown.length : 0) + Number(data?.subagentCount || 0);
+
+    let tabBodyHtml = '';
+    if (runtime.activeHudTab === 'breakdown') {
+      const sysChildren = Array.isArray(data?.sysChildren) ? data.sysChildren : [];
+      const toolsChildren = Array.isArray(data?.toolsChildren) ? data.toolsChildren : [];
+      const topSteps = Array.isArray(data?.topSteps) ? data.topSteps : [];
+      const segRows = [
+        {
+          id: 'sys',
+          color: '#3b82f6',
+          label: ui.segSystemRules || 'System & Rules',
+          val: sys,
+          children: sysChildren,
+        },
+        {
+          id: 'tools',
+          color: '#a855f7',
+          label: typeof ui.toolDeclarationsN === 'function' ? ui.toolDeclarationsN(toolsChildren.length) : `Tool Declarations (${toolsChildren.length})`,
+          val: tools,
+          children: toolsChildren,
+        },
+        {
+          id: 'msgs',
+          color: '#10b981',
+          label: ui.segChatMessages || 'Chat Messages',
+          val: msgs,
+        },
+        {
+          id: 'toolres',
+          color: '#f59e0b',
+          label: ui.segToolResults || 'Tool Results',
+          val: toolRes,
+          children: topSteps.map((s) => ({ name: s.label || s.name, tokens: s.tokens })),
+        },
+      ];
+      if (overhead > 0) {
+        segRows.push({ id: 'overhead', color: '#64748b', label: ui.segOverhead || 'Context Overhead', val: overhead });
+      }
+      if (draft > 0) {
+        segRows.push({
+          id: 'draft',
+          color: '#ec4899',
+          label: typeof ui.liveDraftN === 'function' ? ui.liveDraftN(draftEst.chars) : `Live Draft (${draftEst.chars} chars)`,
+          val: draft,
+        });
+      }
+      segRows.push({
+        id: 'rem',
+        color: ring.color,
+        label: ui.segRemaining || 'Remaining Free Capacity',
+        val: ring.remainingTokens,
+        highlight: true,
+      });
+
+      const rulesB = Number(data?.budgets?.rulesTokenBudget || 0);
+      const customB = Number(data?.budgets?.customizationTokenBudget || 0);
+
+      tabBodyHtml = `
+        <div class="ag-cs-ctx-kpi-grid">
+          <div class="ag-cs-ctx-kpi">
+            <span class="ag-cs-ctx-k">${escapeHtml(ui.kpiRemaining || 'Remaining Free')}</span>
+            <span class="ag-cs-ctx-v" data-ag-live-kpi-rem-v="1" style="color:${ring.color}">${formatCompactK(ring.remainingTokens)} <small>(${ring.contextRemainingPct.toFixed(1)}%)</small></span>
+            <span class="ag-cs-ctx-sub" data-ag-live-kpi-rem-sub="1">${escapeHtml(ui.usedWord || 'Used')} ${formatCompactK(ring.usedTokens)} / ${formatCompactK(totalW)}</span>
+          </div>
+          <div class="ag-cs-ctx-kpi">
+            <span class="ag-cs-ctx-k">${escapeHtml(ui.kpiCacheHit || 'Cache Hit Rate')}</span>
+            <span class="ag-cs-ctx-v">${(data?.cacheHitPct || 0).toFixed(1)}%</span>
+            <span class="ag-cs-ctx-sub">${escapeHtml(ui.cacheReadShort || 'Read')} ${formatCompactK(data?.lastCacheRead || 0)} · ${escapeHtml(ui.cacheFreshShort || 'Fresh')} ${formatCompactK(data?.lastFreshInput || 0)}</span>
+          </div>
+          <div class="ag-cs-ctx-kpi">
+            <span class="ag-cs-ctx-k">${escapeHtml(ui.kpiSpeed || 'Output Speed')}</span>
+            <span class="ag-cs-ctx-v">${(data?.displaySpeed || data?.lastSpeed) ? (data.displaySpeed || data.lastSpeed) + ' tok/s' : '—'}</span>
+            <span class="ag-cs-ctx-sub">${escapeHtml(ui.speedAvgShort || 'Avg')} ${data?.avgSpeed || 0} tok/s · TTFT ${(data?.avgTtft || data?.lastTtft || 0).toFixed(2)}s</span>
+          </div>
+          <div class="ag-cs-ctx-kpi">
+            <span class="ag-cs-ctx-k">${escapeHtml(ui.kpiSessionTotal || 'Session Total')}</span>
+            <span class="ag-cs-ctx-v">${formatCompactK(data?.totalTokens || 0)}</span>
+            <span class="ag-cs-ctx-sub">${data?.turns || 0} ${escapeHtml(ui.turnsUnit || 'turns')} · ${data?.calls || 0} ${escapeHtml(ui.callsUnit || 'calls')} · ${escapeHtml(ui.outShort || 'Out')} ${formatCompactK(data?.totalOutput || 0)}</span>
+          </div>
+        </div>
+        <div class="ag-cs-ctx-sec-title">${escapeHtml(ui.ctxBreakdownTitle || 'Context Window Breakdown')}</div>
+        <div class="ag-cs-ctx-rows">
+          ${segRows
+            .map((r) => {
+              const hasCh = Array.isArray(r.children) && r.children.length > 0;
+              const isExp = hasCh && expandedHudGroups.has(r.id);
+              const chHtml = isExp
+                ? `<div class="ag-cs-ctx-children">
+                    ${r.children
+                      .slice(0, 12)
+                      .map(
+                        (c) => `
+                      <div class="ag-cs-ctx-child-row">
+                        <span class="ag-cs-ctx-child-name">${escapeHtml(c.name || '')}</span>
+                        <span class="ag-cs-ctx-child-val">${formatCompactK(c.tokens || 0)}</span>
+                      </div>`
+                      )
+                      .join('')}
+                  </div>`
+                : '';
+              const labelAttr = r.id === 'draft' ? ' data-ag-live-draft-label="1"' : '';
+              const valAttr = r.id === 'draft' ? ' data-ag-live-draft-val="1"' : r.id === 'rem' ? ' data-ag-live-rem-val="1"' : '';
+              return `
+                <div class="ag-cs-ctx-row${r.highlight ? ' is-highlight' : ''}${hasCh ? ' is-expandable' : ''}" ${hasCh ? `data-expand-group="${r.id}"` : ''}>
+                  <span class="ag-cs-ctx-row-label"><span class="ag-cs-ctx-dot" style="background:${r.color}"></span><span${labelAttr}>${escapeHtml(r.label)}</span>${hasCh ? ` <small class="ag-cs-ctx-caret">${isExp ? '▾' : '▸'}</small>` : ''}</span>
+                  <span class="ag-cs-ctx-row-val"${valAttr}>${formatCompactK(r.val)} <small>(${((r.val / totalW) * 100).toFixed(1)}%)</small></span>
+                </div>
+                ${chHtml}`;
+            })
+            .join('')}
+        </div>
+        ${
+          rulesB > 0 || customB > 0
+            ? `<div class="ag-cs-ctx-budgets">
+                <span>${escapeHtml(ui.rulesBudget || 'Rules Budget')}: <strong>${formatCompactK(rulesB)}</strong></span>
+                <span>${escapeHtml(ui.customBudget || 'Custom Budget')}: <strong>${formatCompactK(customB)}</strong></span>
+                <span>${escapeHtml(ui.maxWindow || 'Max Window')}: <strong>${formatCompactK(totalW)}</strong></span>
+              </div>`
+            : ''
+        }
+        <div class="ag-cs-ctx-sec-title">${escapeHtml(ui.latestCallTitle || 'Latest Model Call')}</div>
+        <div class="ag-cs-ctx-latest-grid">
+          <div><span>${escapeHtml(ui.freshIn || 'Fresh In')}</span><strong>${formatCompactK(data?.lastFreshInput || 0)}</strong></div>
+          <div><span>${escapeHtml(ui.cacheRead || 'Cache Read')}</span><strong>${formatCompactK(data?.lastCacheRead || 0)}</strong></div>
+          <div><span>${escapeHtml(ui.replyOutput || 'Output')}</span><strong>${formatCompactK(data?.lastOutput || 0)}</strong></div>
+          <div><span>${escapeHtml(ui.thinkingTokens || 'Thinking')}</span><strong>${formatCompactK(data?.lastThinking || 0)}</strong></div>
+        </div>
+      `;
+    } else if (runtime.activeHudTab === 'turns') {
+      const turns = Array.isArray(data?.turnDetails) ? data.turnDetails.slice().reverse() : [];
+      if (turns.length === 0) {
+        tabBodyHtml = `<div class="ag-cs-ctx-empty">${escapeHtml(ui.turnsEmpty || 'No turn records in active conversation yet.')}</div>`;
+      } else {
+        tabBodyHtml = `
+          <div class="ag-cs-ctx-turns-list">
+            ${turns
+              .map((t) => {
+                const dSign = t.ctxDelta >= 0 ? '+' : '';
+                const dCls = t.ctxDelta >= 15000 ? 'is-high' : t.ctxDelta >= 5000 ? 'is-mid' : '';
+                return `
+                  <div class="ag-cs-ctx-turn-item">
+                    <div class="ag-cs-ctx-turn-top">
+                      <span class="ag-cs-ctx-turn-idx">#T${t.turn}</span>
+                      <span class="ag-cs-ctx-turn-model">${escapeHtml(t.model || modelName)}</span>
+                      <span class="ag-cs-ctx-turn-ctx">${escapeHtml(ui.ctxShort || 'Ctx')} ${formatCompactK(t.ctxUsed)}</span>
+                      <span class="ag-cs-ctx-turn-delta ${dCls}">${dSign}${formatCompactK(t.ctxDelta)}</span>
+                    </div>
+                    ${t.userPreview ? `<div class="ag-cs-ctx-turn-prompt">${escapeHtml(t.userPreview)}</div>` : ''}
+                    <div class="ag-cs-ctx-turn-meta">
+                      <span>${escapeHtml(ui.outShort || 'Out')} ${formatCompactK(t.output)}</span>
+                      ${t.thinking > 0 ? `<span>${escapeHtml(ui.thinkShort || 'Think')} ${formatCompactK(t.thinking)}</span>` : ''}
+                      ${t.toolCalls > 0 ? `<span>🔧 ×${t.toolCalls}</span>` : ''}
+                      ${t.speed > 0 ? `<span>⚡ ${t.speed} tok/s</span>` : ''}
+                      <span>${escapeHtml(ui.cacheShort || 'Cache')} ${t.cacheHitPct}%</span>
+                      ${t.subagentCalls > 0 ? `<span class="ag-cs-ctx-subagent-tag">🤖 ×${t.subagentCount || t.subagentCalls} (${formatCompactK(t.subagentTokens)})</span>` : ''}
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+      }
+    } else if (runtime.activeHudTab === 'tools') {
+      const toolsList = Array.isArray(data?.toolBreakdown) ? data.toolBreakdown : [];
+      const subList = Array.isArray(data?.subagents) ? data.subagents : [];
+      const maxToolTok = toolsList.reduce((m, x) => Math.max(m, x.tokens || 0), 1);
+      const subHead =
+        typeof ui.subagentsHeading === 'function'
+          ? ui.subagentsHeading(data?.subagentCount || 0, data?.subagentCalls || 0, formatCompactK(data?.subagentTokens || 0))
+          : `Subagents (${data?.subagentCount || 0} · ${data?.subagentCalls || 0} calls · Total ${formatCompactK(data?.subagentTokens || 0)})`;
+      const toolHead =
+        typeof ui.toolResultsHeading === 'function'
+          ? ui.toolResultsHeading(formatCompactK(data?.toolResultsTokens || 0))
+          : `Tool Results Leaderboard (${formatCompactK(data?.toolResultsTokens || 0)} tok)`;
+      tabBodyHtml = `
+        <div class="ag-cs-ctx-sec-title">${escapeHtml(subHead)}</div>
+        ${
+          subList.length === 0
+            ? `<div class="ag-cs-ctx-empty-sm">${escapeHtml(ui.noSubagents || 'No subagents invoked in this session.')}</div>`
+            : `<div class="ag-cs-ctx-sub-list">
+                ${subList
+                  .map(
+                    (s, idx) => `
+                  <div class="ag-cs-ctx-sub-item">
+                    <div class="ag-cs-ctx-sub-head">
+                      <strong>🤖 #${idx + 1} (${escapeHtml(s.shortId || s.id || 'sub')}) ${s.isRunning ? `<em class="ag-cs-ctx-active-tag">${escapeHtml(ui.runningTag || 'Running')}</em>` : ''}</strong>
+                      <span>${formatCompactK(s.totalTokens)} tok</span>
+                    </div>
+                    <div class="ag-cs-ctx-sub-meta">
+                      <span>${escapeHtml(s.model || modelName)}</span>
+                      <span>${s.calls || 0} ${escapeHtml(ui.callsUnit || 'calls')} / ${s.steps || 0} ${escapeHtml(ui.stepsUnit || 'steps')}</span>
+                      <span>${escapeHtml(ui.outShort || 'Out')} ${formatCompactK(s.outputTokens || 0)}</span>
+                      ${s.toolCount > 0 ? `<span>🔧 ×${s.toolCount}</span>` : ''}
+                    </div>
+                  </div>`
+                  )
+                  .join('')}
+              </div>`
+        }
+        <div class="ag-cs-ctx-sec-title">${escapeHtml(toolHead)}</div>
+        ${
+          toolsList.length === 0
+            ? `<div class="ag-cs-ctx-empty-sm">${escapeHtml(ui.noToolOutputs || 'No tool output data yet.')}</div>`
+            : `<div class="ag-cs-ctx-tool-list">
+                ${toolsList
+                  .slice(0, 12)
+                  .map(
+                    (t) => `
+                  <div class="ag-cs-ctx-tool-row">
+                    <div class="ag-cs-ctx-tool-info">
+                      <span class="ag-cs-ctx-tool-name">${escapeHtml(t.name)} <small>×${t.count}</small></span>
+                      <span class="ag-cs-ctx-tool-val">~${formatCompactK(t.tokens)}</span>
+                    </div>
+                    <div class="ag-cs-ctx-tool-bar"><span style="width:${Math.min(100, ((t.tokens || 0) / maxToolTok) * 100).toFixed(1)}%"></span></div>
+                  </div>`
+                  )
+                  .join('')}
+              </div>`
+        }
+      `;
+    } else if (runtime.activeHudTab === 'quotas') {
+      syncPassiveQuotaCache();
+      const groups = Array.isArray(runtime.cachedQuotaData?.groups) ? runtime.cachedQuotaData.groups : [];
+      const cd = getQuotaManualCooldown();
+      const waitStr = cd.inCooldown ? formatQuotaCooldownWait(cd.remainingSec, lang) : '';
+      const isQuotaRefreshing = Boolean(runtime.quotaFetchPromise);
+      const refreshQuotaLabel = isQuotaRefreshing
+        ? ui.quotaRefreshingLabel || 'Refreshing…'
+        : cd.inCooldown
+        ? `↻ ${typeof ui.quotaCooldownShort === 'function' ? ui.quotaCooldownShort(waitStr) : `Wait ${waitStr}`}`
+        : `↻ ${ui.quotaManualRefreshBtn || 'Refresh'}`;
+      const refreshQuotaTitle = cd.inCooldown
+        ? typeof ui.quotaCooldownMsg === 'function'
+          ? ui.quotaCooldownMsg(waitStr)
+          : `Quotas were just refreshed — available again in ${waitStr}`
+        : ui.quotaManualRefreshTitle || 'Manually refresh model quotas (once every 3 minutes)';
+      const sourceLabel =
+        runtime.quotaCacheSource === 'modelQuotaApi' || runtime.quotaCacheSource === 'userStatus'
+          ? ui.quotaSourceHost || 'Local cache'
+          : runtime.quotaCacheSource === 'manual'
+          ? ui.quotaSourceManual || 'Refreshed'
+          : '';
+      const activeFeedback = runtime.quotaFeedback && Date.now() < runtime.quotaFeedback.until ? runtime.quotaFeedback : null;
+      tabBodyHtml = `
+        <div class="ag-cs-ctx-sec-head">
+          <div class="ag-cs-ctx-sec-title">${escapeHtml(ui.quotaPoolsTitle || 'Model Quota Pools Remaining')}</div>
+          <div class="ag-cs-ctx-sec-meta">
+            ${sourceLabel ? `<span class="ag-cs-ctx-quota-source">${escapeHtml(sourceLabel)}</span>` : ''}
+            <button type="button" class="ag-cs-ctx-act-btn ag-cs-ctx-quota-refresh-btn${cd.inCooldown ? ' is-cooldown' : ''}" data-ctx-act="refresh-quota" title="${escapeHtml(refreshQuotaTitle)}">${escapeHtml(refreshQuotaLabel)}</button>
+          </div>
+        </div>
+        ${activeFeedback ? `<div class="ag-cs-ctx-quota-hint" data-kind="${escapeHtml(activeFeedback.kind || 'info')}">${escapeHtml(activeFeedback.text)}</div>` : ''}
+        ${
+          groups.length === 0
+            ? `<div class="ag-cs-ctx-empty-sm">${escapeHtml(isQuotaRefreshing ? ui.quotaLoading || 'Loading model quota status…' : ui.quotaPassiveEmpty || 'No local quota cache yet — click refresh to fetch manually')}</div>`
+            : `<div class="ag-cs-ctx-quota-list">
+                ${groups
+                  .map((g) => {
+                    const qPct = typeof g.effectiveRemainingPct === 'number' ? g.effectiveRemainingPct : 0;
+                    const qCol = quotaAccent(qPct);
+                    const isAct = activeQuota && activeQuota.groupName === g.groupName;
+                    const windows = usageCore.computeDualQuotaRings(g);
+                    const isFallbackWin = Boolean(g.isPerModelFallback || g.bWeek?.window === 'unknown');
+                    const single = windows.inner || windows.outer || (isFallbackWin ? g.bWeek : null);
+                    const reset = fmtBucketReset(single, lang);
+                    const singleLabel = windows.inner ? ui.quota5hTag : windows.outer ? ui.weeklyLabel : ui.quotaFallbackWindowLabel;
+                    const memberList = Array.isArray(g.memberFamilies) && g.memberFamilies.length > 1 ? g.memberFamilies : null;
+                    const membersTip = memberList ? memberList.join(' · ') : '';
+                    const membersBadge = memberList
+                      ? `<span class="ag-cs-ctx-quota-members" title="${escapeHtml(membersTip)}">${escapeHtml(
+                          typeof ui.quotaPoolModelsCount === 'function'
+                            ? ui.quotaPoolModelsCount(memberList.length)
+                            : `${memberList.length} models shared`
+                        )}</span>`
+                      : '';
+                    return `
+                      <div class="ag-cs-ctx-quota-row${isAct ? ' is-active' : ''}">
+                        <div class="ag-cs-ctx-quota-top">
+                          ${windows.isDual ? dualRingSvg(windows) : ''}
+                          <span><strong${membersTip ? ` title="${escapeHtml(membersTip)}"` : ''}>${escapeHtml(g.groupName)}</strong>${isAct ? ` <em class="ag-cs-ctx-active-tag">${escapeHtml(ui.activeTag || 'Active')}</em>` : ''}</span>
+                          <span style="color:${qCol};font-weight:600">${escapeHtml(ui.remShort || 'Rem')} ${qPct.toFixed(1)}%</span>
+                        </div>
+                        ${windows.isDual
+                          ? `<div class="ag-cs-ctx-quota-buckets">${quotaBucketBar(windows.inner, ui.quota5hTag, lang)}${quotaBucketBar(windows.outer, ui.weeklyLabel, lang)}</div>${membersBadge ? `<div class="ag-cs-ctx-quota-sub">${membersBadge}</div>` : ''}`
+                          : `<div class="ag-cs-ctx-quota-bar"><span style="width:${Math.max(0, Math.min(100, qPct)).toFixed(1)}%;background:${qCol}"></span></div>
+                        <div class="ag-cs-ctx-quota-sub">
+                          <span>${typeof single?.remainingPct === 'number' ? `${escapeHtml(singleLabel)}: ${single.remainingPct.toFixed(1)}%${reset ? ` (${escapeHtml(reset)})` : ''}` : ''}</span>${membersBadge}
+                        </div>`}
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>`
+        }
+      `;
+    }
+
+    const tabTurnsLabel = typeof ui.tabTurnsN === 'function' ? ui.tabTurnsN(turnCount) : `Turns (${turnCount})`;
+    const tabToolsLabel = typeof ui.tabToolsN === 'function' ? ui.tabToolsN(toolCount) : `Tools (${toolCount})`;
+    const prevBodyScrollTop = pop.querySelector('.ag-cs-ctx-body')?.scrollTop || 0;
+
+    pop.innerHTML = `
+      <div class="ag-cs-ctx-top-bar">
+        <div class="ag-cs-ctx-title-wrap">
+          <span class="ag-cs-ctx-title">${escapeHtml(ui.popoverTitle || 'Context & Token HUD')}</span>
+          <span class="ag-cs-ctx-model-badge">${escapeHtml(modelName)}</span>
+          ${statusBadgeHtml}
+        </div>
+        <div class="ag-cs-ctx-actions">
+          <button type="button" class="ag-cs-ctx-act-btn" data-ctx-act="compact" title="${escapeHtml(ui.compactBtnTitle || 'Fill /compact into composer')}">/compact</button>
+          <button type="button" class="ag-cs-ctx-act-btn" data-ctx-act="copy" title="${escapeHtml(ui.copyBtnTitle || 'Copy telemetry report')}">${escapeHtml(ui.copyBtnLabel || 'Copy')}</button>
+          <button type="button" class="ag-cs-ctx-act-btn" data-ctx-act="refresh" title="${escapeHtml(ui.refreshBtnTitle || 'Refresh telemetry')}">↻</button>
+          <button type="button" class="ag-cs-ctx-act-btn is-close" data-ctx-act="close" title="${escapeHtml(ui.closeBtnTitle || 'Close')}">×</button>
+        </div>
+      </div>
+      <div class="ag-cs-ctx-hero">
+        <div class="ag-cs-ctx-hero-line">
+          <span class="ag-cs-ctx-rem-main" data-ag-live-rem-hero="1" style="color:${ring.color}">${escapeHtml(ui.remAvailLabel || 'Remaining')} ${remStr}</span>
+          <span class="ag-cs-ctx-used-sub" data-ag-live-used="1">${escapeHtml(ui.usedWord || 'Used')} ${usedStr}${draft > 0 ? ` · ${escapeHtml(ui.draftWord || 'Draft')} +${formatCompactK(draft)}` : ''}</span>
+        </div>
+        ${lowCtxBannerHtml}
+        ${quotaBadgeHtml ? `<div class="ag-cs-ctx-hero-sub">${quotaBadgeHtml}</div>` : ''}
+        <div class="ag-cs-ctx-bar">
+          <span class="ag-cs-ctx-seg-sys" style="width:${pctOf(sys)}%" title="${escapeHtml(ui.segSystemRules || 'System')}: ${formatCompactK(sys)}"></span>
+          <span class="ag-cs-ctx-seg-tools" style="width:${pctOf(tools)}%" title="${escapeHtml(ui.toolsShort || 'Tools')}: ${formatCompactK(tools)}"></span>
+          <span class="ag-cs-ctx-seg-msgs" style="width:${pctOf(msgs)}%" title="${escapeHtml(ui.segChatMessages || 'Messages')}: ${formatCompactK(msgs)}"></span>
+          <span class="ag-cs-ctx-seg-toolres" style="width:${pctOf(toolRes)}%" title="${escapeHtml(ui.segToolResults || 'Tool Results')}: ${formatCompactK(toolRes)}"></span>
+          ${overhead > 0 ? `<span class="ag-cs-ctx-seg-overhead" style="width:${pctOf(overhead)}%;background:#64748b" title="${escapeHtml(ui.segOverhead || 'Context Overhead')}: ${formatCompactK(overhead)}"></span>` : ''}
+          <span class="ag-cs-ctx-seg-draft" data-ag-live-draft-seg="1" style="width:${pctOf(draft)}%" title="${escapeHtml(ui.draftWord || 'Draft')}: ${formatCompactK(draft)}"></span>
+        </div>
+      </div>
+      <div class="ag-cs-ctx-tabs" role="tablist">
+        <button type="button" role="tab" class="ag-cs-ctx-tab${runtime.activeHudTab === 'breakdown' ? ' is-active' : ''}" data-ctx-tab="breakdown">${escapeHtml(ui.tabBreakdown || 'Breakdown')}</button>
+        <button type="button" role="tab" class="ag-cs-ctx-tab${runtime.activeHudTab === 'turns' ? ' is-active' : ''}" data-ctx-tab="turns">${escapeHtml(tabTurnsLabel)}</button>
+        <button type="button" role="tab" class="ag-cs-ctx-tab${runtime.activeHudTab === 'tools' ? ' is-active' : ''}" data-ctx-tab="tools">${escapeHtml(tabToolsLabel)}</button>
+        <button type="button" role="tab" class="ag-cs-ctx-tab${runtime.activeHudTab === 'quotas' ? ' is-active' : ''}" data-ctx-tab="quotas">${escapeHtml(ui.tabQuotas || 'Quotas')}</button>
+      </div>
+      <div class="ag-cs-ctx-body">
+        ${tabBodyHtml}
+      </div>
+    `;
+    pop._agCsRenderedData = data;
+    pop._agCsHadDraft = draft > 0;
+    pop._agCsLowCtxAttr = isLowCtx ? lowCtxLevel : '';
+    const newBodyEl = pop.querySelector('.ag-cs-ctx-body');
+    if (newBodyEl && prevBodyScrollTop > 0) newBodyEl.scrollTop = prevBodyScrollTop;
+
+    pop.querySelectorAll('button[data-ctx-tab]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        runtime.activeHudTab = btn.getAttribute('data-ctx-tab') || 'breakdown';
+        renderContextPopoverContent(pop, data, cascadeId);
+        if (runtime.openPopoverAnchor) positionPopoverAboveAnchor(pop, runtime.openPopoverAnchor);
+      });
+    });
+
+    pop.querySelectorAll('button[data-ctx-act]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const act = btn.getAttribute('data-ctx-act');
+        if (act === 'close') {
+          closeContextPopover();
+        } else if (act === 'compact') {
+          const targetCard = card;
+          closeContextPopover();
+          fillCompactCommand(targetCard);
+        } else if (act === 'copy') {
+          const curLang = getLang();
+          const curUi = uiText(curLang);
+          const safeData = data || createEmptyConvoData(cascadeId, getKnownMaxContextForCard(card, data));
+          const textPayload =
+            typeof usageCore.buildTelemetryReport === 'function'
+              ? usageCore.buildTelemetryReport(safeData, draftEst, runtime.cachedQuotaData, activeQuota, curLang)
+              : JSON.stringify(safeData || {}, null, 2);
+
+          const writeClipboard = async () => {
+            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+              return false;
+            }
+            try {
+              await navigator.clipboard.writeText(textPayload);
+              return true;
+            } catch {
+              return false;
+            }
+          };
+
+          const setFeedback = (label, stateKind) => {
+            if (!btn.isConnected) return;
+            clearTimeout(btn._agCsFeedbackTimer);
+            btn.setAttribute('data-action-state', stateKind);
+            btn.textContent = label;
+            btn._agCsFeedbackTimer = setTimeout(() => {
+              if (!btn.isConnected) return;
+              const resetUi = uiText(getLang());
+              btn.removeAttribute('data-action-state');
+              btn.textContent = resetUi.copyBtnLabel || 'Copy';
+            }, 1400);
+          };
+
+          writeClipboard().then((clipOk) => {
+            setFeedback(
+              clipOk ? curUi.copiedBtnLabel || '✓ Copied' : curUi.actionFailedLabel || '✕ Failed',
+              clipOk ? 'ok' : 'error'
+            );
+          });
+        } else if (act === 'refresh' || act === 'refresh-quota') {
+          const curLang = getLang();
+          const curUi = uiText(curLang);
+          const applyQuotaManualOutcome = (qRes) => {
+            if (runtime.destroyed || !qRes || qRes.status === 'aborted') return;
+            if (qRes.status === 'cooldown') {
+              const waitStr = formatQuotaCooldownWait(qRes.remainingSec, curLang);
+              const msg =
+                typeof curUi.quotaCooldownMsg === 'function'
+                  ? curUi.quotaCooldownMsg(waitStr)
+                  : `Quotas were just refreshed — available again in ${waitStr}`;
+              setQuotaFeedback(msg, 'cooldown');
+              if (act === 'refresh' && btn.isConnected) {
+                clearTimeout(btn._agCsFeedbackTimer);
+                btn.setAttribute('data-action-state', 'cooldown');
+                btn.setAttribute('title', msg);
+                btn._agCsFeedbackTimer = setTimeout(() => {
+                  if (!btn.isConnected) return;
+                  const resetUi = uiText(getLang());
+                  btn.removeAttribute('data-action-state');
+                  btn.setAttribute('title', resetUi.refreshBtnTitle || 'Refresh telemetry');
+                }, 2200);
+              }
+            } else if (qRes.status === 'unavailable' || qRes.status === 'empty') {
+              setQuotaFeedback(
+                curUi.quotaRefreshUnavailable || 'Manual refresh is temporarily unavailable; showing local cache',
+                'info'
+              );
+            } else if (qRes.status === 'error') {
+              setQuotaFeedback(curUi.actionFailedLabel || '✕ Failed', 'info');
+            } else if (qRes.status === 'refreshed') {
+              clearQuotaFeedback();
+              scheduleSync();
+              if (runtime.openPsDrawer && runtime.openPsDrawer.isConnected && typeof runtime.openPsDrawer._agCsRefreshContent === 'function') {
+                runtime.openPsDrawer._agCsRefreshContent();
+              }
+            }
+          };
+
+          if (act === 'refresh-quota') {
+            const qProm = refreshQuotaManually();
+            if (runtime.quotaFetchPromise && runtime.openPopover === pop && pop.isConnected) {
+              renderContextPopoverContent(pop, data, cascadeId);
+              if (runtime.openPopoverAnchor) positionPopoverAboveAnchor(pop, runtime.openPopoverAnchor);
+            }
+            qProm.then((qRes) => {
+              if (runtime.destroyed || qRes?.status === 'aborted') return;
+              applyQuotaManualOutcome(qRes);
+              if (runtime.openPopover === pop && pop.isConnected) {
+                const latest = activeTrajCache.get(cascadeId)?.data || data;
+                renderContextPopoverContent(pop, latest, cascadeId);
+                if (runtime.openPopoverAnchor) positionPopoverAboveAnchor(pop, runtime.openPopoverAnchor);
+              }
+            });
+          } else {
+            const convoProm = cascadeId ? fetchActiveConvo(cascadeId, true) : Promise.resolve(null);
+            const quotaProm = refreshQuotaManually();
+            Promise.all([convoProm, quotaProm]).then(([fresh, qRes]) => {
+              if (runtime.destroyed || qRes?.status === 'aborted') return;
+              applyQuotaManualOutcome(qRes);
+              if (runtime.openPopover === pop && pop.isConnected) {
+                renderContextPopoverContent(pop, fresh || data, cascadeId);
+                if (runtime.openPopoverAnchor) positionPopoverAboveAnchor(pop, runtime.openPopoverAnchor);
+                if (qRes?.status === 'cooldown') {
+                  const freshBtn = pop.querySelector('button[data-ctx-act="refresh"]');
+                  if (freshBtn) {
+                    const waitStr = formatQuotaCooldownWait(qRes.remainingSec, getLang());
+                    const latestUi = uiText(getLang());
+                    const msg =
+                      typeof latestUi.quotaCooldownMsg === 'function'
+                        ? latestUi.quotaCooldownMsg(waitStr)
+                        : `Quotas were just refreshed — available again in ${waitStr}`;
+                    freshBtn.setAttribute('data-action-state', 'cooldown');
+                    freshBtn.setAttribute('title', msg);
+                  }
+                }
+              }
+            });
+          }
+        }
+      });
+    });
+
+    pop.querySelectorAll('[data-expand-group]').forEach((row) => {
+      row.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const gid = row.getAttribute('data-expand-group');
+        if (!gid) return;
+        if (expandedHudGroups.has(gid)) expandedHudGroups.delete(gid);
+        else expandedHudGroups.add(gid);
+        renderContextPopoverContent(pop, data, cascadeId);
+        if (runtime.openPopoverAnchor) positionPopoverAboveAnchor(pop, runtime.openPopoverAnchor);
+      });
+    });
+  }
+
+  function positionPopoverAboveAnchor(pop, anchor) {
+    if (!pop || !anchor) return;
+    const aRect = anchor.getBoundingClientRect();
+    const vw = window.innerWidth || 900;
+    const vh = window.innerHeight || 700;
+    const placeAbove = aRect.top >= 240 || aRect.top >= vh - aRect.bottom;
+    if (aRect.top >= 240) {
+      pop.style.maxHeight = Math.min(645, Math.max(220, Math.floor(aRect.top - 16))) + 'px';
+    } else if (!placeAbove) {
+      pop.style.maxHeight = Math.min(645, Math.max(180, Math.floor(vh - aRect.bottom - 16))) + 'px';
+    } else {
+      pop.style.maxHeight = Math.min(645, Math.max(180, Math.floor(aRect.top - 16))) + 'px';
+    }
+    const pRect = pop.getBoundingClientRect();
+    const popW = pop.offsetWidth || pop.clientWidth || pRect.width;
+    const maxCap = parseFloat(pop.style.maxHeight) || pRect.height;
+    const popH = Math.min(pop.offsetHeight || pRect.height, maxCap);
+    const left = Math.max(8, Math.min(vw - popW - 8, aRect.right - popW));
+    let top = placeAbove ? aRect.top - popH - 8 : aRect.bottom + 8;
+    if (placeAbove && top < 8) {
+      top = Math.max(8, Math.min(vh - popH - 8, aRect.bottom + 8));
+    } else if (!placeAbove && top + popH > vh - 8) {
+      top = Math.max(8, aRect.top - popH - 8);
+    }
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(Math.max(8, top)) + 'px';
+  }
+
+  function openContextPopover(anchor, data, initialTab) {
+    if (runtime.openPopover && runtime.openPopoverAnchor === anchor && (!initialTab || runtime.activeHudTab === initialTab)) {
+      closeContextPopover();
+      return;
+    }
+    closeContextPopover();
+    runtime.closeEffortPopover();
+    if (initialTab) runtime.activeHudTab = initialTab;
+    const inputBox = anchor?.closest?.('[data-testid="agent-input-box"]') || document.querySelector('[data-testid="agent-input-box"]');
+    const cascadeId = resolveCascadeId(inputBox);
+    runtime.openPopoverCascadeId = cascadeId;
+
+    const pop = document.createElement('div');
+    pop.className = 'ag-cs-ctx-popover';
+    pop.setAttribute('data-ag-no-i18n', '');
+    runtime.openPopover = pop;
+    runtime.openPopoverAnchor = anchor;
+    syncPassiveQuotaCache();
+    renderContextPopoverContent(pop, data, cascadeId);
+    document.body.appendChild(pop);
+    positionPopoverAboveAnchor(pop, anchor);
+
+    if (cascadeId) {
+      fetchActiveConvo(cascadeId, true).then((fresh) => {
+        if (runtime.openPopover === pop && pop.isConnected) {
+          const latest = fresh || activeTrajCache.get(cascadeId)?.data || data;
+          renderContextPopoverContent(pop, latest, cascadeId);
+          positionPopoverAboveAnchor(pop, anchor);
+        }
+      });
+    }
+  }
+
+  let lastUserSubmitAt = 0;
+
+  function getDomConvoSignal(cascadeId) {
+    let cv = null;
+    if (cascadeId) {
+      const views = document.querySelectorAll('[data-testid="conversation-view"]');
+      for (const v of views) {
+        if (v.getAttribute('data-cascade-id') === cascadeId) {
+          cv = v;
+          break;
+        }
+      }
+      if (!cv && views.length > 0) cv = views[0];
+    } else {
+      cv = document.querySelector('[data-testid="conversation-view"]');
+    }
+    const resps = cv ? cv.querySelectorAll('[data-testid="agent-response"]') : [];
+    let fiberStepsLen = 0;
+    let fiberRunning = false;
+    if (resps.length > 0) {
+      const lastResp = resps[resps.length - 1];
+      const tf = runtime.extractFiberTurnContainer(lastResp);
+      const steps = tf?.container?.steps;
+      if (Array.isArray(steps)) {
+        fiberStepsLen = steps.length;
+        for (let i = Math.max(0, steps.length - 6); i < steps.length; i++) {
+          if (steps[i]?.status === 1 || steps[i]?.status === 2) {
+            fiberRunning = true;
+            break;
+          }
+        }
+      }
+    }
+    let domRunning = fiberRunning;
+    if (!domRunning) {
+      const panels = document.querySelectorAll('[data-testid="running-items-panel"]');
+      for (const p of panels) {
+        if (String(p.className || '').includes('grid-rows-[1fr]')) {
+          domRunning = true;
+          break;
+        }
+      }
+    }
+    if (!domRunning) {
+      const inputBoxes = document.querySelectorAll('[data-testid="agent-input-box"]');
+      for (const ib of inputBoxes) {
+        if (ib.querySelector('[data-testid="stop-button"], [data-testid="cancel-button"]')) {
+          domRunning = true;
+          break;
+        }
+        for (const btn of ib.querySelectorAll('button')) {
+          const aria = String(btn.getAttribute('aria-label') || '');
+          const tid = String(btn.getAttribute('data-testid') || '');
+          if (/stop|cancel|停止|取消/i.test(aria) || /stop|cancel/i.test(tid)) {
+            domRunning = true;
+            break;
+          }
+        }
+        if (domRunning) break;
+      }
+    }
+    return {
+      // Running-items panels and stop buttons may describe a child or another pane.
+      parentDomSig: `${resps.length}:${fiberStepsLen}:${fiberRunning ? 1 : 0}`,
+      domSig: `${resps.length}:${fiberStepsLen}:${domRunning ? 1 : 0}`,
+      domRunning,
+    };
+  }
+
+  // The same two slots cover every open inspector (including cloud snapshot streams).
+  // Keep the original display order and 12-child presentation cap.
+  const LARGE_PARENT_REUSE_MS = 120000;
+  let childReads = 0;
+  const childWaiters = [];
+  async function readChild(cm, h, isCurrent) {
+    if (childReads >= 2) await new Promise((resolve) => childWaiters.push(resolve));
+    else childReads++;
+    try {
+      if (!isCurrent()) return cm;
+      const cached = subagentTrajCache.get(cm.id);
+      const cloud = cm.summaryObj?.cloud === true || cloudOnlyCascadeIds.has(cm.id);
+      if (!cloud && cached?.version === cm.version && cached.status === 1 && cm.status === 1) {
+        return { ...cm, analysis: cached.analysis };
+      }
+      const res = await resolveTrajectoryPayload(cm.id, cm.summaryObj, h, { allowTempStream: true, timeoutMs: 2500 });
+      if (!res || !isCurrent()) return cm;
+      const analysis = usageCore.analyzeActiveConversation(res, { cascadeId: cm.id });
+      subagentTrajCache.delete(cm.id);
+      subagentTrajCache.set(cm.id, { version: cm.version, stepCount: cm.stepCount, status: cm.status, analysis });
+      pruneMapCache(subagentTrajCache, MAX_SUBAGENT_TRAJ_CACHE, null);
+      return { ...cm, analysis };
+    } catch {
+      return cm;
+    } finally {
+      const next = childWaiters.shift();
+      if (next) next();
+      else childReads--;
+    }
+  }
+
+  function modifiedKey(ts) {
+    return ts && typeof ts === 'object' && ts.seconds != null ? `${ts.seconds}:${ts.nanos || 0}` : String(ts || '');
+  }
+
+  async function fetchActiveConvo(cascadeId, force = false, scopeEl = null) {
+    if (!cascadeId || runtime.destroyed) return null;
+    const h = ensureHooks(true);
+    const liveProv = findCascadeAgentStateProvider(cascadeId, scopeEl);
+    if (!h && !liveProv) return null;
+    if (h && !h.svc && !h.trajCtx && !liveProv) return null;
+    const st = h?.store?.getState?.() || {};
+    const rawPrimary = st.trajectorySummaries?.summaries || {};
+    const rawFallback = st.cascadeTrajectorySummaries || {};
+    const allSummaries = { ...rawFallback, ...rawPrimary };
+    const sumEntry = rawPrimary[cascadeId] || rawFallback[cascadeId] || allSummaries[cascadeId];
+    const sum = typeof sumEntry?.summary === 'object' && sumEntry.summary ? sumEntry.summary : sumEntry || {};
+    const isCloud = Boolean(sum?.cloud === true || cloudOnlyCascadeIds.has(cascadeId));
+    const liveState = liveProv ? liveProv.getState?.() || null : null;
+    if (liveProv && isCloud) {
+      watchAgentStateProvider(cascadeId, liveProv);
+    }
+    const liveSlice = liveState?.trajectorySlice || null;
+    const liveSteps = Array.isArray(liveSlice?.stepsInSlice) ? liveSlice.stepsInSlice : [];
+    const liveLastStep = liveSteps.length > 0 ? liveSteps[liveSteps.length - 1] : null;
+    const liveSig = liveState
+      ? `${liveSlice?.totalStepsLength || liveSteps.length}:${liveSteps.length}:${liveState.status || 0}:${liveState.fullyIdle ? 1 : 0}:${liveLastStep?.status || 0}:${liveLastStep?.metadata?.modelUsage?.outputTokens || 0}:${liveLastStep?.step?.value?.thinking?.length || 0}:${liveLastStep?.step?.value?.response?.length || 0}:${liveState.contextWindowUsage?.estimatedTokensUsed || 0}`
+      : '';
+    const stepCount = Math.max(
+      Number(sum?.stepCount || 0),
+      Number(liveSlice?.totalStepsLength || 0),
+      liveSteps.length
+    );
+    const lastMod = Math.floor(
+      typeof usageCore?.tsSec === 'function' ? usageCore.tsSec(sum?.lastModifiedTime) : Number(sum?.lastModifiedTime?.seconds || 0)
+    );
+    const { domSig, domRunning, parentDomSig } = getDomConvoSignal(cascadeId);
+    const parentRunning = !!(
+      sum?.notFullyIdle ||
+      sum?.hasActivity ||
+      sum?.status === 2 ||
+      liveState?.status === 2 ||
+      (liveState && liveState.fullyIdle === false)
+    );
+    const running = parentRunning || !!sum?.hasRunningSubagents || domRunning;
+
+    // Discover child subagents belonging to this conversation
+    const childMetaList = [];
+    for (const [subId, rawEntry] of Object.entries(allSummaries)) {
+      if (subId === cascadeId) continue;
+      const s = typeof rawEntry?.summary === 'object' && rawEntry.summary ? rawEntry.summary : rawEntry || {};
+      const meta = s.trajectoryMetadata || {};
+      if (meta.parentConversationId === cascadeId || meta.rootConversationId === cascadeId) {
+        childMetaList.push({
+          id: subId,
+          parentId: meta.parentConversationId || '',
+          rootId: meta.rootConversationId || '',
+          summary: s.summary || '',
+          summaryObj: s,
+          stepCount: Number(s.stepCount || 0),
+          status: Number(s.status || 1),
+          version: `${s.stepCount || 0}:${modifiedKey(s.lastModifiedTime)}:${s.status || 1}`,
+          createdAt: meta.createdAt || s.createdTime,
+        });
+      }
+    }
+
+    let entry = activeTrajCache.get(cascadeId);
+    if (entry) {
+      // Touch for LRU ordering
+      activeTrajCache.delete(cascadeId);
+      activeTrajCache.set(cascadeId, entry);
+    } else {
+      entry = {
+        fetching: false,
+        promise: null,
+        needsRefetch: false,
+        dirty: false,
+        lastStep: -1,
+        lastMod: -1,
+        lastSubCount: -1,
+        lastRunning: false,
+        lastDomSig: '',
+        lastLiveSig: '',
+        lastSig: '',
+        inFlightSig: '',
+        refetchTimer: null,
+        lastAt: 0,
+        lastFetchAt: 0,
+        lastFetchMs: 0,
+        data: null,
+      };
+      activeTrajCache.set(cascadeId, entry);
+      pruneMapCache(
+        activeTrajCache,
+        MAX_ACTIVE_TRAJ_CACHE,
+        runtime.openPopoverCascadeId ? new Set([runtime.openPopoverCascadeId]) : null
+      );
+    }
+    const now = Date.now();
+    const childSig = childMetaList.slice(0, 12).map((cm) => cm.id + ':' + cm.version).join(',');
+    const parentSig = `${stepCount}|${modifiedKey(sum.lastModifiedTime)}|${parentRunning ? 1 : 0}|${parentDomSig}|${liveSig}`;
+    const reqSig = `${parentSig}|${running ? 1 : 0}|${domSig}|${childSig}`;
+    const sigChanged = entry.lastSig !== reqSig;
+    const runningChanged = Boolean(entry.data) && Boolean(running) !== Boolean(entry.lastRunning);
+    const changed = !entry.data || sigChanged || Boolean(entry.dirty);
+
+    if (entry.promise) {
+      // Only queue a follow-up refetch if inputs actually changed from the in-flight request (never just because entry.data is still null).
+      if (entry.inFlightSig !== reqSig) {
+        entry.inFlightSig = ''; // Superseded: skip queued children and discard late responses.
+        entry.needsRefetch = true;
+      }
+      if (force) {
+        entry.needsRefetch = true;
+        entry.forceRefetch = true;
+      }
+      return entry.promise;
+    }
+
+    const recentlySubmitted = now - lastUserSubmitAt < 12000;
+    const isHot = running || Boolean(entry.data?.isRunning) || recentlySubmitted;
+    // Avoid repeatedly re-deserializing heavy conversation protobufs while idle or during rapid updates.
+    const isHeavyOrLive =
+      entry.lastFetchMs >= 80 ||
+      Number(entry.data?.totalSteps || 0) >= 60 ||
+      Boolean(liveProv);
+    const idleTtlMs = document.hidden
+      ? (isHeavyOrLive ? 120000 : 15000)
+      : isHeavyOrLive
+      ? Math.min(60000, Math.max(15000, Math.round(entry.lastFetchMs * 25)))
+      : 3500;
+    const hotTtlMs = entry.lastFetchMs >= 200
+      ? Math.min(20000, Math.max(4000, Math.round(entry.lastFetchMs * 6)))
+      : entry.lastFetchMs >= 80
+      ? 2000
+      : 1000;
+    // Large active locals still need exact history for per-turn badges. Reuse the
+    // analysis (not the raw trajectory) on unchanged idle renders; force or changes win.
+    const massive = !isCloud && Math.max(stepCount, entry.data?.totalSteps || 0) > MAX_HOME_FULL_STEPS;
+    const ttlMs = isHot ? hotTtlMs : massive ? Math.max(idleTtlMs, LARGE_PARENT_REUSE_MS) : idleTtlMs;
+    const parentAt = entry.parentAnalysis?.at ?? entry.lastAt;
+    if (!force && !changed && entry.data && now - entry.lastAt < ttlMs &&
+        (!entry.parentAnalysis || now - parentAt < LARGE_PARENT_REUSE_MS)) {
+      return entry.data;
+    }
+    const computeHeavyCooldownMs = (fetchMs) =>
+      fetchMs >= 200 ? Math.min(20000, Math.max(2500, Math.round(fetchMs * 6))) : 0;
+    if (!force && entry.data && entry.lastFetchMs >= 200) {
+      const baseCooldownMs = computeHeavyCooldownMs(entry.lastFetchMs);
+      // Allow running start/stop transitions to refresh after a short floor so HUD/mascot stay responsive.
+      const effectiveCooldownMs = runningChanged ? Math.min(baseCooldownMs, 1200) : baseCooldownMs;
+      const sinceLastFetch = now - (entry.lastFetchAt || entry.lastAt);
+      if (sinceLastFetch < effectiveCooldownMs) {
+        if (changed && !entry.refetchTimer && !runtime.destroyed) {
+          const remainMs = Math.max(150, effectiveCooldownMs - sinceLastFetch + 50);
+          entry.refetchTimer = setTimeout(() => {
+            entry.refetchTimer = null;
+            if (!runtime.destroyed) scheduleSync();
+          }, remainMs);
+        }
+        return entry.data;
+      }
+    }
+
+    if (entry.refetchTimer) {
+      clearTimeout(entry.refetchTimer);
+      entry.refetchTimer = null;
+    }
+    const reusableParent = massive && !force && !entry.dirty && entry.parentAnalysis?.sig === parentSig &&
+      now - parentAt < LARGE_PARENT_REUSE_MS ? entry.parentAnalysis.data : null;
+    entry.dirty = false;
+    entry.fetching = true;
+    entry.inFlightSig = reqSig;
+    const isCurrent = () => !runtime.destroyed && entry.inFlightSig === reqSig &&
+      activeTrajCache.get(cascadeId) === entry && (!scopeEl || runtime.isCardStillInCascade(scopeEl, cascadeId));
+    const fetchStartedAt = Date.now();
+    entry.promise = (async () => {
+      try {
+        const res = await (reusableParent ? null : resolveTrajectoryPayload(cascadeId, sum, h, {
+          scopeEl,
+          allowTempStream: !liveProv,
+          watchLive: true,
+          timeoutMs: 3500,
+        }));
+        if (!isCurrent() || (!res && !reusableParent)) return entry.data;
+        const knownMax = getKnownMaxContextForCard(null, entry.data);
+        const analyzed = reusableParent ? structuredClone(reusableParent) : usageCore.analyzeActiveConversation(res, {
+          cascadeId,
+          knownLimits: knownMax > 0 ? { maxContextTokens: knownMax } : undefined,
+        });
+        if (entry.data && entry.data.totalSteps > 0 && analyzed && analyzed.totalSteps === 0 && analyzed.totalCalls === 0) {
+          return entry.data;
+        }
+        if (
+          analyzed &&
+          analyzed.maxContextTokens > 0 &&
+          analyzed.hasActiveLimits &&
+          analyzed.hasExactContextLimits !== false &&
+          analyzed.lastModel
+        ) {
+          const mKey = normalizeModelCtxKey(analyzed.lastModel);
+          if (mKey) knownModelMaxCtx.set(mKey, analyzed.maxContextTokens);
+        }
+        if (res && analyzed && analyzed.calls > 0 && typeof usageCore.analyzeTrajectoryForUsage === 'function') {
+          try {
+            const rec = usageCore.analyzeTrajectoryForUsage(res, sum, cascadeId);
+            if (rec) {
+              usageRecords.set(cascadeId, rec);
+              if (isCloud || cloudOnlyCascadeIds.has(cascadeId)) saveUsageCache();
+            }
+          } catch {}
+        }
+
+        if (!reusableParent) {
+          entry.parentAnalysis = null;
+          if (!isCloud && Math.max(stepCount, analyzed?.totalSteps || 0) > MAX_HOME_FULL_STEPS &&
+              typeof structuredClone === 'function') {
+            // Child aggregation mutates its input. Cache the unaggregated analysis,
+            // not the trajectory, so child-only changes don't re-open a giant parent.
+            try {
+              // Before the first child exists the published analysis is read-only;
+              // share it rather than retaining a second copy for childless parents.
+              const data = childMetaList.length ? structuredClone(analyzed) : analyzed;
+              entry.parentAnalysis = { data, sig: parentSig, at: Date.now() };
+            } catch {}
+          }
+        }
+        if (childMetaList.length > 0 && typeof usageCore.attachSubagentSummaries === 'function') {
+          const subItems = await Promise.all(childMetaList.slice(0, 12).map((cm) => readChild(cm, h, isCurrent)));
+          if (!isCurrent()) return entry.data;
+          usageCore.attachSubagentSummaries(analyzed, subItems);
+        }
+
+        entry.data = analyzed;
+        entry.lastStep = stepCount;
+        entry.lastMod = lastMod;
+        entry.lastSubCount = childMetaList.length;
+        entry.lastRunning = running;
+        entry.lastDomSig = domSig;
+        entry.lastLiveSig = liveSig;
+        entry.lastSig = reqSig;
+        entry.lastAt = Date.now();
+        entry.lastFetchAt = entry.lastAt;
+        entry.lastFetchMs = Math.max(0, entry.lastFetchAt - fetchStartedAt);
+      } catch {} finally {
+        entry.fetching = false;
+        entry.inFlightSig = '';
+        entry.promise = null;
+        if (entry.needsRefetch && !runtime.destroyed) {
+          entry.needsRefetch = false;
+          if (entry.forceRefetch) entry.dirty = true;
+          entry.forceRefetch = false;
+          if (entry.lastFetchMs >= 200) {
+            const cooldownMs = Math.min(20000, Math.max(2500, Math.round(entry.lastFetchMs * 6)));
+            const remainMs = Math.max(150, cooldownMs - (Date.now() - (entry.lastFetchAt || entry.lastAt)) + 50);
+            if (!entry.refetchTimer) {
+              entry.refetchTimer = setTimeout(() => {
+                entry.refetchTimer = null;
+                if (!runtime.destroyed) scheduleSync();
+              }, remainMs);
+            }
+          } else {
+            scheduleSync();
+          }
+        }
+      }
+      return entry.data;
+    })();
+    return entry.promise;
+  }
+
+  return {
+    ringDasharray, singleRingSvg, dualRingSvg, quotaTag, compactQuotaHtml,
+    renderContextPopoverContent, positionPopoverAboveAnchor, openContextPopover,
+    getDomConvoSignal, fetchActiveConvo,
+    get lastUserSubmitAt() { return lastUserSubmitAt; },
+    set lastUserSubmitAt(value) { lastUserSubmitAt = value; },
+  };
+});

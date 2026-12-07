@@ -1,0 +1,313 @@
+    /* Settings Split Layout (Left Icon Rail + Right Active Stage) */
+    .settings-split {
+      display: flex;
+      align-items: flex-start;
+      gap: 0;
+      margin-top: 2px;
+      margin-left: -12px;
+    }
+    .settings-rail {
+      position: sticky;
+      top: 4px;
+      width: 45px;
+      flex: 0 0 45px;
+      max-height: calc(100vh - 108px);
+      overflow-y: auto;
+      scrollbar-width: none;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 6px 5px 10px 0;
+      border-right: 1px solid var(--divider-col);
+    }
+    .settings-rail::-webkit-scrollbar {
+      display: none;
+    }
+    .settings-rail-sep {
+      width: 20px;
+      height: 1px;
+      margin: 4px auto;
+      background: var(--divider-col);
+      flex-shrink: 0;
+    }
+    button.settings-rail-btn {
+      position: relative;
+      width: 100%;
+      min-height: 38px;
+      padding: 4px 2px;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--muted-fg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 1.15;
+      overflow: visible;
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    button.settings-rail-btn:hover {
+      background: var(--control-bg);
+      border-color: transparent;
+      color: var(--fg);
+    }
+    button.settings-rail-btn.is-active {
+      background: var(--brand-accent-soft);
+      border-color: color-mix(in srgb, var(--brand-accent) 28%, transparent);
+      color: var(--brand-accent);
+      font-weight: 600;
+    }
+    button.settings-rail-btn.is-active::before {
+      content: '';
+      position: absolute;
+      left: -1px;
+      top: 9px;
+      bottom: 9px;
+      width: 2.5px;
+      border-radius: 999px;
+      background: var(--brand-accent);
+    }
+    button.settings-rail-btn:focus-visible {
+      outline: 2px solid var(--brand-accent);
+      outline-offset: -2px;
+    }
+    .settings-rail-ico {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+    }
+    .settings-rail-ico svg {
+      width: 15px;
+      height: 15px;
+      display: block;
+    }
+    .settings-rail-lbl {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .settings-rail-dot {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 0 1.5px var(--bg);
+    }
+    .settings-rail-dot.is-accent {
+      background: var(--brand-accent);
+    }
+    .settings-stage {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: 2px 0 8px 11px;
+    }
+    .settings-subhead {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 18px 0 2px;
+      padding: 0;
+      border-top: none;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      line-height: 1.35;
+      color: color-mix(in srgb, var(--brand-accent) 88%, var(--fg));
+      white-space: nowrap;
+    }
+    .settings-subhead::after {
+      content: '';
+      flex: 1 1 auto;
+      height: 1px;
+      background: color-mix(in srgb, var(--brand-accent) 24%, var(--divider-col));
+    }
+    .settings-subhead:first-child {
+      margin-top: 2px;
+    }
+    .settings-subhead + .row {
+      border-top: none;
+      padding-top: 8px;
+    }
+    .labs-intro {
+      margin: 2px 0 4px;
+      padding: 0 0 6px;
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: var(--muted-fg);
+    }
+    .labs-empty {
+      padding: 28px 8px 22px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 7px;
+      color: var(--muted-fg);
+    }
+    .labs-empty-ico {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: var(--control-bg);
+      color: var(--muted-fg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0.85;
+    }
+    .labs-empty-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--fg);
+      opacity: 0.85;
+    }
+    .labs-empty-desc {
+      max-width: 240px;
+      font-size: 11.5px;
+      line-height: 1.55;
+      color: var(--muted-fg);
+      white-space: pre-line;
+      text-wrap: balance;
+    }
+    .labs-empty-actions {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    button.labs-enable-btn {
+      width: auto;
+      min-height: 30px;
+      padding: 6px 16px;
+      border-radius: 999px;
+      border: 1px solid var(--brand-accent);
+      background: var(--brand-accent);
+      color: #ffffff;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 140ms ease, filter 140ms ease;
+    }
+    button.labs-enable-btn:hover:not(:disabled) {
+      background: var(--brand-accent-hover);
+      border-color: var(--brand-accent-hover);
+    }
+    button.labs-enable-btn:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+    button.labs-link-btn {
+      width: auto;
+      min-height: 24px;
+      padding: 2px 6px;
+      border: none;
+      background: transparent;
+      color: var(--muted-fg);
+      font-size: 11px;
+      cursor: pointer;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      transition: color 140ms ease;
+    }
+    button.labs-link-btn:hover {
+      color: var(--fg);
+    }
+    #panel-settings .section {
+      border-bottom: none;
+    }
+    #panel-settings .section[data-group-id].is-collapsed {
+      display: none;
+    }
+    #panel-settings button.section-head {
+      width: 100%;
+      margin: 0 0 8px;
+      padding: 4px 0 9px;
+      border-radius: 0;
+      border-bottom: 1px solid var(--border-col);
+      cursor: default;
+      pointer-events: none;
+    }
+    #panel-settings button.section-head:hover {
+      background: transparent;
+    }
+    #panel-settings button.section-head .section-icon,
+    #panel-settings button.section-head .section-head-right,
+    #panel-settings button.section-head .section-chevron {
+      display: none;
+    }
+    #panel-settings .section-title {
+      font-size: 15px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+      line-height: 1.3;
+      color: var(--fg);
+    }
+    #panel-settings .section-body,
+    #panel-settings .update-card-body {
+      padding: 2px 0 10px;
+    }
+    #panel-settings .footer-actions {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--divider-col);
+    }
+
+    /* 3-State Segmented Control (Thought Summary Translation Mode) */
+    .row.is-stacked {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+    .seg-control {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 3px;
+      padding: 3px;
+      border-radius: 10px;
+      border: 1px solid var(--divider-col);
+      background: var(--control-bg);
+    }
+    button.seg-btn {
+      width: 100%;
+      min-height: 27px;
+      padding: 3px 6px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted-fg);
+      font-size: 11.5px;
+      font-weight: 500;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+    button.seg-btn:hover:not(.is-active) {
+      color: var(--fg);
+      background: var(--control-hover);
+      border-color: transparent;
+    }
+    button.seg-btn.is-active {
+      background: var(--card-bg);
+      border-color: var(--divider-col);
+      color: var(--fg);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    }
+    button.seg-btn.is-active.is-warn-mode {
+      background: var(--brand-accent-soft);
+      border-color: color-mix(in srgb, var(--brand-accent) 26%, transparent);
+      color: var(--brand-accent);
+      box-shadow: none;
+    }
+

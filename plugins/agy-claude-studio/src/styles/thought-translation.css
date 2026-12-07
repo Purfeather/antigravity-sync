@@ -1,0 +1,232 @@
+
+/* ── Thought Summary On-Demand Translation (Claude-Native Quiet Typography) ─ */
+@keyframes ag-cs-thought-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ag-cs-thought-tr-bar {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: calc(100% - 132px);
+  pointer-events: auto;
+}
+
+.ag-cs-thought-tr-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--muted-foreground, #7a7770);
+  opacity: 0.66;
+  transition: opacity 140ms ease;
+}
+
+.ag-cs-thought-tr-meta[hidden] {
+  display: none !important;
+}
+
+.ag-cs-thought-tr-bar:hover .ag-cs-thought-tr-meta,
+.ag-cs-thought-tr-bar:focus-within .ag-cs-thought-tr-meta {
+  opacity: 0.96;
+}
+
+.ag-cs-thought-tr-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  min-width: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted-foreground, #7a7770);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  opacity: 0.72;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.ag-cs-thought-tr-btn:hover:not(:disabled) {
+  opacity: 1;
+  background: var(--ag-cs-hover-wash, rgba(128, 128, 128, 0.1));
+  color: var(--foreground, #141413);
+}
+
+.ag-cs-thought-tr-btn.is-active {
+  opacity: 0.92;
+  background: color-mix(in srgb, var(--ag-cs-accent, var(--primary, #d97757)) 9%, transparent);
+  color: color-mix(in srgb, var(--ag-cs-accent, var(--primary, #d97757)) 82%, var(--muted-foreground, #7a7770));
+}
+
+.ag-cs-thought-tr-btn.is-active:hover:not(:disabled) {
+  opacity: 1;
+  background: color-mix(in srgb, var(--ag-cs-accent, var(--primary, #d97757)) 14%, transparent);
+  color: var(--ag-cs-accent, var(--primary, #d97757));
+}
+
+.ag-cs-thought-tr-btn.is-thinking {
+  opacity: 0.42;
+}
+
+.ag-cs-thought-tr-btn.is-tip {
+  opacity: 0.95;
+  color: var(--ag-cs-warn-fg, var(--warning, #c28d40));
+  background: var(--ag-cs-warn-bg, rgba(217, 155, 56, 0.1));
+}
+
+.ag-cs-thought-tr-btn.is-loading {
+  cursor: progress;
+  opacity: 0.85;
+  color: var(--muted-foreground, #7a7770);
+  background: var(--ag-cs-hover-wash, rgba(128, 128, 128, 0.08));
+}
+
+.ag-cs-thought-tr-btn.is-loading::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.4px solid color-mix(in srgb, var(--ag-cs-accent, var(--primary, #d97757)) 26%, transparent);
+  border-top-color: var(--ag-cs-accent, var(--primary, #d97757));
+  animation: ag-cs-thought-spin 0.72s linear infinite;
+  flex-shrink: 0;
+}
+
+.ag-cs-thought-orig-hidden {
+  display: none !important;
+}
+
+/* Lift host's cramped 200px maxHeight & bottom fade mask on completed expanded thoughts */
+[data-ag-cs-thought-scroll='full'] {
+  max-height: none !important;
+  overflow-y: visible !important;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+}
+
+.ag-cs-thought-tr-box {
+  margin: 0;
+  padding: 2px 0 4px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  transition: opacity 140ms ease;
+}
+
+.ag-cs-thought-tr-box.is-hidden {
+  display: none !important;
+}
+
+.ag-cs-thought-tr-body {
+  font-size: inherit;
+  line-height: 1.625;
+  color: inherit;
+  user-select: text;
+}
+
+.ag-cs-thought-tr-p {
+  margin: 0 0 8px;
+  word-break: break-word;
+}
+
+.ag-cs-thought-tr-p:last-child {
+  margin-bottom: 0;
+}
+
+/* Interleaved bilingual layout: quiet original above crisp translation, subtle left guide */
+.ag-cs-thought-tr-pair {
+  padding-left: 10px;
+  margin-bottom: 10px;
+  border-left: 1.5px solid color-mix(in srgb, var(--foreground, currentColor) 13%, transparent);
+}
+
+.ag-cs-thought-tr-pair:last-child {
+  margin-bottom: 0;
+}
+
+.ag-cs-thought-tr-orig-p {
+  margin: 0 0 3px;
+  font-size: 0.91em;
+  line-height: 1.52;
+  color: var(--muted-foreground, #7a7770);
+  opacity: 0.78;
+  word-break: break-word;
+}
+
+.ag-cs-thought-tr-orig-group {
+  padding-bottom: 7px;
+  margin-bottom: 7px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border, currentColor) 45%, transparent);
+}
+
+.ag-cs-thought-tr-orig-group .ag-cs-thought-tr-orig-p:last-child {
+  margin-bottom: 0;
+}
+
+.ag-cs-thought-tr-badge {
+  font-size: 11px;
+  font-weight: 500;
+  color: inherit;
+  letter-spacing: 0.01em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ag-cs-thought-tr-badge.is-ai {
+  color: color-mix(in srgb, var(--ag-cs-accent, var(--primary, #d97757)) 74%, var(--muted-foreground, #7a7770));
+}
+
+.ag-cs-thought-tr-sep {
+  opacity: 0.55;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.ag-cs-thought-tr-act {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+  padding: 2px 4px;
+  margin: -1px -2px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.ag-cs-thought-tr-act:hover {
+  background: var(--ag-cs-hover-wash, rgba(128, 128, 128, 0.1));
+  color: var(--foreground, #141413);
+}
+
+.ag-cs-thought-tr-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  padding: 1px 4.5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--foreground, currentColor) 6%, transparent);
+  color: var(--code-foreground, inherit);
+}

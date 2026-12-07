@@ -1,0 +1,542 @@
+
+/* ── Quota Exhausted Banner Auto-Retry Checkbox ──────────────────────────── */
+.ag-cs-quota-retry-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  padding: 3px 8px 3px 5px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.3;
+  color: var(--muted-foreground, #7a7770);
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+  vertical-align: middle;
+  flex-shrink: 0;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.ag-cs-quota-retry-wrap[data-ag-cs-quota-retry-mode="continue"] {
+  margin-left: 0;
+  margin-right: auto;
+  padding-left: 4px;
+}
+
+.ag-cs-quota-retry-wrap:hover {
+  background: var(--ag-cs-hover-wash, rgba(128, 128, 128, 0.08));
+  color: var(--foreground, #141413);
+}
+
+.ag-cs-quota-retry-wrap[data-ag-cs-quota-retry="armed"],
+.ag-cs-quota-retry-wrap[data-ag-cs-quota-retry="verifying"] {
+  color: color-mix(in srgb, var(--ag-cs-accent, var(--primary, #d97757)) 78%, var(--foreground, #141413));
+  background: color-mix(in srgb, var(--ag-cs-accent, var(--primary, #d97757)) 9%, transparent);
+}
+
+.ag-cs-quota-retry-wrap[data-ag-cs-quota-retry="armed"]:hover,
+.ag-cs-quota-retry-wrap[data-ag-cs-quota-retry="verifying"]:hover {
+  background: color-mix(in srgb, var(--ag-cs-accent, var(--primary, #d97757)) 14%, transparent);
+}
+
+.ag-cs-quota-retry-input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  pointer-events: none;
+}
+
+.ag-cs-quota-retry-box {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid color-mix(in srgb, var(--foreground, currentColor) 32%, transparent);
+  background: transparent;
+  color: var(--primary-foreground, #ffffff);
+  box-sizing: border-box;
+  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.ag-cs-quota-retry-box svg {
+  opacity: 0;
+  transform: scale(0.72);
+  transition: opacity 110ms ease, transform 110ms ease;
+}
+
+.ag-cs-quota-retry-wrap:hover .ag-cs-quota-retry-box {
+  border-color: color-mix(in srgb, var(--ag-cs-accent, var(--primary, #d97757)) 68%, transparent);
+}
+
+.ag-cs-quota-retry-input:checked + .ag-cs-quota-retry-box,
+.ag-cs-quota-retry-wrap[data-ag-cs-quota-retry="armed"] .ag-cs-quota-retry-box,
+.ag-cs-quota-retry-wrap[data-ag-cs-quota-retry="verifying"] .ag-cs-quota-retry-box {
+  background: var(--ag-cs-accent, var(--primary, #d97757));
+  border-color: var(--ag-cs-accent, var(--primary, #d97757));
+}
+
+.ag-cs-quota-retry-input:checked + .ag-cs-quota-retry-box svg,
+.ag-cs-quota-retry-wrap[data-ag-cs-quota-retry="armed"] .ag-cs-quota-retry-box svg,
+.ag-cs-quota-retry-wrap[data-ag-cs-quota-retry="verifying"] .ag-cs-quota-retry-box svg {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.ag-cs-quota-retry-input:focus-visible + .ag-cs-quota-retry-box {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ag-cs-accent, var(--primary, #d97757)) 38%, transparent);
+}
+
+.ag-cs-quota-retry-text {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.005em;
+}
+
+/* ── Slim Bottom Official Quota Banner (Claude Code Single-Line Bar) ──────── */
+html[data-ag-cs-style] [data-testid="agent-input-box"] > [data-ag-cs-quota-slot="1"] {
+  margin-bottom: 6px !important;
+  position: relative !important;
+  z-index: 4 !important;
+  gap: 6px !important;
+}
+
+/* While bottom slim quota banner is shown, temporarily hide Clawd crab, top context bar, and rim progress line without touching user switches */
+html[data-ag-cs-style] [data-testid="agent-input-box"][data-ag-cs-quota-slim-active="1"] .ag-cs-crab,
+html[data-ag-cs-style] [data-testid="agent-input-box"][data-ag-cs-quota-slim-active="1"] .ag-cs-hud-top-bar,
+html[data-ag-cs-style] [data-testid="agent-input-box"][data-ag-cs-quota-slim-active="1"] .ag-cs-hud-rim-progress {
+  display: none !important;
+}
+
+html[data-ag-cs-style] [data-testid="agent-input-box"][data-ag-cs-quota-slim-active="1"][data-ag-cs-rim="1"],
+html[data-ag-cs-style] [data-testid="agent-input-box"][data-ag-cs-quota-slim-active="1"] [data-ag-cs-rim="1"] {
+  box-shadow: none !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  flex-wrap: nowrap !important;
+  gap: 8px !important;
+  width: 100% !important;
+  min-height: 36px !important;
+  padding: 7px 10px 7px 12px !important;
+  margin: 0 !important;
+  border-radius: 12px !important;
+  border: 1px solid var(--ag-cs-border-2, rgba(128, 128, 128, 0.22)) !important;
+  background: color-mix(in srgb, var(--card, #ffffff) 94%, var(--foreground, #161616) 2.5%) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04) !important;
+  color: var(--foreground, #161616) !important;
+  font-size: 12.5px !important;
+  line-height: 1.35 !important;
+  box-sizing: border-box !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-palette="claude-dark"] [data-ag-cs-quota-banner="slim"],
+html[data-ag-cs-style][data-ag-cs-palette="obsidian-dark"] [data-ag-cs-quota-banner="slim"],
+html[data-ag-cs-style][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] [data-ag-cs-quota-banner="slim"] {
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  background: color-mix(in srgb, var(--card, #232323) 92%, #ffffff 3.5%) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22) !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-head-has-close="1"],
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-unwrap="1"] {
+  display: contents !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] > svg {
+  order: 0 !important;
+  width: 14px !important;
+  height: 14px !important;
+  flex-shrink: 0 !important;
+  color: #d9534f !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-title="1"] {
+  order: 1 !important;
+  flex: 0 0 auto !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+  color: #d9534f !important;
+  white-space: nowrap !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-palette="claude-dark"] [data-ag-cs-quota-banner="slim"] > svg,
+html[data-ag-cs-style][data-ag-cs-palette="obsidian-dark"] [data-ag-cs-quota-banner="slim"] > svg,
+html[data-ag-cs-style][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] [data-ag-cs-quota-banner="slim"] > svg,
+html[data-ag-cs-style][data-ag-cs-palette="claude-dark"] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-title="1"],
+html[data-ag-cs-style][data-ag-cs-palette="obsidian-dark"] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-title="1"],
+html[data-ag-cs-style][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-title="1"] {
+  color: #f07167 !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-title="1"][data-ag-cs-quota-no-icon="1"]::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.8 11.6a6 6 0 1 1 10.4 0'/%3E%3Cpath d='M8 9.2l2.6-2.9'/%3E%3Ccircle cx='8' cy='9.5' r='1.1' fill='black' stroke='none'/%3E%3C/svg%3E") no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.8 11.6a6 6 0 1 1 10.4 0'/%3E%3Cpath d='M8 9.2l2.6-2.9'/%3E%3Ccircle cx='8' cy='9.5' r='1.1' fill='black' stroke='none'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-body="1"] {
+  order: 2 !important;
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  line-height: 1.35 !important;
+  color: var(--muted-foreground, #70696b) !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-body="1"][data-ag-cs-quota-summary] {
+  font-size: 0 !important;
+  line-height: 0 !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-body="1"][data-ag-cs-quota-summary]::before {
+  content: attr(data-ag-cs-quota-summary);
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  line-height: 1.35 !important;
+  color: var(--muted-foreground, #70696b) !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-trim-turn="1"] {
+  min-height: 0 !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-typea-hidden="1"] {
+  display: none !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-actions="1"] {
+  order: 3 !important;
+  flex: 0 0 auto !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-actions="1"] button,
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-actions="1"] a {
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 9px !important;
+  margin: 0 !important;
+  border-radius: 7px !important;
+  font-size: 11.5px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  white-space: nowrap !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 4px !important;
+  border: 1px solid var(--ag-cs-border-2, rgba(128, 128, 128, 0.24)) !important;
+  background: var(--ag-cs-pill-bg, transparent) !important;
+  color: var(--foreground, #161616) !important;
+  box-shadow: none !important;
+  cursor: pointer !important;
+  transition: none !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-actions="1"] button:hover,
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-actions="1"] a:hover {
+  background: var(--ag-cs-hover-wash, rgba(128, 128, 128, 0.1)) !important;
+  transition: background 120ms ease, border-color 120ms ease !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-actions="1"] button[data-ag-cs-quota-plans-hidden="1"],
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-actions="1"] a[data-ag-cs-quota-plans-hidden="1"] {
+  display: none !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-close="1"] {
+  order: 4 !important;
+  flex: 0 0 auto !important;
+  position: static !important;
+  width: 22px !important;
+  height: 22px !important;
+  min-width: 22px !important;
+  min-height: 22px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  color: var(--muted-foreground, #70696b) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+  transition: background 120ms ease, color 120ms ease !important;
+}
+
+html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-close="1"]:hover {
+  background: var(--ag-cs-hover-wash, rgba(128, 128, 128, 0.1)) !important;
+  color: var(--foreground, #161616) !important;
+}
+
+@media (max-width: 560px) {
+  html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] {
+    flex-wrap: wrap !important;
+    row-gap: 6px !important;
+  }
+  html[data-ag-cs-style] [data-ag-cs-quota-banner="slim"] [data-ag-cs-quota-body="1"] {
+    flex-basis: 100% !important;
+    order: 5 !important;
+  }
+}
+
+/* ── Standalone Claude Code In-Chat Quota Card ───────────────────────────── */
+.ag-cs-quota-chat-card {
+  width: min(420px, 100%);
+  max-width: 100%;
+  margin: 12px 0 8px 0;
+  border-radius: 12px;
+  border: 1px solid var(--ag-cs-border-2, rgba(128, 128, 128, 0.22));
+  background: color-mix(in srgb, var(--card, #ffffff) 96%, var(--foreground, #161616) 2%);
+  color: var(--foreground, #161616);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  overflow: hidden;
+  box-sizing: border-box;
+  font-family: inherit;
+}
+
+html[data-ag-cs-style][data-ag-cs-palette="claude-dark"] .ag-cs-quota-chat-card,
+html[data-ag-cs-style][data-ag-cs-palette="obsidian-dark"] .ag-cs-quota-chat-card,
+html[data-ag-cs-style][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] .ag-cs-quota-chat-card {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: color-mix(in srgb, var(--card, #232323) 92%, #ffffff 3%);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+}
+
+.ag-cs-quota-chat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--foreground, #161616) 3%, var(--card, #ffffff));
+  border-bottom: 1px solid var(--ag-cs-border-1, rgba(128, 128, 128, 0.14));
+}
+
+html[data-ag-cs-style][data-ag-cs-palette="claude-dark"] .ag-cs-quota-chat-head,
+html[data-ag-cs-style][data-ag-cs-palette="obsidian-dark"] .ag-cs-quota-chat-head,
+html[data-ag-cs-style][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] .ag-cs-quota-chat-head {
+  background: color-mix(in srgb, #ffffff 4.5%, var(--card, #232323));
+  border-bottom-color: rgba(255, 255, 255, 0.09);
+}
+
+.ag-cs-quota-chat-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #d9534f;
+}
+
+html[data-ag-cs-style][data-ag-cs-palette="claude-dark"] .ag-cs-quota-chat-icon,
+html[data-ag-cs-style][data-ag-cs-palette="obsidian-dark"] .ag-cs-quota-chat-icon,
+html[data-ag-cs-style][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] .ag-cs-quota-chat-icon {
+  color: #f07167;
+}
+
+.ag-cs-quota-chat-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--foreground, #161616);
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ag-cs-quota-chat-close {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  margin: 0 -4px 0 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground, #70696b);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.ag-cs-quota-chat-close:hover {
+  background: var(--ag-cs-hover-wash, rgba(128, 128, 128, 0.1));
+  color: var(--foreground, #161616);
+}
+
+.ag-cs-quota-chat-close[hidden] {
+  display: none;
+}
+
+.ag-cs-quota-chat-body {
+  padding: 12px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ag-cs-quota-chat-status {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted-foreground, #70696b);
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-cs-quota-chat-status[hidden] {
+  display: none;
+}
+
+.ag-cs-quota-chat-card .ag-cs-quota-retry-wrap {
+  margin: 0;
+  padding: 2px 4px 2px 0;
+  align-self: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--foreground, #161616);
+  background: transparent;
+}
+
+.ag-cs-quota-chat-card .ag-cs-quota-retry-wrap:hover,
+.ag-cs-quota-chat-card .ag-cs-quota-retry-wrap[data-ag-cs-quota-retry="armed"],
+.ag-cs-quota-chat-card .ag-cs-quota-retry-wrap[data-ag-cs-quota-retry="verifying"],
+.ag-cs-quota-chat-card .ag-cs-quota-retry-wrap[data-ag-cs-quota-retry="armed"]:hover,
+.ag-cs-quota-chat-card .ag-cs-quota-retry-wrap[data-ag-cs-quota-retry="verifying"]:hover {
+  background: transparent;
+  color: var(--foreground, #161616);
+}
+
+.ag-cs-quota-chat-card .ag-cs-quota-retry-box {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+}
+
+.ag-cs-quota-chat-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.ag-cs-quota-chat-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.ag-cs-quota-chat-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ag-cs-quota-chat-btn[hidden] {
+  display: none;
+}
+
+.ag-cs-quota-chat-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.ag-cs-quota-chat-btn.is-secondary {
+  background: transparent;
+  border: 1px solid var(--ag-cs-border-2, rgba(128, 128, 128, 0.24));
+  color: var(--foreground, #161616);
+}
+
+.ag-cs-quota-chat-btn.is-secondary:hover:not(:disabled) {
+  background: var(--ag-cs-hover-wash, rgba(128, 128, 128, 0.08));
+}
+
+.ag-cs-quota-chat-btn.is-primary {
+  background: #1b1a18;
+  border: 1px solid #1b1a18;
+  color: #ffffff;
+}
+
+.ag-cs-quota-chat-btn.is-primary:hover:not(:disabled) {
+  background: #2f2d2a;
+  border-color: #2f2d2a;
+}
+
+html[data-ag-cs-style][data-ag-cs-palette="claude-dark"] .ag-cs-quota-chat-btn.is-primary,
+html[data-ag-cs-style][data-ag-cs-palette="obsidian-dark"] .ag-cs-quota-chat-btn.is-primary,
+html[data-ag-cs-style][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] .ag-cs-quota-chat-btn.is-primary {
+  background: #f5f4f0;
+  border-color: #f5f4f0;
+  color: #161616;
+}
+
+html[data-ag-cs-style][data-ag-cs-palette="claude-dark"] .ag-cs-quota-chat-btn.is-primary:hover:not(:disabled),
+html[data-ag-cs-style][data-ag-cs-palette="obsidian-dark"] .ag-cs-quota-chat-btn.is-primary:hover:not(:disabled),
+html[data-ag-cs-style][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"] .ag-cs-quota-chat-btn.is-primary:hover:not(:disabled) {
+  background: #e5e3dc;
+  border-color: #e5e3dc;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ag-cs-crab,
+  .ag-cs-quota-retry-wrap,
+  .ag-cs-quota-retry-box,
+  .ag-cs-quota-retry-box svg,
+  .ag-cs-quota-chat-btn {
+    transition: none;
+  }
+}

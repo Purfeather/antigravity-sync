@@ -1,0 +1,571 @@
+
+/* ── 2. Shell, Sidebar Hairline & Scrollbars ────────────────────────────── */
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .agy-shell:not([data-has-browser-hole="true"]),
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .agy-sheet[data-ag-cs-home-sheet="1"]:not([data-has-browser-hole="true"]) {
+  background-color: var(--ag-cs-canvas) !important;
+  background-image: none !important;
+}
+
+/* Preserve Antigravity v2.37.0+ Electron WebContentsView browser-hole compositing */
+html[data-ag-cs-style="1"]:is([data-ag-cs-palette]:not([data-ag-cs-palette="host"]), [data-ag-cs-glass="on"]) > body[data-has-browser-hole="true"],
+html[data-ag-cs-style="1"]:is([data-ag-cs-palette]:not([data-ag-cs-palette="host"]), [data-ag-cs-glass="on"]) > body.theme-light[data-has-browser-hole="true"],
+html[data-ag-cs-style="1"]:is([data-ag-cs-palette]:not([data-ag-cs-palette="host"]), [data-ag-cs-glass="on"]) > body.light-theme[data-has-browser-hole="true"],
+html[data-ag-cs-style="1"]:is([data-ag-cs-palette]:not([data-ag-cs-palette="host"]), [data-ag-cs-glass="on"]) > body.light[data-has-browser-hole="true"],
+html[data-ag-cs-style="1"]:is([data-ag-cs-palette]:not([data-ag-cs-palette="host"]), [data-ag-cs-glass="on"]) > body.theme-dark[data-has-browser-hole="true"],
+html[data-ag-cs-style="1"]:is([data-ag-cs-palette]:not([data-ag-cs-palette="host"]), [data-ag-cs-glass="on"]) > body.dark-theme[data-has-browser-hole="true"],
+html[data-ag-cs-style="1"]:is([data-ag-cs-palette]:not([data-ag-cs-palette="host"]), [data-ag-cs-glass="on"]) > body.dark[data-has-browser-hole="true"] {
+  --body-background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+html[data-ag-cs-style="1"]:is([data-ag-cs-palette]:not([data-ag-cs-palette="host"]), [data-ag-cs-glass="on"]) .browser-hole-ancestor[data-has-browser-hole="true"],
+html[data-ag-cs-style="1"]:is([data-ag-cs-palette]:not([data-ag-cs-palette="host"]), [data-ag-cs-glass="on"]) [data-browser-hole]:not([data-browser-hole="false"]):not([data-browser-hole="0"]) {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="sidebar-split"] > div:nth-child(2) {
+  background-color: var(--ag-cs-border-1) !important;
+  width: 0.5px !important;
+}
+
+/* Scope standard scrollbar styling to scroll containers (never universal `*`, which forces
+   Blink RecalcStyle across thousands of PDF.js text-layer spans and inline nodes). */
+html[data-ag-cs-style] :is(.ag-cs-home-panel, .ag-cs-ctx-popover, .ag-cs-ps-drawer, .ag-cs-script-chat-card):not(.pdf-viewport):not([data-testid="pdf-viewport"]):not(.scrollbar-none):not(.jetski-scrollable-element),
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]):not(.overlay-scrollbars) :is(.overflow-y-auto, .overflow-x-auto, .overflow-auto):not(.pdf-viewport):not([data-testid="pdf-viewport"]):not(.scrollbar-none):not(.jetski-scrollable-element) {
+  /* Host containers are skipped under `html.overlay-scrollbars` or `palette="host"`: the standard
+     `scrollbar-width` property would re-enable a native Windows scrollbar beneath the host's own
+     overlay scrollbar or override native styling when following the host theme. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--ag-cs-scroll) transparent;
+}
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]):not(.overlay-scrollbars) ::-webkit-scrollbar,
+html[data-ag-cs-style] :is(.ag-cs-home-panel, .ag-cs-ctx-popover, .ag-cs-ps-drawer, .ag-cs-script-chat-card)::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]):not(.overlay-scrollbars) ::-webkit-scrollbar-track,
+html[data-ag-cs-style] :is(.ag-cs-home-panel, .ag-cs-ctx-popover, .ag-cs-ps-drawer, .ag-cs-script-chat-card)::-webkit-scrollbar-track {
+  background: transparent;
+}
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]):not(.overlay-scrollbars) ::-webkit-scrollbar-thumb,
+html[data-ag-cs-style] :is(.ag-cs-home-panel, .ag-cs-ctx-popover, .ag-cs-ps-drawer, .ag-cs-script-chat-card)::-webkit-scrollbar-thumb {
+  background: var(--ag-cs-scroll);
+  border-radius: 9999px;
+}
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]):not(.overlay-scrollbars) ::-webkit-scrollbar-thumb:hover,
+html[data-ag-cs-style] :is(.ag-cs-home-panel, .ag-cs-ctx-popover, .ag-cs-ps-drawer, .ag-cs-script-chat-card)::-webkit-scrollbar-thumb:hover {
+  background: var(--ag-cs-scroll-hover);
+}
+/* Respect host hidden-scrollbar contracts (notably PDF.js .pdf-viewport ResizeObserver fit-to-width) */
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .pdf-viewport,
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="pdf-viewport"],
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .pdf-sdk-root .scrollbar-none,
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .scrollbar-none,
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .jetski-scrollable-element {
+  scrollbar-width: none;
+}
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .pdf-viewport::-webkit-scrollbar,
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="pdf-viewport"]::-webkit-scrollbar,
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .pdf-sdk-root .scrollbar-none::-webkit-scrollbar,
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .scrollbar-none::-webkit-scrollbar,
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) .jetski-scrollable-element::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Topbar & Header icon plates (28px, radius 8px) */
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="pane-titlebar-toolbar"] button,
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="toggle-aux-sidebar"],
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="toggle-maximize-pane"],
+html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="title-menu-bar"] button {
+  border-radius: 8px !important;
+}
+
+/* ── 3. Interactive Home ASCII Matrix Ripple Field ──────────────────────── */
+html[data-ag-cs-style]:is(:not([data-ag-cs-palette="host"]), [data-ag-cs-home="studio"], [data-ag-cs-home="classic"], [data-ag-cs-home-ripple="on"]) .agy-home {
+  position: relative !important;
+  isolation: isolate !important;
+  background: transparent !important;
+}
+
+html[data-ag-cs-style]:is(:not([data-ag-cs-palette="host"]), [data-ag-cs-home="studio"], [data-ag-cs-home="classic"], [data-ag-cs-home-ripple="on"]) .agy-home::before,
+html[data-ag-cs-style]:is(:not([data-ag-cs-palette="host"]), [data-ag-cs-home="studio"], [data-ag-cs-home="classic"], [data-ag-cs-home-ripple="on"]) .agy-home::after {
+  background: none !important;
+}
+
+html[data-ag-cs-style] .ag-cs-ripple-host {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+html[data-ag-cs-style] .ag-cs-ripple-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  pointer-events: none;
+}
+
+html[data-ag-cs-style][data-ag-cs-home-ripple="on"] .agy-home > :not(.ag-cs-ripple-host) {
+  position: relative;
+  z-index: 1;
+}
+
+/* ── 4. Studio Home Layout & Usage Dashboard Card (Figure 1) ────────────── */
+html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home > div:not(.ag-cs-ripple-host) > div:first-child {
+  justify-content: flex-start !important;
+  padding-top: 20px !important;
+  padding-bottom: 16px !important;
+  gap: 10px !important;
+}
+
+/* Reserve bottom clearance when populated Announcements/tips coexist with pixel crab
+   Tagged in JS by syncHomeSheetAttr() to avoid universal :has(> div.mt-auto > *) invalidations. */
+html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home > div:not(.ag-cs-ripple-host) > div[data-ag-cs-home-crab-tips="1"] {
+  padding-bottom: 36px !important;
+}
+
+/* Remove the huge native center-pushing spacer in studio mode */
+html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home > div:not(.ag-cs-ripple-host) > div:first-child > div[style*="flex-basis"] {
+  display: none !important;
+}
+
+/* Keep Announcements and tips compact and aligned if present */
+html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home > div:not(.ag-cs-ripple-host) > div:first-child > div.mt-auto {
+  width: 100% !important;
+  max-width: var(--ag-cs-col-max) !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+
+/* Greeting row: [Antigravity A-arch Logo] What's up next, {name}? */
+html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home [data-testid="home-greeting"] {
+  width: 100% !important;
+  max-width: var(--ag-cs-col-max) !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 10px !important;
+  margin: 0 auto !important;
+  padding: 4px 0 0 0 !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home [data-testid="home-greeting"] .home-greeting-mark {
+  display: block !important;
+  width: 22px !important;
+  height: 22px !important;
+  min-width: 22px !important;
+  min-height: 22px !important;
+  opacity: 1 !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+  flex-shrink: 0 !important;
+  transition: color 150ms ease !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-logo-ink="accent"] [data-testid="app-icon-new-conversation-button"],
+html[data-ag-cs-style][data-ag-cs-home="studio"][data-ag-cs-logo-ink="accent"] .agy-home [data-testid="home-greeting"] .home-greeting-mark {
+  color: var(--ag-cs-accent) !important;
+}
+html[data-ag-cs-style][data-ag-cs-logo-ink="accent"] [data-testid="app-icon-new-conversation-button"]:hover {
+  filter: brightness(1.08);
+}
+
+html[data-ag-cs-style][data-ag-cs-logo-ink="foreground"] [data-testid="app-icon-new-conversation-button"],
+html[data-ag-cs-style][data-ag-cs-home="studio"][data-ag-cs-logo-ink="foreground"] .agy-home [data-testid="home-greeting"] .home-greeting-mark {
+  color: var(--foreground) !important;
+}
+html[data-ag-cs-style]:is([data-ag-cs-logo-ink="accent"], [data-ag-cs-logo-ink="foreground"]) [data-testid="app-icon-new-conversation-button"] svg path {
+  fill: currentColor !important;
+  transition: fill 150ms ease, color 150ms ease !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home [data-testid="home-greeting"] .home-greeting-title {
+  margin-top: 0 !important;
+  font-family: var(--font-sans, system-ui, sans-serif) !important;
+  font-size: 20px !important;
+  line-height: 26px !important;
+  font-weight: 500 !important;
+  letter-spacing: -0.01em !important;
+  text-align: left !important;
+  color: var(--foreground) !important;
+}
+
+/* Classic home mode: crisp visible logo & clean greeting */
+html[data-ag-cs-style][data-ag-cs-home="classic"] .agy-home [data-testid="home-greeting"] .home-greeting-mark {
+  width: 44px !important;
+  height: 44px !important;
+  opacity: 0.92 !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+  color: var(--ag-cs-accent) !important;
+}
+
+/* Dashboard outer alignment seat (matches composer's max-width left edge) */
+.ag-cs-home-panel-seat {
+  width: 100%;
+  max-width: var(--ag-cs-col-max);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.ag-cs-home-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  box-sizing: border-box;
+  width: 480px;
+  max-width: 100%;
+  margin-right: auto;
+  padding: 12px;
+  border-radius: 12px;
+  border: none;
+  background: var(--ag-cs-panel-bg);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  user-select: none;
+  font-family: var(--font-sans, system-ui, sans-serif);
+}
+
+.ag-cs-home-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ag-cs-home-tabs,
+.ag-cs-home-ranges {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ag-cs-home-tab,
+.ag-cs-home-range,
+.ag-cs-home-models-more {
+  appearance: none;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ag-cs-home-tab,
+.ag-cs-home-range {
+  padding: 2px 8px;
+  border-radius: 5px;
+}
+
+.ag-cs-home-tab:hover:not([data-active]),
+.ag-cs-home-range:hover:not([data-active]) {
+  background: var(--ag-cs-hover-wash);
+  color: var(--foreground);
+}
+
+.ag-cs-home-tab[data-active],
+.ag-cs-home-range[data-active] {
+  background: var(--ag-cs-tab-active);
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+/* 3x2 KPI Stat Tiles */
+.ag-cs-home-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+@media (max-width: 540px) {
+  .ag-cs-home-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.ag-cs-home-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--ag-cs-tile-bg);
+  border: none;
+}
+
+.ag-cs-home-stat-label {
+  color: var(--secondary-foreground);
+  font-size: 11.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ag-cs-home-stat-value {
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-cs-home-stat[data-stat="model"] .ag-cs-home-stat-value {
+  font-weight: 400;
+}
+
+/* 26x7 Activity Heatmap Grid */
+.ag-cs-home-heat {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, 1fr);
+  grid-auto-columns: 1fr;
+  gap: 3px;
+  align-content: start;
+  position: relative;
+  contain: layout style;
+}
+
+.ag-cs-home-heat-cell {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 3px;
+  background: var(--ag-cs-heat-empty);
+  transition: background-color 220ms ease;
+}
+.ag-cs-home-heat-cell[data-level="1"] {
+  background: color-mix(in srgb, var(--ag-cs-data-ink) 22%, var(--ag-cs-heat-empty));
+}
+.ag-cs-home-heat-cell[data-level="2"] {
+  background: color-mix(in srgb, var(--ag-cs-data-ink) 42%, var(--ag-cs-heat-empty));
+}
+.ag-cs-home-heat-cell[data-level="3"] {
+  background: color-mix(in srgb, var(--ag-cs-data-ink) 64%, var(--ag-cs-heat-empty));
+}
+.ag-cs-home-heat-cell[data-level="4"] {
+  background: color-mix(in srgb, var(--ag-cs-data-ink) 84%, var(--ag-cs-heat-empty));
+}
+.ag-cs-home-heat-cell[data-level="5"] {
+  background: var(--ag-cs-data-ink);
+}
+
+.ag-cs-home-heat-hint {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  pointer-events: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--ag-cs-tip-bg);
+  color: var(--ag-cs-tip-fg);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  opacity: 0;
+  transform: scale(0.95);
+  transition: opacity 100ms ease, transform 100ms ease;
+}
+.ag-cs-home-heat-hint[data-shown="true"] {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.ag-cs-home-fun {
+  color: var(--secondary-foreground);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* Skeleton loading states */
+.ag-cs-home-stat[data-skeleton] .ag-cs-home-stat-value {
+  display: block;
+  width: 44px;
+  height: 14px;
+  margin: 2px 0;
+  border-radius: 4px;
+  background: var(--ag-cs-hover-wash);
+  animation: ag-cs-pulse 1.5s ease-in-out infinite;
+}
+.ag-cs-home-heat[data-skeleton] .ag-cs-home-heat-cell {
+  animation: ag-cs-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes ag-cs-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+/* Models Tab (30d stacked chart + ranked list) */
+.ag-cs-home-chart {
+  --ag-cs-axis-w: 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ag-cs-home-chart-plot {
+  position: relative;
+  height: 152px;
+  margin-left: var(--ag-cs-axis-w);
+  border-bottom: 1px solid var(--ag-cs-border-1);
+}
+
+.ag-cs-home-chart-tick {
+  position: absolute;
+  left: calc(-1 * var(--ag-cs-axis-w));
+  width: calc(var(--ag-cs-axis-w) - 6px);
+  transform: translateY(50%);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 14px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-cs-home-chart-bars {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.ag-cs-home-chart-col {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-width: 0;
+  border-radius: 2px 2px 0 0;
+  overflow: hidden;
+  transform-origin: 50% 100%;
+  animation: ag-cs-bar-grow 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes ag-cs-bar-grow {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+
+.ag-cs-home-chart-seg {
+  display: block;
+  width: 100%;
+}
+
+.ag-cs-home-chart-axis {
+  position: relative;
+  height: 14px;
+  margin-left: var(--ag-cs-axis-w);
+}
+
+.ag-cs-home-chart-label {
+  position: absolute;
+  top: 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-cs-home-chart-seg[data-color="0"], .ag-cs-home-model-swatch[data-color="0"] { background: var(--ag-cs-data-0); }
+.ag-cs-home-chart-seg[data-color="1"], .ag-cs-home-model-swatch[data-color="1"] { background: var(--ag-cs-data-1); }
+.ag-cs-home-chart-seg[data-color="2"], .ag-cs-home-model-swatch[data-color="2"] { background: var(--ag-cs-data-2); }
+.ag-cs-home-chart-seg[data-color="3"], .ag-cs-home-model-swatch[data-color="3"] { background: var(--ag-cs-data-3); }
+.ag-cs-home-chart-seg[data-color="4"], .ag-cs-home-model-swatch[data-color="4"] { background: var(--ag-cs-data-4); }
+.ag-cs-home-chart-seg[data-color="5"], .ag-cs-home-model-swatch[data-color="5"] { background: var(--ag-cs-data-5); }
+.ag-cs-home-chart-seg[data-color="6"], .ag-cs-home-model-swatch[data-color="6"] { background: var(--ag-cs-data-6); }
+.ag-cs-home-chart-seg[data-color="7"], .ag-cs-home-model-swatch[data-color="7"] { background: var(--ag-cs-data-7); }
+.ag-cs-home-chart-seg[data-color="8"], .ag-cs-home-model-swatch[data-color="8"] { background: var(--ag-cs-data-8); }
+.ag-cs-home-chart-seg[data-color="9"], .ag-cs-home-model-swatch[data-color="9"] { background: var(--ag-cs-data-9); }
+
+.ag-cs-home-models {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ag-cs-home-model {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ag-cs-home-model-swatch {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.ag-cs-home-model-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 12.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ag-cs-home-model-split {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-cs-home-model-share {
+  flex: none;
+  width: 44px;
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-cs-home-models-more {
+  align-self: flex-start;
+  padding: 0;
+}
+.ag-cs-home-models-more:hover {
+  color: var(--foreground);
+}
+
+.ag-cs-home-models-empty {
+  padding: 18px 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  text-align: center;
+}

@@ -673,7 +673,7 @@ async function watch({
     }
   }
 
-  watcher = fs.watch(__dirname, (_, filename) => {
+  watcher = fs.watch(__dirname, { recursive: true }, (_, filename) => {
     if (!filename || !/\.(css|js|json)$/i.test(filename) || filename.startsWith('.')) return;
     clearTimeout(reloadTimer);
     reloadTimer = setTimeout(async () => {

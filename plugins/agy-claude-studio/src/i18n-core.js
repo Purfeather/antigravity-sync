@@ -141,8 +141,9 @@
     '[data-testid="artifact-pdf-view"] .textLayer',
     '.pdfViewer',
     '.code-line',
+    '[data-testid="delete-credential-modal"] strong',
   ].join(', ');
-  // Code / editing surfaces: text is untouched, but nested toolbar buttons (e.g. "Copy code") are UI.
+  // Code / editing surfaces and credential rows: text is untouched, but nested UI controls/badges translate.
   const HARD = [
     'script',
     'style',
@@ -161,6 +162,7 @@
     '.xterm',
     '.font-mono',
     '.file-viewer-root',
+    '[data-testid^="credential-row-"]',
   ].join(',');
   // Conversation content containers: prose/user messages untouched except interactive controls inside.
   const CONTENT = [
@@ -184,7 +186,7 @@
   ].join(',');
   const ATTRS = ['placeholder', 'aria-label', 'title', 'data-placeholder', 'data-tooltip-content'];
   const FIELD = 'input,textarea,select,[contenteditable="true"]';
-  const CONTROLS = 'button,[role="button"],[role="menuitem"]';
+  const CONTROLS = 'button,[role="button"],[role="menuitem"],[data-testid^="credential-row-"] [data-testid="settings-row-badge"]';
 
   function closestSel(el, sel) {
     if (!el || typeof el.closest !== 'function') return null;
@@ -448,7 +450,7 @@
       const rec = texts.get(node);
       if (rec && cur === rec.t) return;
       const trimmed = typeof cur === 'string' ? cur.trim() : '';
-      if (!trimmed || trimmed.length > 300 || !/[A-Za-z]/.test(trimmed)) {
+      if (!trimmed || trimmed.length > 420 || !/[A-Za-z]/.test(trimmed)) {
         if (rec) texts.delete(node);
         return;
       }
@@ -483,7 +485,7 @@
         combined += val;
       }
       const trimmed = combined.trim();
-      if (!trimmed || trimmed.length > 300 || !/[A-Za-z]/.test(trimmed)) return false;
+      if (!trimmed || trimmed.length > 420 || !/[A-Za-z]/.test(trimmed)) return false;
       const zone = zoneOf(el);
       if (!zone) return false;
       const out = convert(trimmed, zone, el);

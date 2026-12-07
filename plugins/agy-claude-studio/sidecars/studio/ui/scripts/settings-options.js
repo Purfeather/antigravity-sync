@@ -1,0 +1,163 @@
+    function isUsageStatsOn(cfg) {
+      if (typeof cfg?.usageStatsEnabled === 'boolean') return cfg.usageStatsEnabled;
+      if (typeof cfg?.usageMonitorCompat === 'boolean') return !cfg.usageMonitorCompat;
+      return true;
+    }
+
+    function getEffectivePinRightPane(cfg) {
+      if (cfg && (cfg.pinRightPane === 'off' || cfg.pinRightPane === 'usage-monitor')) {
+        return 'off';
+      }
+      if (cfg && cfg.pinRightPane === 'studio') {
+        return 'studio';
+      }
+      if (typeof cfg?.pinUsageMonitorPane === 'boolean') {
+        return 'off';
+      }
+      return 'studio';
+    }
+
+    const ATTACHED_SUB_KEYS = new Set([
+      'sidebarGlassOpacity',
+      'placeholderStyle',
+      'effortAccent',
+      'compactPreset',
+      'ringMode',
+      'nativeContextRing',
+      'hudTopBarMode',
+      'hudTopBarQuota',
+      'thoughtAutoExpand',
+    ]);
+
+    function isRowCollapsedByParent(key, cfg) {
+      if (key === 'sidebarGlassOpacity') return cfg?.glassEffect === false;
+      if (key === 'placeholderStyle') return cfg?.composerRestyle === false;
+      if (key === 'effortAccent') return cfg?.effortSliderStyle !== 'claude';
+      if (key === 'compactPreset') return cfg?.compactEnhance === false;
+      if (key === 'pluginPageTranslate') return cfg?.language === 'en';
+      if (HUD_CHILD_KEYS.has(key) && !isUsageStatsOn(cfg)) return true;
+      if (key === 'ringMode') return cfg?.inlineStats === false;
+      if (key === 'nativeContextRing') {
+        return cfg?.inlineStats === false
+          || cfg?.ringMode === 'off'
+          || cfg?.ringMode === 'context'
+          || cfg?.ringMode === 'context-used';
+      }
+      if (key === 'hudTopBarMode' || key === 'hudTopBarQuota') return cfg?.hudTopBar !== true;
+      if (key === 'thoughtAutoExpand') return cfg?.thoughtTranslate === false || !cfg?.thoughtAutoTranslate;
+      return false;
+    }
+
+    function isRowDimmed(key, cfg) {
+      if (key === 'sidebarGlassOpacity' && cfg?.glassEffect === false) return true;
+      if (key === 'placeholderStyle' && cfg?.composerRestyle === false) return true;
+      if (key === 'homeRipple' && cfg?.homeLayout === 'off') return true;
+      if (key === 'pluginPageTranslate' && cfg?.language === 'en') return true;
+      if (key === 'effortAccent' && cfg.effortSliderStyle !== 'claude') return true;
+      if (key === 'compactPreset' && cfg.compactEnhance === false) return true;
+      if (HUD_CHILD_KEYS.has(key) && !isUsageStatsOn(cfg)) return true;
+      if (key === 'ringMode' && cfg.inlineStats === false) return true;
+      if (
+        key === 'nativeContextRing' &&
+        (cfg.inlineStats === false ||
+          cfg.ringMode === 'off' ||
+          cfg.ringMode === 'context' ||
+          cfg.ringMode === 'context-used')
+      ) return true;
+      if ((key === 'hudTopBarMode' || key === 'hudTopBarQuota') && cfg.hudTopBar !== true) return true;
+      if (key === 'thoughtAutoExpand' && (cfg.thoughtTranslate === false || !cfg.thoughtAutoTranslate)) return true;
+      return false;
+    }
+
+    function getOptionLabel(items, key, value) {
+      const opts = items?.[key]?.[2];
+      if (!Array.isArray(opts)) return String(value || '');
+      const found = opts.find(([v]) => v === value);
+      return found ? found[1] : String(value || '');
+    }
+
+    function getGroupBadgeInfo(groupId, cfg, t, statsOn) {
+      if (groupId === 'basics') {
+        const pal = getOptionLabel(t.items, 'palette', cfg.palette || 'claude');
+        const homeLbl = getOptionLabel(t.items, 'homeLayout', cfg.homeLayout || 'studio');
+        return { text: `${pal} · ${homeLbl}`, cls: '' };
+      }
+      if (groupId === 'translation') {
+        const langVal = cfg.language || 'zh-CN';
+        const langLbl = getOptionLabel(t.items, 'language', langVal);
+        const showPageTr = langVal !== 'en' && cfg.pluginPageTranslate !== false && t.pageTranslateOnShort;
+        return { text: showPageTr ? `${langLbl} · ${t.pageTranslateOnShort}` : langLbl, cls: '' };
+      }
+      if (groupId === 'appearance') {
+        const flags = [
+          cfg.glassEffect !== false,
+          Boolean(cfg.composerRestyle),
+          Boolean(cfg.sidebarRestyle),
+          Boolean(cfg.composerRestyle) && cfg.placeholderStyle !== 'host',
+          cfg.logoInk !== 'host',
+          Boolean(cfg.periodicSelector),
+          cfg.effortSliderStyle !== 'off',
+        ];
+        const on = flags.filter(Boolean).length;
+        return { text: t.activeRatioBadge(on, flags.length), cls: '' };
+      }
+      if (groupId === 'motion') {
+        const flags = [
+          cfg.mascot === 'crab',
+          Boolean(cfg.smoothCaret),
+          cfg.homeLayout !== 'off' && Boolean(cfg.homeRipple),
+          cfg.geminiLoader !== false,
+        ];
+        const on = flags.filter(Boolean).length;
+        return { text: t.activeRatioBadge(on, flags.length), cls: '' };
+      }
+      if (groupId === 'efficiency') {
+        const flags = [
+          cfg.stepTimelineStyle !== 'off',
+          cfg.workedForSummary !== false,
+          cfg.orchestratorSwitch !== false,
+          cfg.toolbarPluginPin !== false,
+          cfg.fileLinkContextMenu !== false,
+          cfg.conversationFork !== false,
+          cfg.quotaAutoRetry !== false,
+          cfg.compactEnhance !== false,
+        ];
+        const on = flags.filter(Boolean).length;
+        return { text: t.activeRatioBadge(on, flags.length), cls: '' };
+      }
+      if (groupId === 'telemetry') {
+        return statsOn
+          ? { text: t.statsOnBadge, cls: 'is-compat' }
+          : { text: t.statsOffBadge, cls: '' };
+      }
+      if (groupId === 'thought') {
+        const flags = [
+          cfg.thoughtTranslate !== false,
+          cfg.thoughtTranslate !== false && Boolean(cfg.thoughtAutoTranslate) && Boolean(cfg.thoughtAutoExpand),
+        ];
+        const on = flags.filter(Boolean).length;
+        return { text: t.activeRatioBadge(on, flags.length), cls: '' };
+      }
+      if (groupId === 'labs') {
+        const labsDef = GROUP_DEFS.find((g) => g.id === 'labs');
+        if (!labsDef || labsDef.keys.length === 0) {
+          return { text: t.countBadge(0), cls: '' };
+        }
+        return { text: t.countBadge(labsDef.keys.length), cls: '' };
+      }
+      return { text: t.countBadge(0), cls: '' };
+    }
+
+    let lastFormRenderKey = '';
+    let compactDraftDirty = false;
+    let sidebarGlassDragging = false;
+    let sidebarGlassDraftOpacity = null;
+    let i18nPacksExpanded = false;
+
+    const AI_TR_DEFAULT_MODELS = [
+      { id: 'gemma-4-26b-a4b-it', label: 'Gemma 4 26B MoE' },
+      { id: 'gemma-4-31b-it', label: 'Gemma 4 31B' },
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite' },
+      { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite' },
+    ];
+
