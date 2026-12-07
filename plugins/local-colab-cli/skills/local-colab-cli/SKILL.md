@@ -17,9 +17,14 @@ This skill pairs the **Colab Monitor** Antigravity Sidecar plugin (`local-colab-
 Always resolve `colab.exe` dynamically via [scripts/find-colab.ps1](./scripts/find-colab.ps1) rather than assuming `colab` is on the current shell `PATH`:
 
 1. `$env:COLAB_CLI_PATH` (explicit override)
-2. `Get-Command colab` (`PATH`)
-3. `F:\AIToolKit\bin\colab.exe`
-4. `$env:USERPROFILE\.local\bin\colab.exe` / `%APPDATA%\uv\tools\google-colab-cli\Scripts\colab.exe`
+2. `PATH` (applications named `colab`)
+3. `$env:UV_TOOL_BIN_DIR\colab.exe`
+4. The last valid `colabPath` from the shared locator cache
+5. `~/.local/bin`, followed by `google-colab-cli/Scripts` under `%APPDATA%\uv\tools`, `~/.local/share/uv/tools`, and `~/.local/pipx/venvs` in that order
+
+The monitor finds `uv` via `UV_PATH`, then `PATH`, cached `uvPath`, `~/.local/bin`, and `~/.cargo/bin`. On Unix, virtual environments use `bin` and both searches also check `/usr/local/bin` last.
+
+The script and monitor share `%USERPROFILE%\.gemini\antigravity\plugin_data\local-colab-cli\locator-cache.json`. Each lookup checks that the file still exists. A changed path updates its own cache field atomically. A missing or damaged cache falls through to standard directories. Standalone preview only reads the cache.
 
 Quick multi-account quota, refresh-date, CLI version, and active-session check:
 
@@ -29,12 +34,10 @@ node "$env:USERPROFILE\.gemini\config\plugins\local-colab-cli\skills\local-colab
 # Append --check-update to query PyPI for newer official google-colab-cli versions
 ```
 
-Upgrade official `google-colab-cli` cleanly (decoupled from this plugin):
+Use the monitor’s upgrade action to update the detected installation. If `<root>/bin/colab.exe` has a sibling `<root>/uv-tools` directory, the monitor supplies both directories to uv. Explicit `UV_TOOL_DIR` and `UV_TOOL_BIN_DIR` settings take precedence individually. For a standard installation with uv on `PATH`, run:
 
 ```powershell
-$env:UV_TOOL_DIR = "F:\AIToolKit\uv-tools"
-$env:UV_TOOL_BIN_DIR = "F:\AIToolKit\bin"
-& "$env:USERPROFILE\.local\bin\uv.exe" tool install -U google-colab-cli
+uv tool install -U google-colab-cli
 ```
 
 ## 2. Authentication, Multi-Account Switching & Refresh Dates
@@ -76,7 +79,7 @@ $colab = & "$env:USERPROFILE\.gemini\config\plugins\local-colab-cli\skills\local
    ```powershell
    & $colab install -s train unsloth
    & $colab upload -s train local_data.jsonl /content/data.jsonl
-   & $colab download -s train /content/output_model.gguf D:\output\output_model.gguf
+   & $colab download -s train /content/output_model.gguf .\output_model.gguf
    ```
 3. **Run Python or single-shot Shell commands**:
    ```powershell

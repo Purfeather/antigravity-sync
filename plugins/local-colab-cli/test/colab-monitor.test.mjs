@@ -5,9 +5,11 @@ import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { syncBuiltinESMExports } from 'node:module';
 import vm from 'node:vm';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import test from 'node:test';
 import {
   buildConnectUrl,
@@ -21,7 +23,8 @@ import {
   parseCcuInfoPayload,
   stripXssiPrefix,
 } from '../lib/colab-api.mjs';
-import { compareVersions, findColabExecutable, isStableVersion, loadColabOAuthClientConfig } from '../lib/colab-locator.mjs';
+import { compareVersions, findColabExecutable, findColabRuntimeFiles, findUvExecutable, isStableVersion,
+  loadColabOAuthClientConfig, resolveUpgradeEnv, resolveUpgradePlan, upgradeColabCli } from '../lib/colab-locator.mjs';
 import { httpRequest, isBypassedHost, parseProxyString, resolveProxyForUrl } from '../lib/http-client.mjs';
 import { createAccountStore, dpapiDecrypt, dpapiEncrypt, normalizeIsoDate, normalizeResetDay,
   readActiveCliKeyringToken, writeActiveCliKeyringToken } from '../lib/token-vault.mjs';
@@ -35,7 +38,8 @@ import {
 import { resolveSwitchTarget } from '../skills/local-colab-cli/scripts/colab-status.mjs';
 
 function makeTempDir() {
-  return mkdtempSync(join(tmpdir(), 'agy-colab-monitor-test-'));
+  const dir = mkdtempSync(join(tmpdir(), 'agy-colab-monitor-test-'));
+  return realpathSync.native ? realpathSync.native(dir) : realpathSync(dir);
 }
 
 test('http-client: parseProxyString and isBypassedHost handle Windows proxy formats', () => {
@@ -60,6 +64,240 @@ test('colab-locator: version comparison and stable release filtering', () => {
   assert.equal(isStableVersion('0.9.0rc1'), false);
   assert.equal(isStableVersion('1.0.0.dev1'), false);
 });
+
+function locatorFixture(t) {
+  const home = makeTempDir();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const cachePath = join(home, 'cache', 'locator-cache.json');
+  const options = { home, env: { PATH: '' }, cachePath };
+  function file(...parts) {
+    const path = join(home, ...parts);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '', { mode: 0o755 });
+    return path;
+  }
+  return { options, cachePath, file, readCache: () => JSON.parse(readFileSync(cachePath, 'utf8')) };
+}
+
+test('locator remembers both PATH hits and reuses them with an empty PATH', (t) => {
+  const { options, cachePath, file, readCache } = locatorFixture(t);
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const colab = file('my tools', 'colab' + ext);
+  const uv = file('my tools', 'uv' + ext);
+  options.env.PATH = dirname(colab);
+  assert.deepEqual(findColabExecutable(options), { path: colab, source: 'path' });
+  assert.equal(readCache().colabPath, colab);
+  assert.equal(findUvExecutable(options), uv);
+  assert.equal(readCache().version, 1);
+  assert.ok(Number.isFinite(Date.parse(readCache().updatedAt)));
+  options.env.PATH = '';
+  const snapshot = { ...readCache(), updatedAt: '2000-01-01T00:00:00Z', extra: 'keep' };
+  writeFileSync(cachePath, JSON.stringify(snapshot));
+  assert.deepEqual(findColabExecutable(options), { path: colab, source: 'cache' });
+  assert.equal(findUvExecutable(options), uv);
+  assert.deepEqual(readCache(), snapshot);
+  options.env.COLAB_CLI_PATH = file('custom', 'colab' + ext);
+  assert.equal(findColabExecutable(options).source, 'env');
+  assert.equal(readCache().uvPath, uv);
+  assert.equal(readCache().extra, 'keep');
+});
+
+test('independent locator processes merge colab and uv into a new cache', async (t) => {
+  const { options, file, readCache } = locatorFixture(t);
+  options.env.COLAB_CLI_PATH = file('custom-colab');
+  options.env.UV_PATH = file('custom-uv');
+  const moduleUrl = new URL('../lib/colab-locator.mjs', import.meta.url);
+  const run = promisify(childProcess.execFile);
+  await Promise.all(['findColabExecutable', 'findUvExecutable'].map((name) =>
+    run(process.execPath, ['--input-type=module', '-e',
+      `import { ${name} } from ${JSON.stringify(moduleUrl.href)}; ${name}(JSON.parse(process.argv[1]));`,
+      JSON.stringify(options)])));
+  assert.equal(readCache().colabPath, options.env.COLAB_CLI_PATH);
+  assert.equal(readCache().uvPath, options.env.UV_PATH);
+});
+
+test('locator prefers overrides and PATH to UV_TOOL_BIN_DIR, then cache to standard directories', (t) => {
+  const { options, file, readCache } = locatorFixture(t);
+  options.platform = 'win32';
+  file('.local', 'bin', 'colab.exe');
+  const preferred = file('uv tools', 'colab.exe');
+  const onPath = file('path tools', 'colab.exe');
+  const uv = file('path tools', 'uv.exe');
+  const env = options.env;
+  env.UV_TOOL_BIN_DIR = dirname(preferred);
+  env.PATH = dirname(onPath);
+  env.COLAB_CLI_PATH = file('override', 'custom-colab');
+  env.UV_PATH = file('override', 'custom-uv');
+  assert.deepEqual(findColabExecutable(options), { path: env.COLAB_CLI_PATH, source: 'env' });
+  assert.equal(findUvExecutable(options), env.UV_PATH);
+  delete env.COLAB_CLI_PATH;
+  delete env.UV_PATH;
+  assert.deepEqual(findColabExecutable(options), { path: onPath, source: 'path' });
+  assert.equal(findUvExecutable(options), uv);
+  env.PATH = '';
+  assert.deepEqual(findColabExecutable(options), { path: preferred, source: 'uv-tool-bin-dir' });
+  delete env.UV_TOOL_BIN_DIR;
+  assert.deepEqual(findColabExecutable(options), { path: preferred, source: 'cache' });
+  assert.equal(readCache().uvPath, uv);
+});
+
+test('locator skips deleted files, directories and corrupt cache data', (t) => {
+  const { options, cachePath, file, readCache } = locatorFixture(t);
+  options.platform = 'win32';
+  const colab = file('old', 'colab.exe');
+  const uv = file('old', 'uv.exe');
+  options.env.PATH = dirname(colab);
+  findColabExecutable(options);
+  findUvExecutable(options);
+  options.env.PATH = '';
+  rmSync(colab);
+  rmSync(uv);
+  mkdirSync(uv);
+  const standard = file('.local', 'share', 'uv', 'tools', 'google-colab-cli', 'Scripts', 'colab.exe');
+  const cargo = file('.cargo', 'bin', 'uv.exe');
+  assert.deepEqual(findColabExecutable(options), { path: standard, source: 'uv-tools' });
+  assert.equal(findUvExecutable(options), cargo);
+  assert.equal(readCache().colabPath, standard);
+  assert.equal(readCache().uvPath, cargo);
+  writeFileSync(cachePath, '{');
+  assert.equal(findColabExecutable(options).source, 'uv-tools');
+  assert.equal(readCache().colabPath, standard);
+  options.cachePath = join(cargo, 'unwritable.json');
+  assert.equal(findUvExecutable(options), cargo);
+});
+
+test('locator read-only options neither create a cache nor change an existing one', (t) => {
+  const { options, cachePath, file } = locatorFixture(t);
+  options.env.COLAB_CLI_PATH = file('colab');
+  options.env.UV_PATH = file('uv');
+  for (const flag of [{ persistCache: false }, { readOnly: true }]) {
+    assert.equal(findColabExecutable({ ...options, ...flag }).path, options.env.COLAB_CLI_PATH);
+    assert.equal(findUvExecutable({ ...options, ...flag }), options.env.UV_PATH);
+    assert.equal(existsSync(dirname(cachePath)), false);
+  }
+  findColabExecutable(options);
+  const snapshot = readFileSync(cachePath);
+  options.env.COLAB_CLI_PATH = file('another-colab');
+  for (const flag of [{ persistCache: false }, { readOnly: true }]) {
+    findColabExecutable({ ...options, ...flag });
+    findUvExecutable({ ...options, ...flag });
+    assert.deepEqual(readFileSync(cachePath), snapshot);
+  }
+});
+
+test('upgrade infers sibling uv-tools for custom bin layouts and honors each explicit setting', (t) => {
+  const { options: { home }, file } = locatorFixture(t);
+  const tools = join(home, 'custom root', 'uv-tools');
+  const bin = join(home, 'custom root', 'bin');
+  const exe = file('custom root', 'bin', 'colab.exe');
+  const unix = file('custom root', 'bin', 'colab');
+  assert.deepEqual(resolveUpgradeEnv(exe, {}), {});
+  mkdirSync(tools);
+  for (const colab of [exe, unix]) {
+    assert.deepEqual(resolveUpgradeEnv(colab, {}), { UV_TOOL_DIR: tools, UV_TOOL_BIN_DIR: bin });
+    for (const overrides of [{ UV_TOOL_DIR: 'tools' }, { UV_TOOL_BIN_DIR: 'bin' },
+      { UV_TOOL_DIR: 'tools', UV_TOOL_BIN_DIR: 'bin' }]) {
+      const env = Object.freeze({ KEEP: 'yes', ...overrides });
+      assert.deepEqual(resolveUpgradeEnv(colab, env), { UV_TOOL_DIR: tools, UV_TOOL_BIN_DIR: bin, ...env });
+    }
+  }
+  if (process.platform === 'win32') {
+    assert.deepEqual(resolveUpgradeEnv(exe, { uv_tool_dir: 'custom' }), { uv_tool_dir: 'custom', UV_TOOL_BIN_DIR: bin });
+  }
+  assert.deepEqual(resolveUpgradeEnv(join(bin, 'unrelated.exe'), {}), {});
+  assert.deepEqual(resolveUpgradeEnv(join(home, 'custom root', 'Scripts', 'colab.exe'), {}), {});
+});
+
+test('upgrade plan upgrades uv layouts in-place and refuses non-uv installs to prevent duplicates', async (t) => {
+  const { options: { home }, file } = locatorFixture(t);
+  const isWin = process.platform === 'win32';
+  const ext = isWin ? '.exe' : '';
+
+  // Direct uv tool venv with uv-receipt.toml
+  const directBin = join(home, 'entry-bin');
+  const directTools = join(home, 'alt-uv-tools');
+  const directColab = file('alt-uv-tools', 'google-colab-cli', isWin ? 'Scripts' : 'bin', 'colab' + ext);
+  const directEntry = join(directBin, 'colab' + ext).replace(/\\/g, '/');
+  writeFileSync(
+    join(directTools, 'google-colab-cli', 'uv-receipt.toml'),
+    `[tool]\nentrypoints = [{ name = "colab", install-path = "${directEntry}" }]\n`
+  );
+  const directPlan = resolveUpgradePlan(directColab, { home, env: {} });
+  assert.equal(directPlan.ok, true);
+  assert.equal(directPlan.kind, 'uv-tool');
+  assert.equal(directPlan.env.UV_TOOL_DIR, directTools);
+  assert.equal(directPlan.env.UV_TOOL_BIN_DIR, directBin);
+
+  // Standard entrypoint matched via uv-receipt.toml under APPDATA/uv/tools
+  const stdBinColab = file('.local', 'bin', 'colab' + ext);
+  const appData = join(home, 'roaming');
+  const receiptFile = file('roaming', 'uv', 'tools', 'google-colab-cli', 'uv-receipt.toml');
+  writeFileSync(
+    receiptFile,
+    `[tool]\nentrypoints = [{ name = "colab", install-path = "${stdBinColab.replace(/\\/g, '/')}" }]\n`
+  );
+  const receiptPlan = resolveUpgradePlan(stdBinColab, { home, env: { APPDATA: appData } });
+  assert.equal(receiptPlan.ok, true);
+  assert.equal(receiptPlan.kind, 'uv-tool');
+  assert.equal(receiptPlan.env.UV_TOOL_DIR, join(appData, 'uv', 'tools'));
+  assert.equal(receiptPlan.env.UV_TOOL_BIN_DIR, dirname(stdBinColab));
+
+  // pipx install is refused cleanly without spawning uv
+  const pipxColab = file('.local', 'pipx', 'venvs', 'google-colab-cli', isWin ? 'Scripts' : 'bin', 'colab' + ext);
+  file('.local', 'pipx', 'venvs', 'google-colab-cli', 'pipx_metadata.json');
+  const pipxRes = await upgradeColabCli({ colabPath: pipxColab, home, env: {} });
+  assert.equal(pipxRes.ok, false);
+  assert.match(pipxRes.message, /pipx upgrade google-colab-cli/);
+
+  // Unmanaged custom venv is refused cleanly with in-place pip hint
+  const venvColab = file('my-venv', isWin ? 'Scripts' : 'bin', 'colab' + ext);
+  const venvPy = file('my-venv', isWin ? 'Scripts' : 'bin', 'python' + ext);
+  const venvRes = await upgradeColabCli({ colabPath: venvColab, home, env: {} });
+  assert.equal(venvRes.ok, false);
+  assert.ok(venvRes.message.includes(venvPy));
+});
+
+test('runtime files follow UV_TOOL_DIR, the launcher layout and the venv executable', (t) => {
+  const { options, file } = locatorFixture(t);
+  options.platform = 'win32';
+  const colab = file('custom', 'bin', 'colab.exe');
+  const python = file('custom', 'uv-tools', 'google-colab-cli', 'Scripts', 'python.exe');
+  const oauth = file('custom', 'uv-tools', 'google-colab-cli', 'Lib', 'site-packages', 'colab_cli', 'oauth_config.json');
+  for (const launcher of [colab, join(dirname(python), 'colab.exe')]) {
+    assert.deepEqual(findColabRuntimeFiles(launcher, options), { pythonPath: python, oauthConfigPath: oauth });
+  }
+  options.env.UV_TOOL_DIR = join(options.home, 'explicit');
+  const override = file('explicit', 'google-colab-cli', 'Scripts', 'python.exe');
+  assert.equal(findColabRuntimeFiles(colab, options).pythonPath, override);
+});
+
+test('PowerShell and Node share the default cache across PATH changes',
+  { skip: process.platform !== 'win32' }, (t) => {
+    const { options: { home }, file } = locatorFixture(t);
+    const env = { ...process.env, USERPROFILE: home, APPDATA: join(home, 'roaming'),
+      COLAB_CLI_PATH: '', UV_TOOL_BIN_DIR: '', UV_PATH: file('custom', 'uv.exe') };
+    // Windows environment variable names are case-insensitive in the child.
+    for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
+    const colab = file('some tools', 'colab.exe');
+    env.PATH = dirname(colab);
+    const cachePath = join(home, '.gemini', 'antigravity', 'plugin_data', 'local-colab-cli', 'locator-cache.json');
+    const shell = join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const script = fileURLToPath(new URL('../skills/local-colab-cli/scripts/find-colab.ps1', import.meta.url));
+    const run = () => execFileSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script],
+      { env, encoding: 'utf8' }).trim();
+    assert.equal(findUvExecutable({ env }), env.UV_PATH);
+    assert.equal(run(), colab);
+    env.PATH = '';
+    assert.deepEqual(findColabExecutable({ env }), { path: colab, source: 'cache' });
+    const snapshot = readFileSync(cachePath);
+    assert.equal(run(), colab);
+    assert.deepEqual(readFileSync(cachePath), snapshot);
+    env.UV_TOOL_BIN_DIR = dirname(file('custom', 'colab.exe'));
+    assert.equal(run(), join(env.UV_TOOL_BIN_DIR, 'colab.exe'));
+    const cache = JSON.parse(readFileSync(cachePath));
+    assert.equal(cache.colabPath, join(env.UV_TOOL_BIN_DIR, 'colab.exe'));
+    assert.equal(cache.uvPath, env.UV_PATH);
+  });
 
 test('colab-api: XSSI stripping, CCU & assignment parsing, connect URL', () => {
   assert.equal(stripXssiPrefix(")]}'\n{\"ok\":true}"), '{"ok":true}');
@@ -216,8 +454,8 @@ test('monitor service: dual-account totals, switch warning on active VM, stop co
 
     const service = createMonitorService({
       store,
-      findColabExecutable: () => ({ path: 'F:\\AIToolKit\\bin\\colab.exe', source: 'aitoolkit' }),
-      findUvExecutable: () => 'C:\\Users\\Administrator\\.local\\bin\\uv.exe',
+      findColabExecutable: () => ({ path: join(tmp, 'bin', 'colab.exe'), source: 'path' }),
+      findUvExecutable: () => join(tmp, 'bin', 'uv.exe'),
       getColabVersion: () => '0.8.1',
       loadColabOAuthClientConfig: () => ({ client_id: 'cid', token_uri: 'https://oauth2.googleapis.com/token' }),
       fetchLatestPyPiVersion: async () => '0.8.2',
@@ -293,7 +531,7 @@ test('monitor service: dual-account totals, switch warning on active VM, stop co
     assert.equal(isAllowedExternalUrl('https://accounts.google.com/o/oauth2/auth'), true);
     assert.equal(isAllowedExternalUrl('https://colab.research.google.com/signup'), true);
     assert.equal(isAllowedExternalUrl('https://evil.example.com/phish'), false);
-    assert.equal(isAllowedExternalUrl('file:///C:/Windows/System32/calc.exe'), false);
+    assert.equal(isAllowedExternalUrl('file:///example/program'), false);
 
     // Route registration smoke test
     const routes = [];
@@ -639,6 +877,11 @@ test('standalone status refresh writes only to memory and cannot launch URLs', a
   f.add('a');
   const snapshot = () => [f.store.accountsFile, f.store.vaultFile].map((p) => readFileSync(p));
   const before = snapshot();
+  const { options, cachePath, file } = locatorFixture(t);
+  options.env.COLAB_CLI_PATH = file('colab');
+  options.env.UV_PATH = file('uv');
+  f.deps.findColabExecutable = (flags) => findColabExecutable({ ...options, ...flags });
+  f.deps.findUvExecutable = (flags) => findUvExecutable({ ...options, ...flags });
   const url = await localServer(t, startStandalone(0, f.deps));
   for (let i = 0; i < 2; i++) {
     const response = await fetch(url + '/api/refresh', { method: 'POST' });
@@ -646,6 +889,7 @@ test('standalone status refresh writes only to memory and cannot launch URLs', a
   }
   assert.deepEqual(seen, ['a', 'preview']);
   assert.deepEqual(snapshot(), before);
+  assert.equal(existsSync(dirname(cachePath)), false);
   assert.equal((await fetch(url + '/api/open-url', { method: 'POST' })).status, 403);
 });
 

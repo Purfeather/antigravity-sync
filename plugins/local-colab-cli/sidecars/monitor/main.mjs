@@ -122,6 +122,7 @@ export function summarizeWorkState({ cli, accounts, totalActiveAssignments, tota
 
 export function createMonitorService(deps = {}) {
   const store = deps.store || createAccountStore();
+  const locatorOptions = { persistCache: deps.readOnly !== true };
   const locateFn = deps.findColabExecutable || findColabExecutable;
   const findUvFn = deps.findUvExecutable || findUvExecutable;
   const versionFn = deps.getColabVersion || getColabVersion;
@@ -164,9 +165,9 @@ export function createMonitorService(deps = {}) {
     if (!force && metaCache.value && now - metaCache.at < META_TTL_MS) {
       return metaCache.value;
     }
-    const loc = locateFn();
+    const loc = locateFn(locatorOptions);
     const version = loc.path ? versionFn(loc.path) : null;
-    const uvPath = findUvFn();
+    const uvPath = findUvFn(locatorOptions);
     let oauthConfigError = null;
     const oauthConfig = loadOAuthConfigFn(loc.path, { onError: (msg) => { oauthConfigError = msg; } });
     const cliToken = loc.path ? readCliKeyringFn(loc.path) : null;
@@ -790,7 +791,7 @@ export function createMonitorService(deps = {}) {
       return { ok: false, outcome: 'confirmationRequired', message: '请确认后执行官方 CLI 升级。' };
     }
     const cliMeta = getCliMeta(false);
-    const res = await upgradeCliFn({ colabPath: cliMeta.path });
+    const res = await upgradeCliFn({ ...locatorOptions, colabPath: cliMeta.path });
     metaCache = { at: 0, value: null };
     return res;
   }
@@ -898,7 +899,7 @@ export function startStandalone(port = 43220, deps = {}) {
   const source = deps.store || createAccountStore();
   const meta = structuredClone(source.listAccounts());
   const tokens = new Map();
-  const service = createMonitorService({ ...deps, store: {
+  const service = createMonitorService({ ...deps, readOnly: true, store: {
     listAccounts: () => meta,
     getToken: (id) => tokens.has(id) ? tokens.get(id) : source.getToken(id),
     setToken: (id, token) => tokens.set(id, token),
