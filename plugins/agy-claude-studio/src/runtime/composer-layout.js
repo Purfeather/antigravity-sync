@@ -13,7 +13,8 @@
     hasAnySurroundHudEnabled, syncSurroundHud, closeEffortPopover, getModelFiberProps,
     stripEffortBadgeSuffix, findModelEffortBadgeSpan, isModelButtonLocked, syncPeriodicTrigger,
     syncOrchestratorSwitch, syncSmoothCaret, syncCrabClearance, cleanupUsageMonitorFooterSplit,
-    syncPinRightPane,
+    syncPinRightPane, setAttrIfChanged, removeAttrIfPresent,
+    findHomeRoot, isHomeComposer, isHostViewHidden, pickPrimaryComposer,
   } = runtime;
 
   function commitComposerHud(card, footer, data, { isPrimary = false, turnBadgeData = undefined } = {}) {
@@ -34,32 +35,254 @@
   function isCardStillInCascade(card, expectedCascadeId) {
     if (!card || !card.isConnected) return false;
     if (!expectedCascadeId) return true;
-    if (card.closest && card.closest('.agy-home') && !card.closest('[data-testid="conversation-view"]')) {
-      return false;
-    }
+    if (isHostViewHidden(card) || isHomeComposer(card)) return false;
     const liveInputBox = card.closest ? card.closest('[data-testid="agent-input-box"]') : null;
     const currentCascadeId = resolveCascadeId(liveInputBox);
     if (!currentCascadeId) return false;
     return sameCascadeId(currentCascadeId, expectedCascadeId);
   }
 
-  function syncComposers() {
+  let currentPrimaryCard = null;
+
+  const nativeRingSelector = '[data-testid="context-usage-indicator"]';
+  const nativePanelSelector = '[data-testid="context-usage-panel"]';
+  const nativePctAttr = 'data-ag-cs-native-ctx-pct';
+  const nativeLevelAttr = 'data-ag-cs-native-ctx-level';
+  const markedRings = new Set();
+  const panelActions = new Map();
+  const nativeObservers = new Map();
+
+  function nativeContextEnabled() {
+    return isUsageStatsEnabled() && document.documentElement.getAttribute('data-ag-cs-native-ctx-ring') === 'show';
+  }
+
+  function isVisibleNativeElement(el) {
+    return el.isConnected !== false && !el.closest('[hidden], [aria-hidden="true"]') &&
+      (!el.checkVisibility || el.checkVisibility({ visibilityProperty: true }));
+  }
+
+  function nativeContextRings() {
+    return Array.from(document.querySelectorAll('.agy-composer-footer ' + nativeRingSelector))
+      .filter(el => el.closest('.surface-composer-card'));
+  }
+
+  function nativeUsedPercent(ring) {
+    // The host owns the number (including its post-compaction estimate). Never
+    // interpret an unrelated quota percentage or a missing label as context use.
+    for (const attr of ['aria-label', 'title']) {
+      const label = ring.getAttribute(attr) || '';
+      const match = label.match(/\bcontext window\s+(?:about\s+)?(\d+(?:\.\d+)?)\s*%\s*(full|used|remaining)\b/i) ||
+        label.match(/(\d+(?:\.\d+)?)\s*% of the context window used\b/i) ||
+        label.match(/(?:上下文(?:窗口|視窗)(?:已使用|用咗)[約约]?|(?:已使用|用咗)上下文(?:窗口|視窗)的?|コンテキスト使用率\s*約?|コンテキストウィンドウの)\s*(\d+(?:\.\d+)?)\s*[%％]/);
+      if (match && Number(match[1]) <= 100) {
+        return match[2]?.toLowerCase() === 'remaining' ? Number((100 - Number(match[1])).toFixed(2)) : Number(match[1]);
+      }
+    }
+    return null;
+  }
+
+  function clearNativeRing(ring) {
+    ring.removeAttribute(nativePctAttr);
+    ring.removeAttribute(nativeLevelAttr);
+    markedRings.delete(ring);
+  }
+
+  function clearNativeAction(panel) {
+    panelActions.get(panel).button.remove();
+    panelActions.delete(panel);
+  }
+
+  // Only observe these host nodes, not aria-label/title churn across the document.
+  function watchNativeAttributes(nodes) {
+    for (const [el, observer] of nativeObservers) {
+      if (nodes.includes(el)) continue;
+      observer.disconnect();
+      nativeObservers.delete(el);
+    }
+    for (const el of nodes) {
+      if (nativeObservers.has(el)) continue;
+      const observer = new MutationObserver(runtime.scheduleSync);
+      observer.observe(el, { attributes: true, attributeFilter: ['aria-label', 'title', 'aria-controls',
+        'aria-expanded', 'aria-labelledby', 'aria-hidden', 'hidden', 'data-state', 'class', 'style'] });
+      nativeObservers.set(el, observer);
+    }
+  }
+
+  function teardownNativeContext() {
+    watchNativeAttributes([]);
+    markedRings.forEach(clearNativeRing);
+    for (const panel of panelActions.keys()) clearNativeAction(panel);
+  }
+
+  // Use the same opener as the quota click, including hosts that put the button
+  // inside the indicator. A fading explicit portal must never switch editors.
+  function nativePanelOwner(panel, rings, quietCandidate = null) {
+    if (!isVisibleNativeElement(panel) || panel.closest('[data-state="closed"]') || panel.closest(nativeRingSelector)) return null;
+    const box = panel.closest('[data-testid="agent-input-box"]');
+    const labels = (panel.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
+    const labelsAt = labels.map(id => document.getElementById(id));
+    if (labelsAt.some(el => !el)) return null;
+    const labelledBy = labelsAt.map(el => el.closest(nativeRingSelector)).filter(Boolean);
+    const attr = (ring, name) => runtime.nativeRingTrigger(ring).getAttribute(name) ?? ring.getAttribute(name);
+    const controlsPanel = ring => (attr(ring, 'aria-controls') || '').split(/\s+/).some(id => {
+      const target = id && document.getElementById(id);
+      return target === panel || target?.contains?.(panel);
+    });
+    const controlledBy = rings.filter(controlsPanel);
+    const state = ring => runtime.nativeTriggerExpanded(runtime.nativeRingTrigger(ring), ring);
+    const candidates = rings.filter(ring =>
+      // Opening A synthetically cannot make it the owner of an already-visible
+      // portal in B just because A now advertises aria-expanded.
+      !(quietLease?.ring === ring && quietLease.preexisting.has(panel)) &&
+      (!labelledBy.length || labelledBy.includes(ring)) && (!controlledBy.length || controlledBy.includes(ring)) &&
+      (ring === quietCandidate || isVisibleNativeElement(ring)) && state(ring) !== false &&
+      (!box || ring.closest('[data-testid="agent-input-box"]') === box) &&
+      (!attr(ring, 'aria-controls') || controlsPanel(ring)));
+    const expanded = candidates.filter(ring => state(ring) === true);
+    const possible = expanded.length ? expanded : candidates;
+    return possible.length === 1 ? possible[0] : null;
+  }
+
+  const nativeQuietAttr = 'data-ag-cs-native-quiet';
+  let quietLease = null;
+  function syncQuietPanels() {
+    if (!quietLease) return;
+    const { ring, preexisting, marked, closing } = quietLease;
+    const rings = nativeContextRings();
+    const owned = Array.from(document.querySelectorAll(nativePanelSelector)).filter(panel => {
+      if (preexisting.has(panel) || (closing && !marked.has(panel))) return false;
+      const owner = nativePanelOwner(panel, rings, ring);
+      // A closing animation can outlive aria-expanded. Keep only previously
+      // marked, still-visible nodes, never a replacement/reassigned portal.
+      return owner === ring || (closing && !owner && isVisibleNativeElement(panel));
+    });
+    for (const panel of marked) {
+      if (owned.includes(panel)) continue;
+      quietLease.listen(panel, false);
+      panel.removeAttribute(nativeQuietAttr);
+      marked.delete(panel);
+    }
+    if (closing && !owned.length) return clearQuietNativePanel();
+    for (const panel of owned) {
+      if (panelActions.has(panel)) clearNativeAction(panel);
+      if (!marked.has(panel)) {
+        quietLease.listen(panel, true);
+        panel.setAttribute(nativeQuietAttr, '1');
+        marked.add(panel);
+      }
+    }
+  }
+
+  function clearQuietNativePanel() {
+    quietLease?.dispose();
+  }
+
+  // The ordinary composer observer is frame-throttled. During this one gesture,
+  // reconcile mounts in the mutation microtask (before paint), not 120ms later.
+  // Keep the real panel mounted: the host starts its RTK request from that mount.
+  function beginQuietNativePanel(ring, onTakeover) {
+    clearQuietNativePanel();
+    const panels = Array.from(document.querySelectorAll(nativePanelSelector));
+    const preexisting = new Set(panels.filter(p => isVisibleNativeElement(p) && !p.closest('[data-state="closed"]')));
+    const observer = new MutationObserver(syncQuietPanels);
+    const trigger = runtime.nativeRingTrigger(ring);
+    const lease = { ring, preexisting, marked: new Set(), closing: false, dispose, listen };
+    let deadline = null;
+    const onGesture = ev => { if (quietLease === lease) onTakeover(ev); };
+    function listen(node, enable) {
+      const method = enable ? 'addEventListener' : 'removeEventListener';
+      for (const name of ['pointerdown', 'click', 'keydown']) node[method](name, onGesture, true);
+    }
+    function dispose() {
+      observer.disconnect();
+      if (deadline !== null) runtime.clearTimeout(deadline);
+      listen(trigger, false);
+      for (const panel of lease.marked) {
+        listen(panel, false);
+        panel.removeAttribute(nativeQuietAttr);
+      }
+      if (quietLease === lease) quietLease = null;
+    }
+    quietLease = lease;
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    const opts = { attributes: true, attributeFilter: ['aria-expanded', 'aria-controls', 'aria-hidden',
+      'aria-labelledby', 'data-state', 'hidden', 'class', 'style'] };
+    for (const el of new Set([ring, trigger, ...panels])) observer.observe(el, opts);
+    return closing => {
+      if (closing && lease.marked.size && quietLease === lease && !runtime.destroyed && isUsageStatsEnabled()) {
+        lease.closing = true;
+        listen(trigger, true); // outlive the request's listener during the native exit
+        // Fail open if the host retains the portal indefinitely.
+        deadline = runtime.setTimeout(dispose, 240);
+      } else dispose();
+    };
+  }
+
+  function syncNativeContext(ui) {
+    syncQuietPanels();
+    if (!nativeContextEnabled()) {
+      teardownNativeContext();
+      return;
+    }
+    const hostRings = nativeContextRings();
+    const rings = hostRings.filter(isVisibleNativeElement);
+    const panels = hostRings.length && runtime.cfg.compactEnhance !== false
+      ? Array.from(document.querySelectorAll(nativePanelSelector)) : [];
+    watchNativeAttributes([...new Set([...hostRings, ...hostRings.map(runtime.nativeRingTrigger), ...panels])]);
+    for (const ring of markedRings) if (!rings.includes(ring)) clearNativeRing(ring);
+    for (const ring of rings) {
+      const used = nativeUsedPercent(runtime.nativeRingTrigger(ring)) ?? nativeUsedPercent(ring);
+      if (used === null) {
+        if (markedRings.has(ring)) clearNativeRing(ring);
+        continue;
+      }
+      const pct = used + '%';
+      const level = used >= 90 ? 'danger' : used >= 70 ? 'warn' : 'ok';
+      if (ring.getAttribute(nativePctAttr) !== pct) ring.setAttribute(nativePctAttr, pct);
+      if (ring.getAttribute(nativeLevelAttr) !== level) ring.setAttribute(nativeLevelAttr, level);
+      markedRings.add(ring);
+    }
+
+    // The existing host mutation sync sees newly mounted panels, including portals.
+    for (const panel of panelActions.keys()) if (!panels.includes(panel)) clearNativeAction(panel);
+    for (const panel of panels) {
+      const owner = quietLease?.marked.has(panel) ? null : nativePanelOwner(panel, hostRings);
+      const prev = panelActions.get(panel);
+      if (prev && (prev.owner !== owner || prev.button.parentElement !== panel)) clearNativeAction(panel);
+      if (!owner) continue;
+      if (!panelActions.has(panel)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'ag-cs-native-compact';
+        button.textContent = '/compact';
+        button.addEventListener('click', ev => {
+          ev.stopPropagation();
+          if (runtime.destroyed || button.parentElement !== panel || !nativeContextEnabled() ||
+              runtime.cfg.compactEnhance === false || quietLease?.marked.has(panel) || nativePanelOwner(panel, nativeContextRings()) !== owner) return;
+          const card = owner.closest('.surface-composer-card');
+          if (card) runtime.fillCompactCommand(card);
+        });
+        panel.appendChild(button);
+        panelActions.set(panel, { button, owner });
+      }
+      const { button } = panelActions.get(panel);
+      const title = ui.compactBtnTitle || 'Fill /compact into composer';
+      if (button.getAttribute('title') !== title) button.setAttribute('title', title);
+    }
+  }
+
+  function syncComposers(home = findHomeRoot()) {
     if (runtime.cfg.compactEnhance === false && runtime.compactGuideHintsMounted) teardownCompactGuideHints();
     const cards = Array.from(document.querySelectorAll('[data-testid="agent-input-box"] .surface-composer-card'));
     const lang = getLang();
     const ui = uiText(lang);
+    syncNativeContext(ui);
 
-    // Pick primary card (home card or main conversation card, skipping subagent side panel if main exists)
-    let primaryCard = null;
-    for (const c of cards) {
-      if (!c.closest('[data-testid="subagent-tab-conversation"]')) {
-        primaryCard = c;
-        break;
-      }
-    }
-    if (!primaryCard && cards.length > 0) primaryCard = cards[0];
+    const primaryCard = pickPrimaryComposer(cards, home);
 
+    currentPrimaryCard = primaryCard;
     let activeInfoForCrab = null;
+    let cascadeIdForCrab = '';
 
     for (const card of cards) {
       const inputBox = card.closest('[data-testid="agent-input-box"]');
@@ -76,7 +299,7 @@
             p.setAttribute('data-ag-cs-placeholder', text);
           }
         } else {
-          p.removeAttribute('data-ag-cs-placeholder');
+          removeAttrIfPresent(p, 'data-ag-cs-placeholder');
         }
       }
 
@@ -194,13 +417,15 @@
       }
 
       // 3. Inline stats, remaining-usage ring, turn badges & surround HUD (both new conversations & active chats)
-      const footer = card.querySelector('.agy-composer-footer');
+      const isHomeCard = isHomeComposer(card, home);
+      const footer = card.querySelector('.agy-composer-footer') ||
+        (isHomeCard ? card.querySelector('[data-testid="input-box-bottom-toolbar"]') : null);
       syncPeriodicTrigger(card, footer, modelBtn);
       syncOrchestratorSwitch(card, footer, modelBtn);
-      const isHomeCard = Boolean(card.closest('.agy-home') && !card.closest('[data-testid="conversation-view"]'));
       const cascadeId = isHomeCard ? '' : resolveCascadeId(inputBox);
       const inConvo = Boolean(cascadeId || card.closest('[data-testid="conversation-view"]'));
       if (card === primaryCard) {
+        cascadeIdForCrab = cascadeId || '';
         const paneKey = inConvo ? cascadeId || (typeof location !== 'undefined' ? location.pathname : 'convo') : '';
         syncPinRightPane(paneKey);
       }
@@ -214,7 +439,7 @@
           footer.removeAttribute('data-ag-cs-has-hud-widgets');
         }
         const composerShell = card.closest?.('#antigravity\\.agentSidePanelInputBox') || card.parentElement;
-        if (composerShell) composerShell.removeAttribute('data-ag-cs-rim');
+        if (composerShell) removeAttrIfPresent(composerShell, 'data-ag-cs-rim');
         if (hudSuppressed) {
           if (card === primaryCard) clearTurnBadges();
           if (runtime.openPopover) closeContextPopover();
@@ -222,8 +447,8 @@
           if (card === primaryCard) activeInfoForCrab = cachedForCrab;
           if (runtime.cfg.mascot === 'crab' && inConvo && cascadeId && card === primaryCard) {
             fetchActiveConvo(cascadeId, false, card).then((fresh) => {
-              if (!runtime.destroyed && fresh && fresh !== cachedForCrab && isCardStillInCascade(card, cascadeId)) {
-                syncCrab(primaryCard, fresh);
+              if (!runtime.destroyed && card === currentPrimaryCard && fresh && fresh !== cachedForCrab && isCardStillInCascade(card, cascadeId)) {
+                syncCrab(card, fresh, cascadeId);
               }
             });
           }
@@ -244,8 +469,8 @@
           if (runtime.destroyed || !fresh || !isCardStillInCascade(card, cascadeId)) return;
           if (fresh !== cached) {
             commitComposerHud(card, footer, fresh, { isPrimary, turnBadgeData: fresh });
-            if (isPrimary) {
-              syncCrab(primaryCard, fresh);
+            if (isPrimary && card === currentPrimaryCard) {
+              syncCrab(card, fresh, cascadeId);
             }
           }
           if (
@@ -264,7 +489,7 @@
     }
 
     cleanupUsageMonitorFooterSplit();
-    syncCrab(primaryCard, activeInfoForCrab);
+    syncCrab(primaryCard, activeInfoForCrab, cascadeIdForCrab);
     syncSmoothCaret(false);
   }
 
@@ -323,13 +548,13 @@
       const speedEl = statsBtn.querySelector('.ag-cs-stat-speed');
       const totalEl = statsBtn.querySelector('.ag-cs-stat-total');
       const cacheEl = statsBtn.querySelector('.ag-cs-stat-cache');
-      if (turnsEl) turnsEl.textContent = turnsTxt;
+      if (turnsEl && turnsEl.textContent !== turnsTxt) turnsEl.textContent = turnsTxt;
       if (speedEl) {
-        speedEl.textContent = speedTxt;
+        if (speedEl.textContent !== speedTxt) speedEl.textContent = speedTxt;
         speedEl.style.display = speedTxt ? '' : 'none';
       }
-      if (totalEl) totalEl.textContent = totalTxt;
-      if (cacheEl) cacheEl.textContent = cacheTxt;
+      if (totalEl && totalEl.textContent !== totalTxt) totalEl.textContent = totalTxt;
+      if (cacheEl && cacheEl.textContent !== cacheTxt) cacheEl.textContent = cacheTxt;
     }
 
     if (resolveEffectiveRingMode(runtime.cfg.ringMode) === 'off') {
@@ -361,8 +586,9 @@
           ? 'danger'
           : 'warn'
         : '';
+    const ringStyle = runtime.cfg?.quotaRingStyle === 'apple' ? 'apple' : 'claude';
     const graphicKey = dual
-      ? `${dual.outer.pct}|${dual.outer.color}|${dual.inner.pct}|${dual.inner.color}|${pctRound}`
+      ? `${dual.outer.pct}|${dual.outer.color}|${dual.inner.pct}|${dual.inner.color}|${pctRound}|${ringStyle}`
       : `${pct}|${strokeColor}`;
     const ringKey = `${ring.mode}|${ringDisplay}|${lowCtxRingAttr}|${graphicKey}|${ringTitle}`;
 
@@ -380,11 +606,11 @@
     }
     if (ringBtn.getAttribute('data-ag-cs-ring-key') !== ringKey) {
       ringBtn.setAttribute('data-ag-cs-ring-key', ringKey);
-      ringBtn.setAttribute('data-ring-mode', ring.mode);
-      ringBtn.setAttribute('data-ring-display', ringDisplay);
-      if (lowCtxRingAttr) ringBtn.setAttribute('data-ctx-low', lowCtxRingAttr);
-      else ringBtn.removeAttribute('data-ctx-low');
-      ringBtn.setAttribute('title', ringTitle);
+      setAttrIfChanged(ringBtn, 'data-ring-mode', ring.mode);
+      setAttrIfChanged(ringBtn, 'data-ring-display', ringDisplay);
+      if (lowCtxRingAttr) setAttrIfChanged(ringBtn, 'data-ctx-low', lowCtxRingAttr);
+      else removeAttrIfPresent(ringBtn, 'data-ctx-low');
+      setAttrIfChanged(ringBtn, 'title', ringTitle);
       if (ringBtn._agCsGraphicKey !== graphicKey) {
         const updateSingle = !dual && ringBtn._agCsGraphicKey && !ringBtn.hasAttribute('data-ring-dual');
         ringBtn._agCsGraphicKey = graphicKey;
@@ -397,8 +623,8 @@
           fill.setAttribute('stroke-dasharray', ringDasharray(5.5, pct));
           label.textContent = `${pctRound}%`;
         } else {
-          if (dual) ringBtn.setAttribute('data-ring-dual', '1');
-          else ringBtn.removeAttribute('data-ring-dual');
+          if (dual) setAttrIfChanged(ringBtn, 'data-ring-dual', '1');
+          else removeAttrIfPresent(ringBtn, 'data-ring-dual');
           ringBtn.innerHTML = `${dual ? dualRingSvg(dual, 'pct') : singleRingSvg(pct, strokeColor)}<span>${pctRound}%</span>`;
         }
       }
@@ -409,6 +635,6 @@
   }
 
   return {
-    isCardStillInCascade, syncComposers,
+    isCardStillInCascade, syncComposers, teardownNativeContext, beginQuietNativePanel, syncQuietPanels, clearQuietNativePanel,
   };
 });

@@ -2,25 +2,28 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
+  <meta name="color-scheme" content="dark light" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Claude Studio — Restart Required</title>
   <style>
     :root {
-      --bg: #FAF9F5;
-      --surface: #F4F2EA;
-      --border: rgba(20, 20, 19, 0.12);
-      --text: #1A1918;
-      --muted: #6B675E;
-      --accent: #D97757;
+      color-scheme: dark;
+      --bg: #1A1918;
+      --surface: #232220;
+      --border: rgba(250, 249, 245, 0.12);
+      --text: #ECEAE3;
+      --muted: #A39E93;
+      --accent: #E0876A;
     }
-    @media (prefers-color-scheme: dark) {
+    @media (prefers-color-scheme: light) {
       :root {
-        --bg: #1A1918;
-        --surface: #232220;
-        --border: rgba(250, 249, 245, 0.12);
-        --text: #ECEAE3;
-        --muted: #A39E93;
-        --accent: #E0876A;
+        color-scheme: light;
+        --bg: #FAF9F5;
+        --surface: #F4F2EA;
+        --border: rgba(20, 20, 19, 0.12);
+        --text: #1A1918;
+        --muted: #6B675E;
+        --accent: #D97757;
       }
     }
     * { box-sizing: border-box; }

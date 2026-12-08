@@ -2858,6 +2858,7 @@
   }
 
   return {
+    findMessageListContainer,
     quotaRetryEntries, cleanupAllQuotaSlimBanners, onDocQuotaCompositionStart,
     onDocQuotaCompositionEnd, isQuotaEntryActive, disarmQuotaRetryEntry,
     checkQuotaRetryConversationSwitches, cancelQuotaRetryForComposer, syncQuotaAutoRetry,

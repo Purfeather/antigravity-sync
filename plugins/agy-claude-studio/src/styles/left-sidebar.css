@@ -1,0 +1,71 @@
+/* Tags are present only while the corresponding feature recognizes its native host. */
+html[data-ag-cs-style] [data-ag-cs-tree-row="1"] {
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+html[data-ag-cs-style] button[data-testid="project-header"][data-ag-cs-project-active="1"] {
+  box-shadow: inset 2px 0 var(--ag-cs-accent, currentColor);
+  color: var(--ag-cs-accent, currentColor) !important;
+}
+html[data-ag-cs-style] [data-ag-cs-empty-placeholder="hidden"] {
+  display: none !important;
+}
+html[data-ag-cs-style] .ag-cs-sidebar-extensions {
+  padding: 4px 6px;
+  color: var(--sidebar-foreground, inherit);
+}
+.ag-cs-sidebar-extensions button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 8px;
+  gap: 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+.ag-cs-sidebar-extensions button:hover,
+.ag-cs-sidebar-extensions .ag-cs-ext-item[aria-current="page"] {
+  background: var(--ag-cs-hover-wash, color-mix(in srgb, currentColor 8%, transparent));
+}
+.ag-cs-sidebar-extensions button:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: -1px;
+}
+.ag-cs-sidebar-extensions .ag-cs-ext-toggle {
+  color: var(--muted-foreground, inherit);
+  font-size: 12px;
+  font-weight: 550;
+}
+.ag-cs-sidebar-extensions .ag-cs-ext-chevron {
+  width: 6px;
+  height: 6px;
+  border-inline-end: 1px solid;
+  border-block-end: 1px solid;
+  transform: rotate(-45deg);
+}
+.ag-cs-sidebar-extensions [aria-expanded="true"] .ag-cs-ext-chevron {
+  transform: translateY(-1px) rotate(45deg);
+}
+.ag-cs-sidebar-extensions .ag-cs-ext-count {
+  margin-inline-start: auto;
+  border-radius: 8px;
+  padding: 0 5px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.ag-cs-sidebar-extensions .ag-cs-ext-item {
+  display: block;
+  overflow: hidden;
+  padding-inline-start: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ag-cs-sidebar-extensions .ag-cs-ext-list[hidden] {
+  display: none;
+}

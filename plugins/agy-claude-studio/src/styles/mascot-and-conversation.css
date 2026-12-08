@@ -226,3 +226,20 @@ html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="planner-re
   text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent);
   text-underline-offset: 2px;
 }
+
+/* Compact conversation: use ordinary positive gaps and margins in native
+   message flow. Do not change list items, counters, code blocks or positioning. */
+html[data-ag-cs-style][data-ag-cs-compact-chat="1"] [data-testid="conversation-view"] [data-step-rows="true"] {
+  row-gap: 0.45rem;
+}
+html[data-ag-cs-style][data-ag-cs-compact-chat="1"] [data-testid="conversation-view"] [data-testid="user-input-step"] {
+  margin-block: 0.2rem;
+  padding-block: 0.15rem;
+}
+html[data-ag-cs-style][data-ag-cs-compact-chat="1"] [data-testid="conversation-view"] [data-testid="agent-response"] .select-text.md-divider-spacing {
+  row-gap: 0.3rem;
+}
+html[data-ag-cs-style][data-ag-cs-compact-chat="1"] [data-testid="conversation-view"] [data-testid="planner-response-text"] > p,
+html[data-ag-cs-style][data-ag-cs-compact-chat="1"] [data-testid="conversation-view"] [data-testid="agent-response"] .select-text.md-divider-spacing > p {
+  margin-block: 0.25em;
+}

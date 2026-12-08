@@ -308,6 +308,52 @@
     });
   }
 
+  // Read only explicit segment slots, never React children or a conversation-wide steps prop.
+  function getSegmentSteps(props) {
+    if (Array.isArray(props?.segments)) {
+      const lists = props.segments.filter(segment => Array.isArray(segment?.steps));
+      if (lists.length) return lists.flatMap(segment => segment.steps);
+    }
+    if (Array.isArray(props?.segment?.steps)) return props.segment.steps;
+    return Array.isArray(props?.segments) && !props.segments.length ? [] : null;
+  }
+
+  // Count actions, not unique files. Several reads of one file are several lookups.
+  function summarizeToolGroupSteps(steps) {
+    const counts = { lookups: 0, commands: 0, edits: 0, other: 0 };
+    if (!Array.isArray(steps)) return counts;
+    for (const step of steps) {
+      if (typeof step?.step?.case !== 'string' || step.step.case === 'contextSummary' || !isVisibleToolStep(step)) continue;
+      const kind = classifyStepAction({ step });
+      if (kind === 'file' || kind === 'search' || kind === 'skill') counts.lookups++;
+      else if (kind === 'terminal') counts.commands++;
+      else if (kind === 'edit') counts.edits++;
+      else counts.other++;
+    }
+    return counts;
+  }
+
+  const GROUP_LABELS = {
+    'zh-CN': ['次查阅', '条命令', '次编辑', '项其他操作'],
+    'zh-TW': ['次查閱', '道指令', '次編輯', '項其他操作'],
+    yue: ['次查閱', '條指令', '次修改', '項其他操作'],
+    en: ['lookup', 'command', 'edit', 'other action'],
+    ja: ['参照', 'コマンド', '編集', 'その他'],
+  };
+
+  function formatToolGroupSummary(counts, lang) {
+    const locale = resolveLang(lang);
+    const labels = GROUP_LABELS[locale];
+    const parts = [];
+    for (const [i, key] of ['lookups', 'commands', 'edits', 'other'].entries()) {
+      const n = counts?.[key];
+      if (!Number.isSafeInteger(n) || n <= 0) continue;
+      if (locale === 'ja') parts.push(`${labels[i]} ${n}件`);
+      else parts.push(`${n} ${labels[i]}${locale === 'en' && n > 1 ? 's' : ''}`);
+    }
+    return parts.length ? `· ${parts.join(' · ')}` : '';
+  }
+
   function summarizeWorkedForSteps(steps) {
     const counts = { progress: 0, tools: 0, thoughts: 0 };
     if (!Array.isArray(steps) || steps.length === 0) return counts;
@@ -433,6 +479,9 @@
     classifyToolGroupText,
     isHiddenMetaStep,
     isVisibleToolStep,
+    getSegmentSteps,
+    summarizeToolGroupSteps,
+    formatToolGroupSummary,
     summarizeWorkedForSteps,
     formatWorkedForSummary,
     computeSegmentSignature,

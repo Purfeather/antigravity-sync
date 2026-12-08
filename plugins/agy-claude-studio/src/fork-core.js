@@ -279,6 +279,10 @@
     return false;
   }
 
+  // The DOM's __reactFiber$ pointer may be an alternate from a previous render.
+  // Read props only below this row's actual view; walk further only to identify
+  // the committed root. Never try siblings, child trees, context services or RPC.
+  // Live Antigravity HostRoot sits ~276 Fibers above a user-input-step row.
   function readCascadeIdFromObject(obj) {
     if (!obj || typeof obj !== 'object') return '';
     const candidates = [

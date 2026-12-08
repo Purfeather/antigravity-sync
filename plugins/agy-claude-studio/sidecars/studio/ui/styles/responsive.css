@@ -1,4 +1,8 @@
     /* Responsive layout rules for narrow & stretched sidecar widths */
+    /* A native pane has no Dock bridge. Yield the title before wrapping its badge. */
+    @container studio-activity (max-width: 239px) {
+      .cd-live-left { flex-basis: 6em; }
+    }
     @media (max-width: 440px) {
       #panel-settings .row:has(> select) {
         flex-direction: column;
@@ -22,7 +26,7 @@
       .studio-shell {
         padding: 12px 12px 24px;
       }
-      .settings-split {
+      #panel-settings .settings-split {
         margin-left: -8px;
       }
       .row:has(> select) {
@@ -43,12 +47,12 @@
       }
     }
     @media (max-width: 320px) {
-      .settings-rail {
+      #panel-settings .settings-rail {
         width: 43px;
         flex: 0 0 43px;
         padding-right: 4px;
       }
-      .settings-stage {
+      #panel-settings .settings-stage {
         padding-left: 9px;
       }
     }
@@ -59,9 +63,11 @@
     }
 
     /* Compact Sidebar mode (shared with sidebarCompact setting) */
+    :root[data-sidebar-compact] { --studio-comfort-gutter: 14px; }
     :root[data-sidebar-compact] .studio-shell {
-      padding: 10px 14px 16px;
+      padding: 10px var(--studio-comfort-gutter) 16px;
     }
+    :root[data-sidebar-compact] #panel-settings .settings-split,
     :root[data-sidebar-compact] .settings-split {
       margin-left: -10px;
     }
@@ -74,6 +80,14 @@
     }
     :root[data-sidebar-compact] #panel-settings .section-title {
       font-size: 14px;
+    }
+    :root[data-sidebar-compact] .setting-cluster {
+      margin: 6px -3px;
+      padding: 1px 8px 5px;
+    }
+    :root[data-sidebar-compact] button.cluster-summary-btn {
+      min-height: 25px;
+      padding: 3px 7px;
     }
     :root[data-sidebar-compact] .header-card {
       padding: 0;
@@ -167,3 +181,28 @@
       min-height: 27px;
       border-radius: 8px;
     }
+
+    /* Intrinsic, single-line chrome in CSS pixels; never size from the real panel.
+       Exclude viewport/container fallback styles so resizing cannot feed back. */
+    .dock-width-skeleton {
+      position: fixed;
+      top: 0;
+      left: 0;
+      visibility: hidden;
+      pointer-events: none;
+      width: max-content;
+      height: 0;
+      overflow: hidden;
+      scrollbar-width: thin;
+      overflow-y: scroll;
+      padding-inline: var(--studio-comfort-gutter);
+      white-space: nowrap;
+      contain: layout style paint;
+    }
+    .dock-width-skeleton :is(.header-top, .header-right, .cd-live-top, .cd-live-right) { flex-wrap: nowrap; }
+    .dock-width-skeleton .brand { min-width: var(--studio-brand-slot); }
+    .dock-width-skeleton .cd-live-left { min-width: var(--studio-activity-title-slot); }
+    .dock-width-skeleton .tab-bar { grid-template-columns: repeat(3, 1fr); }
+    .dock-width-skeleton button.tab-btn { width: auto; }
+    .dock-width-skeleton .row:has(> select) { flex-direction: row; gap: 14px; }
+    .dock-width-skeleton .row > select { width: var(--studio-select-min); }

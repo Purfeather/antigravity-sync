@@ -78,16 +78,18 @@ function publicNotifyConfig(config) {
   return { config: { ...config, channels }, savedFields, configured: notifyCore.isChannelConfigured(config) };
 }
 
-// Changing the destination invalidates the credential associated with the old one.
+// A different server may not reuse private credentials OR recipient identifiers.
 function prepareNotifyUpdate(input, base) {
   const config = notifyCore.sanitizeNotifyConfig(input, base);
-  for (const [channel, dest, secret] of [
-    ['bark', 'serverUrl', 'deviceKey'], ['ntfy', 'serverUrl', 'token'],
-    ['telegram', 'apiBase', 'botToken'], ['webhook', 'webhookUrl', 'authHeader'],
+  for (const [channel, dest] of [
+    ['bark', 'serverUrl'], ['ntfy', 'serverUrl'],
+    ['telegram', 'apiBase'], ['webhook', 'webhookUrl'],
   ]) {
-    if (config.channels[channel][dest] !== base.channels[channel][dest] &&
-        !Object.hasOwn(input?.channels?.[channel] || {}, secret)) {
-      config.channels[channel][secret] = '';
+    if (config.channels[channel][dest] === base.channels[channel][dest]) continue;
+    for (const field of PRIVATE_NOTIFY_FIELDS[channel]) {
+      if (field !== dest && !Object.hasOwn(input?.channels?.[channel] || {}, field)) {
+        config.channels[channel][field] = '';
+      }
     }
   }
   return config;
@@ -172,7 +174,7 @@ async function testNotifyApi(
 }
 
 function getAiTranslateConfigApi({ dataDir = resolveAiTranslateDir(), env = process.env } = {}) {
-  const config = aiTranslateCore.readAiTranslateConfig(dataDir);
+  const config = aiTranslateCore.readAiTranslateConfig(dataDir, { strict: true });
   return {
     ok: true,
     config: aiTranslateCore.toPublicAiTranslateConfig(config, env),
@@ -180,35 +182,57 @@ function getAiTranslateConfigApi({ dataDir = resolveAiTranslateDir(), env = proc
   };
 }
 
-function saveAiTranslateConfigApi(data, { dataDir = resolveAiTranslateDir(), env = process.env } = {}) {
-  const input = data && typeof data === 'object' && data.config ? data.config : data;
-  const existing = aiTranslateCore.readAiTranslateConfig(dataDir, { strict: true });
-  const patch = {};
-  if (input && typeof input === 'object') {
-    if (input.clearKey === true) {
-      patch.apiKey = '';
-    } else if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
-      patch.apiKey = input.apiKey.trim();
-    } else {
-      patch.apiKey = existing.apiKey;
-    }
-    if (typeof input.model === 'string' && input.model.trim()) patch.model = input.model.trim();
-    if (typeof input.fallbackModel === 'string') {
-      patch.fallbackModel = input.fallbackModel.trim();
-    }
-    if (typeof input.longTextModel === 'string' && input.longTextModel.trim()) {
-      patch.longTextModel = input.longTextModel.trim();
-    }
-    if (typeof input.customPrompt === 'string') {
-      patch.customPrompt = input.customPrompt;
-    }
+// Both save and the explicit connection test use exactly the same unsaved draft.
+function aiTranslatePatch(input, existing, { testDraft = false } = {}) {
+  if (!input || typeof input !== 'object') return {};
+  const provider = Object.hasOwn(input, 'provider') ? input.provider : existing.provider;
+  if (provider !== 'ai-studio' && provider !== 'openai-compatible') throw new Error('invalid_provider');
+  const isCustom = provider === 'openai-compatible';
+  const keyField = isCustom ? 'openaiApiKey' : 'apiKey';
+  // Clear only the selected provider's private credential, without switching providers
+  // or committing unrelated drafts.
+  if (input.clearKey === true && !testDraft) return { [keyField]: '' };
+  const patch = { provider };
+  // A blank password entry means unchanged; a different destination invalidates the saved key in core.
+  if (input.clearKey === true) patch[keyField] = '';
+  else if (typeof input[keyField] === 'string' && input[keyField].trim()) patch[keyField] = input[keyField];
+  const fields = isCustom
+    ? ['openaiBaseUrl', 'openaiModel', 'openaiReasoningEffort']
+    : ['model', 'fallbackModel', 'longTextModel'];
+  for (const field of [...fields, 'customPrompt']) {
+    if (Object.hasOwn(input, field)) patch[field] = input[field];
   }
-  const saved = aiTranslateCore.writeAiTranslateConfig(dataDir, patch, true);
+  return patch;
+}
+
+function aiConfigError(error) {
   return {
-    ok: true,
-    config: aiTranslateCore.toPublicAiTranslateConfig(saved.config, env),
-    models: aiTranslateCore.AI_TRANSLATE_MODELS,
+    ok: false,
+    error: [
+      'invalid_provider',
+      'invalid_openai_model',
+      'invalid_openai_endpoint',
+      'invalid_openai_reasoning_effort',
+    ].includes(error.message)
+      ? error.message
+      : 'invalid_translate_config',
   };
+}
+
+function saveAiTranslateConfigApi(data, { dataDir = resolveAiTranslateDir(), env = process.env } = {}) {
+  const input = data?.config || data;
+  try {
+    const existing = aiTranslateCore.readAiTranslateConfig(dataDir, { strict: true });
+    const next = aiTranslateCore.sanitizeAiTranslateConfig(aiTranslatePatch(input, existing), existing);
+    const saved = aiTranslateCore.writeAiTranslateConfig(dataDir, next, false);
+    return {
+      ok: true,
+      config: aiTranslateCore.toPublicAiTranslateConfig(saved.config, env),
+      models: aiTranslateCore.AI_TRANSLATE_MODELS,
+    };
+  } catch (error) {
+    return aiConfigError(error);
+  }
 }
 
 async function testAiTranslateApi(
@@ -223,23 +247,12 @@ async function testAiTranslateApi(
   const input = data && typeof data === 'object' && data.config ? data.config : data;
   const sampleOriginal =
     'Inspecting legacy companion assets confirms only the icon file is still required by the installer build script.';
-  const configOverride = {};
-  if (input && typeof input === 'object') {
-    if (input.clearKey === true) {
-      configOverride.apiKey = '';
-    } else if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
-      configOverride.apiKey = input.apiKey.trim();
-    }
-    if (typeof input.model === 'string' && input.model.trim()) configOverride.model = input.model.trim();
-    if (typeof input.fallbackModel === 'string') {
-      configOverride.fallbackModel = input.fallbackModel.trim();
-    }
-    if (typeof input.longTextModel === 'string' && input.longTextModel.trim()) {
-      configOverride.longTextModel = input.longTextModel.trim();
-    }
-    if (typeof input.customPrompt === 'string') {
-      configOverride.customPrompt = input.customPrompt;
-    }
+  let configOverride;
+  try {
+    const existing = aiTranslateCore.readAiTranslateConfig(dataDir, { strict: true });
+    configOverride = aiTranslatePatch(input, existing, { testDraft: true });
+  } catch (error) {
+    return aiConfigError(error);
   }
   const targetLang =
     typeof input?.targetLang === 'string' && input.targetLang.trim()
@@ -250,7 +263,8 @@ async function testAiTranslateApi(
     targetLang,
     scene: 'thought',
     pluginDataDir: dataDir,
-    configOverride: Object.keys(configOverride).length ? configOverride : undefined,
+    configOverride,
+    force: true, // test current reachability, never a previous sample from cache
     fetchImpl,
     env,
   });
@@ -266,6 +280,54 @@ async function testAiTranslateApi(
   };
 }
 
+async function listOpenAiModelsApi(
+  data,
+  {
+    dataDir = resolveAiTranslateDir(),
+    fetchImpl = typeof fetch === 'function' ? fetch : null,
+    env = process.env,
+  } = {}
+) {
+  void env;
+  const input = data && typeof data === 'object' && data.config && typeof data.config === 'object'
+    ? data.config
+    : (data && typeof data === 'object' ? data : {});
+  let existing;
+  try {
+    existing = aiTranslateCore.readAiTranslateConfig(dataDir, { strict: true });
+  } catch (error) {
+    return { ok: false, error: aiConfigError(error).error, models: [] };
+  }
+  const hasDraftUrl = Object.hasOwn(input, 'openaiBaseUrl') && input.openaiBaseUrl !== undefined;
+  const rawBaseUrl = hasDraftUrl ? input.openaiBaseUrl : existing.openaiBaseUrl;
+  let targetBaseUrl;
+  try {
+    targetBaseUrl = aiTranslateCore.normalizeOpenAiBaseUrl(rawBaseUrl);
+  } catch {
+    return { ok: false, error: 'invalid_openai_endpoint', models: [] };
+  }
+  if (!targetBaseUrl) {
+    return { ok: false, error: 'invalid_openai_endpoint', models: [] };
+  }
+  let apiKey = '';
+  if (input.clearKey === true) {
+    apiKey = '';
+  } else if (typeof input.openaiApiKey === 'string' && input.openaiApiKey.trim()) {
+    apiKey = input.openaiApiKey;
+  } else if (
+    existing.openaiBaseUrl &&
+    aiTranslateCore.openAiEndpoint(targetBaseUrl) === aiTranslateCore.openAiEndpoint(existing.openaiBaseUrl) &&
+    aiTranslateCore.openAiModelsEndpoint(targetBaseUrl) === aiTranslateCore.openAiModelsEndpoint(existing.openaiBaseUrl)
+  ) {
+    apiKey = existing.openaiApiKey;
+  }
+  return aiTranslateCore.fetchOpenAiModels({
+    baseUrl: targetBaseUrl,
+    apiKey,
+    fetchImpl,
+  });
+}
+
 export {
   getScriptsApi,
   upsertScriptApi,
@@ -277,4 +339,5 @@ export {
   getAiTranslateConfigApi,
   saveAiTranslateConfigApi,
   testAiTranslateApi,
+  listOpenAiModelsApi,
 };

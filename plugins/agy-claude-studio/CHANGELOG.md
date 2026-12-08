@@ -2,6 +2,100 @@
 
 All notable changes to **Claude Studio (`agy-claude-studio`)** and its upstream base **AGY Claude Style (`0DNANCY/agy-claude-style`)** are documented in this file.
 
+## [v2.5.1] - 2026-12-08
+
+> [中文](#v251-更新亮点) · [English](#whats-new-in-v251)
+
+### v2.5.1 更新亮点
+
+`v2.5.1` 是一个针对 Windows 一键安装器的紧急维护补丁：修复了安装程序将独立维护的上游插件 **AGY Claude Style**（`~/.gemini/config/plugins/agy-claude-style`）误判为 Claude Studio 旧版遗留并自动删除目录的问题。
+
+#### 问题修复
+
+- **修复 Windows 安装器误判并误删上游 `agy-claude-style` 插件目录**：安装程序不再将 `plugins/agy-claude-style` 识别为旧版遗留安装，也不会停止其进程或删除该插件目录（仅清理 Claude Studio 早期的 `%LOCALAPPDATA%` 独立守护遗留）；若检测到上游插件当前处于启用状态，界面仅给出温和提示，安装时仅在宿主配置中暂停其启用以避免界面样式注入冲突，完整保留原插件文件与个人数据；若原本已停用，安装界面直接显示环境整洁。
+
+---
+
+### What's New in v2.5.1
+
+`v2.5.1` is a targeted hotfix for the Windows one-click installer that stops it from misclassifying and deleting the independent upstream **AGY Claude Style** plugin (`~/.gemini/config/plugins/agy-claude-style`) as a legacy Claude Studio installation.
+
+#### Bug Fixes
+
+- **Stop Windows Installer from Treating Upstream `agy-claude-style` as Legacy**: The installer no longer lists `plugins/agy-claude-style` as a legacy install, no longer terminates its processes, and never deletes its plugin directory (legacy cleanup now targets only old standalone `%LOCALAPPDATA%` watchers). If the upstream plugin is currently enabled in host config, the installer shows an informational notice and only pauses it in host config to avoid duplicate UI injection conflicts while keeping all files and data intact; when already disabled, the environment banner cleanly reports no conflicts.
+
+**Full Changelog**: https://github.com/eosglyph/agy-claude-studio/compare/v2.5.0...v2.5.1
+
+---
+
+## [v2.5.0] - 2026-12-08
+
+> [中文](#v250-更新亮点) · [English](#whats-new-in-v250)
+
+### v2.5.0 更新亮点
+
+`v2.5.0` 是一次覆盖翻译、配额圆环、右键效率、控制室体验与后台稳定性的综合大版本更新：思考过程翻译新增自定义 OpenAI 兼容接口（含模型列表拉取与 6 档推理强度，[#15](https://github.com/eosglyph/agy-claude-studio/issues/15)），右键菜单扩展至图片、插件卡片与文件树并接入原生蓝色引用胶囊，控制室设置页完成层级与无框柔面改版，首页用量支持跨重启持久化与手动增量同步历史（[#31](https://github.com/eosglyph/agy-claude-studio/pull/31)），同时补齐原生上下文圆环增强与间接配额刷新（[#22](https://github.com/eosglyph/agy-claude-studio/issues/22), [#27](https://github.com/eosglyph/agy-claude-studio/issues/27)）、手机推送蜂群/子代理防打扰（[#7](https://github.com/eosglyph/agy-claude-studio/issues/7)）以及多项流畅度与稳定性修复。
+
+#### 新功能
+
+- **思考过程翻译支持 OpenAI 兼容接口（[#15](https://github.com/eosglyph/agy-claude-studio/issues/15)）**：除内置 Google 翻译与 Google AI Studio 外，现可接入自建或第三方 OpenAI 兼容 Chat Completions 接口（公网地址要求 HTTPS，兼容 Index-Translate 等服务）；支持拉取并搜索 `/models` 模型列表、6 档推理强度控制（接口返回 HTTP 400 时自动降级重试）及深度剥离推理思考标签，并在设置页补充宿主「详细」对话模式提示。
+- **右键菜单全家桶与原生引用胶囊**：右键菜单从聊天文件链接扩展至对话图片、已安装插件卡片（打开目录 / 复制路径 / 启停插件）与右侧文件树（支持「打开方式」探测本机编辑器与终端、支持编辑器行号定位、Windows 复制文件本体及一键引用）；引用优先生成 Antigravity 原生蓝色胶囊（不满足条件时自动回退文本引用），图片直接复用原有附件不重复上传，4 类入口默认开启并支持 2×2 独立开关。
+- **原生上下文圆环增强与顶栏配额倒计时（[#22](https://github.com/eosglyph/agy-claude-studio/issues/22), [#32](https://github.com/eosglyph/agy-claude-studio/pull/32)）**：在「互补双环」或「仅用原生」模式下，为 Antigravity 原生上下文环补齐常驻百分比、高占用红色告警及弹窗内一键 `/compact` 按钮；顶栏配额胶囊新增「显示剩余重置倒计时」切换选项（感谢 [@M47E1](https://github.com/M47E1) 贡献 [#32](https://github.com/eosglyph/agy-claude-studio/pull/32)）。
+- **首页用量跨重启持久化与手动增量「同步历史」（[#31](https://github.com/eosglyph/agy-claude-studio/pull/31)）**：首页用量统计升级为独立本地持久化缓存，重启客户端不再丢失历史汇总；新增可选手动「同步历史」按钮（支持暂停与断点保留），通过轻量元数据接口补全大型及已归档历史会话（部分仅含元数据的旧会话按近似日期归档），不再卡顿或触碰底层数据库（感谢 [@Illusion53](https://github.com/Illusion53) 贡献 [#31](https://github.com/eosglyph/agy-claude-studio/pull/31)）。
+- **手机推送自动识别并过滤蜂群与子代理（[#7](https://github.com/eosglyph/agy-claude-studio/issues/7)）**：新增默认开启的「仅推送主会话」防打扰选项，自动识别并静默 `/swarm` 工作节点、子代理与浏览器子会话的结束通知；当成功结束的会话缺少本轮起点时间时，自动回退估算轨迹跨度以配合最小耗时门槛过滤。
+- **紧凑轻聊排版、后台完成数提醒与左栏项目树导引**：新增可选的「紧凑对话」排版、「后台完成数」窗口标题未读提醒，以及左侧栏项目树 `1px` 导引线、当前对话所属项目联动高亮与「折叠空项目」开关，均支持独立关闭还原原生。
+- **翻译深度切换与 `/compact` 4 套场景化预设**：语言设置新增「保留技术术语 / 完整翻译」秒切开关，不重下词库即可按偏好保留开发术语；`/compact` 预设升级为 4 套差异化方案（精简保留、开发排障、断点续做、新增「阶段收口」），并防止压缩后误将历史附件当作新任务自动开工。
+
+#### 优化与调整
+
+- **控制室设置页层级与 Claude 桌面端视觉打磨**：重组设置组父子视觉层级与折叠摘要，收敛行间分割线与控件边框为更轻盈的柔面风格，将高频子选项收拢为单行条件芯片并去除冗余副标题（改为悬浮提示）；新增带二次确认的「恢复默认设置」，并移除低效的界面文字采集工具、将验证中的侧栏扩展锁定为实验室「侧栏 DEMO」。
+- **配额刷新合规化与双环视觉精修（[#27](https://github.com/eosglyph/agy-claude-studio/issues/27)）**：手动刷新配额改由宿主可用的原生上下文圆环间接触发官方接口（未启用原生指示器时给出引导提示），同时解除 Studio 上下文环模式下对原生环的强制隐藏；新增双环样式切换（默认 18px Claude 暖调精修双环 / 22px 青蓝双环），上下文弹窗顶部改为双行排版防止长模型名截断。
+- **消息流工具分组分类计数与常驻右栏动态最窄宽（[#14](https://github.com/eosglyph/agy-claude-studio/issues/14)）**：展开后的工具分组行新增各动作类别计数摘要并加固宿主选择器兼容；三栏常驻右栏改按当前机器字体、缩放与语种动态计算舒适最小宽度，兼顾标题可读性与窄窗让位。
+- **词库匹配提速、技能体验与安装包精简**：界面汉化引入正则分桶索引降低高频匹配开销；内置技能回复现附带一键打开控制室胶囊链接，更新日志抓取脚本进一步合并批量翻译请求；Windows 安装器外壳解除版本硬编码并移除废弃旧版组件，维护更轻便。
+
+#### 问题修复
+
+- **修复新对话 / 首页常驻右栏与多项功能退化（[#26](https://github.com/eosglyph/agy-claude-studio/issues/26)）**：修正切换到新对话或首页视图时独立三栏常驻右侧栏脱离接管、首页看板识别异常等问题，确保首页与对话页切换无缝衔接。
+- **修复右侧栏闪白抖动、运行状态卡滞与流式首字停滞**：消除切换会话时控制室首帧闪白与上下文区块反复清空重绘；当宿主会话列表接口超时时自动切换高速同源轨迹摘要并加入失败冷却，补齐新版左侧栏加载图标兜底与宿主活动信号即时唤醒，解决后台运行态误显「空闲」或长期卡在「等待首字」的问题。
+- **修复对话有序列表滚动晃动与 `/compact` 后上下文残留**：隔离助手回复 Markdown 列表渲染流并加入样式门禁，消除长文翻页时列表文本漂移重叠；修复 `/compact` 压缩后上下文弹窗仍残留压缩前占用明细以及「工具执行结果」混入非工具项的问题。
+- **修复双环配额回退、外部路径右键与长对话小螃蟹状态**：修正后台状态刷新将手动获取的 5h/7d 双窗口快照覆盖回单环的问题；恢复聊天链接对工作区外本地路径的右键打开/定位/复制支持并补齐安全校验；为长对话补充作用域化运行态兜底，修复小螃蟹偶尔提前休眠的问题（感谢 [@Illusion53](https://github.com/Illusion53) 贡献 [#30](https://github.com/eosglyph/agy-claude-studio/pull/30)）。
+- **修复 Sidecar 启动锁目录、代理回环白屏与长对话重复样式堆积**：优化控制室后台进程工作目录与 `NO_PROXY` 本地回环补全，减少代理环境异常与 Windows 升级锁文件问题，并对长对话重复注入的匿名样式去重以减轻内存与重绘负担。
+
+---
+
+### What's New in v2.5.0
+
+`v2.5.0` is a comprehensive update spanning thought translation, quota & context indicators, context-menu productivity, Studio UX polish, and runtime stability: OpenAI-compatible thought translation with model list fetching and 6-level reasoning effort ([#15](https://github.com/eosglyph/agy-claude-studio/issues/15)), an expanded context-menu suite with native quote pills, a redesigned flat Studio Settings hierarchy, persistent Home usage with opt-in history sync ([#31](https://github.com/eosglyph/agy-claude-studio/pull/31)), native context-ring enhancements and compliant quota refresh ([#22](https://github.com/eosglyph/agy-claude-studio/issues/22), [#27](https://github.com/eosglyph/agy-claude-studio/issues/27)), and swarm/subagent notification filtering ([#7](https://github.com/eosglyph/agy-claude-studio/issues/7)).
+
+#### New Features
+
+- **OpenAI-Compatible Thought Translation ([#15](https://github.com/eosglyph/agy-claude-studio/issues/15))**: Connect self-hosted or third-party OpenAI-compatible Chat Completions endpoints (HTTPS required for public hosts; compatible with Index-Translate and similar services) alongside Google Translate and Google AI Studio, featuring searchable `/models` discovery, 6-level reasoning effort selection (with automatic fallback retry on HTTP 400), nested reasoning-tag stripping, and an inline hint for Antigravity's Detailed conversation mode.
+- **Expanded Context Menus & Native Quote Pills**: Extended right-click actions beyond chat file links to chat images, installed plugin cards (open folder / copy path / enable-disable), and the right-hand file tree—supporting **Open with** (detecting local editors/terminals with line:column jumps on supported editors), Windows file-object copy, and quoting as Antigravity's native blue pills with automatic text fallback (reusing image URIs without re-uploading); all four menus default to enabled with 2×2 toggles.
+- **Native Context Ring Enhancements & Top Quota Reset Countdown ([#22](https://github.com/eosglyph/agy-claude-studio/issues/22), [#32](https://github.com/eosglyph/agy-claude-studio/pull/32))**: Adds persistent percentage display, red high-usage alerts, and a one-click `/compact` button inside Antigravity's native context popover in Dual Rings or Native-only mode; adds a reset-countdown label mode to the top quota pill (thanks to [@M47E1](https://github.com/M47E1) in [#32](https://github.com/eosglyph/agy-claude-studio/pull/32)).
+- **Persistent Home Usage & Opt-In History Sync ([#31](https://github.com/eosglyph/agy-claude-studio/pull/31))**: Migrated Home usage totals to a dedicated local cache that persists across restarts, and added an opt-in pauseable **Sync History** flow backed by lightweight metadata RPCs to cover large and archived conversations without touching host databases (metadata-only entries may use approximate date buckets; thanks to [@Illusion53](https://github.com/Illusion53) in [#31](https://github.com/eosglyph/agy-claude-studio/pull/31)).
+- **Swarm & Subagent Notification Filtering ([#7](https://github.com/eosglyph/agy-claude-studio/issues/7))**: Added a default-on **Main conversations only** filter to silence stop notifications from `/swarm` workers, subagents, and browser child sessions, plus fallback transcript-span duration estimation when turn-start timing is unavailable so minimum-duration filtering applies to successful stops with known durations.
+- **Compact Chat Layout, Unread Title Badge & Sidebar Project Tree Guides**: Added opt-in toggles for compact message spacing, background completion counts in the window title, and left-sidebar `1px` project tree guide lines, active-project highlighting, and empty-project collapsing—all individually toggleable.
+- **Translation Depth Toggle & 4 Differentiated `/compact` Presets**: Switch instantly between **Keep technical terms** and **Full translation** locally without re-downloading packs; upgraded `/compact` presets to 4 distinct modes (Clean, Dev Debug, Continue, and new **Milestone Handoff**) with safeguards preventing post-compaction auto-runs on re-attached historical images.
+
+#### Improvements
+
+- **Studio Settings Hierarchy & Borderless Claude Desktop Polish**: Reorganized Settings with clear parent-child clusters, collapsible summaries, single-line conditional chips, hover-only secondary hints, softer dividers/controls, and a two-step **Reset to defaults** confirmation; retired the unused UI string collector and locked the work-in-progress sidebar extensions preview as a Labs demo.
+- **Compliant Quota Refresh & Dual-Ring Visual Refinement ([#27](https://github.com/eosglyph/agy-claude-studio/issues/27))**: Manual quota refreshes now trigger Antigravity's native context indicator when available (with guidance when disabled); unlocked keeping the native ring visible in Studio context-ring mode, added an 18px warm Claude vs. 22px vivid dual-ring style choice, and wrapped long model names onto two lines in the context popover.
+- **Tool-Group Category Counts & Dynamic Dock Minimum Width ([#14](https://github.com/eosglyph/agy-claude-studio/issues/14))**: Expanded tool groups now display per-category step counts with resilient selector fallbacks; the persistent 3-column Studio dock dynamically measures its comfortable minimum width for the active font, scale, and locale while yielding cleanly in narrow windows.
+- **Faster Localization Indexing, Polished Skills & Slimmer Windows Shell**: Added bucketed regex indexing for low-overhead localization, added clickable `sidecar://` Studio links to built-in skills with batched changelog translation, and decoupled the Windows `.exe` installer shell from hardcoded release versions while removing legacy watcher code.
+
+#### Bug Fixes
+
+- **Fix Persistent Dock & Home/New Chat View Regressions ([#26](https://github.com/eosglyph/agy-claude-studio/issues/26))**: Resolved persistent 3-column Studio dock detachment and Home dashboard detection failures when switching to New Chat / Home views.
+- **Fix Studio First-Paint Flash, Live-Tasks Stalls & Streaming TTFT Lag**: Eliminated white first-paint flashes and inspector redraw churn on conversation switches; added fast trajectory-summary fallback with timeout cooldown, updated loading-spinner selectors, and wired instant host activity wakeups so running sessions no longer appear idle or get stuck on "Waiting for first token".
+- **Fix Ordered-List Scroll Jitter & Post-`/compact` Context Leftovers**: Isolated assistant Markdown list flow with automated CSS gates to prevent text drift/overlap while scrolling, cleared pre-checkpoint context metrics immediately after `/compact`, and filtered non-tool items out of **Tool Results**.
+- **Fix Dual-Ring Fallback Overwrites, External File Actions & Long-Chat Mascot State**: Prevented background status updates from reverting manual 5h/7d quota snapshots back to single-ring fallback; restored safe external local-path reveal/open/copy from chat links; and added scoped DOM running-signal fallback so Clawd stays active during long conversations (thanks to [@Illusion53](https://github.com/Illusion53) in [#30](https://github.com/eosglyph/agy-claude-studio/pull/30)).
+- **Fix Sidecar Directory Locking, Proxy Loopback White Screens & Duplicate Style Growth**: Hardened Sidecar working-directory setup and `NO_PROXY` loopback coverage to prevent Windows upgrade locks and proxy white screens, and deduplicated repeated anonymous stylesheets in long conversations.
+
+**Full Changelog**: https://github.com/eosglyph/agy-claude-studio/compare/v2.4.2...v2.5.0
+
+---
+
 ## [v2.4.2] - 2026-12-07
 
 > [中文](#v242-更新亮点) · [English](#whats-new-in-v242)

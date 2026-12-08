@@ -268,6 +268,51 @@ html[data-ag-cs-style][data-ag-cs-native-ctx-ring="hide"] .agy-composer-footer [
   display: none !important;
 }
 
+/* Only during Studio's synthetic refresh. The real, attributed host panel
+   stays mounted to start its own query; other panes and manual openings do not hide. */
+html[data-ag-cs-style] [data-testid="context-usage-panel"][data-ag-cs-native-quiet="1"] {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* The native button owns focus, popover opening and quota refresh. Its label
+   stays generated content, never a child of the React-managed indicator. */
+html[data-ag-cs-style][data-ag-cs-native-ctx-ring="show"] .agy-composer-footer [data-testid="context-usage-indicator"][data-ag-cs-native-ctx-pct] {
+  width: auto !important;
+  padding-inline: 4px !important;
+  white-space: nowrap;
+}
+html[data-ag-cs-style][data-ag-cs-native-ctx-ring="show"] .agy-composer-footer [data-testid="context-usage-indicator"][data-ag-cs-native-ctx-pct]::after {
+  content: attr(data-ag-cs-native-ctx-pct);
+  margin-inline-start: 3px;
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+html[data-ag-cs-style][data-ag-cs-native-ctx-ring="show"] .agy-composer-footer [data-testid="context-usage-indicator"][data-ag-cs-native-ctx-level="warn"] {
+  color: var(--ag-cs-quota-warn, #9a5b13) !important;
+}
+html[data-ag-cs-style][data-ag-cs-native-ctx-ring="show"] .agy-composer-footer [data-testid="context-usage-indicator"][data-ag-cs-native-ctx-level="danger"] {
+  color: var(--ag-cs-quota-danger, #b43c40) !important;
+}
+html[data-ag-cs-style][data-ag-cs-native-ctx-ring="show"] [data-testid="context-usage-panel"] > .ag-cs-native-compact {
+  display: block;
+  order: 99;
+  margin-block-start: 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--secondary-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+html[data-ag-cs-style][data-ag-cs-native-ctx-ring="show"] [data-testid="context-usage-panel"] > .ag-cs-native-compact:hover {
+  background: var(--ag-cs-hover-wash);
+  color: var(--foreground);
+}
+
 /* "+" Add context button: pinned inside Tier 1 left edge (Claude layout) */
 html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer > div:nth-child(1) > button[aria-haspopup="menu"] {
   position: absolute !important;
@@ -620,6 +665,10 @@ html[data-ag-cs-style][data-ag-cs-effort-slider="on"] [data-ag-cs-effort="extra"
   transform: rotate(-90deg);
 }
 .ag-cs-context-ring[data-ring-dual="1"] svg {
+  width: 18px;
+  height: 18px;
+}
+html[data-ag-cs-quota-ring-style="apple"] .ag-cs-context-ring[data-ring-dual="1"] svg {
   width: 22px;
   height: 22px;
 }

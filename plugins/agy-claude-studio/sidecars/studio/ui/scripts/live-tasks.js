@@ -247,7 +247,7 @@
 
       const formatActivity = (act, runState) => {
         if (runState === 'RUN_STATE_CANCELLING') return { tag: c.liveCancellingTag, cls: 'is-waiting' };
-        const kind = act?.kind && act.kind !== 'running' ? act.kind : 'waiting_ttft';
+        const kind = typeof act?.kind === 'string' ? act.kind : 'running';
         const isTradZh = lang === 'zh-TW' || lang === 'yue';
         const mapZh = {
           waiting_ttft: [isTradZh ? '等待首字' : '等待首字', 'is-thinking'],
@@ -301,7 +301,7 @@
           running: [c.liveRunningTag, ''],
         };
         const tbl = lang === 'en' ? mapEn : lang === 'ja' ? mapJa : mapZh;
-        const pair = tbl[kind] || tbl.running;
+        const pair = Object.hasOwn(tbl, kind) ? tbl[kind] : tbl.running;
         return { tag: pair[0], cls: pair[1] };
       };
 
@@ -377,18 +377,21 @@
           right.appendChild(subBtn);
         }
 
-        const elapText = isRun
+        const elapsed = isRun
           ? formatStepElapsed(item.activity?.startedAt) || (item.stepCount > 0 ? c.liveStepShort(item.stepCount) : '')
           : formatRelTimeShort(item.updateTime, lang);
+        const elapText = elapsed || item.timeLabel;
         if (elapText) {
           const elap = document.createElement('span');
           elap.className = 'cd-live-elapsed';
           elap.textContent = elapText;
+          elap.title = elapText;
+          if (subList.length) right.append(' ');
           right.appendChild(elap);
         }
 
-        top.appendChild(left);
-        top.appendChild(right);
+        // Keep copied/read-aloud labels separate too: a flex gap alone is not text.
+        top.append(left, ' ', right);
         wrap.appendChild(top);
 
         if (isRun) {
@@ -577,7 +580,7 @@
         row.type = 'button';
         row.className = 'cd-btw-row is-empty-entry';
         row.title = c.btwStartTip;
-        row.disabled = isConversationUnbound;
+        row.disabled = isConversationUnbound || !convoId;
 
         const left = document.createElement('span');
         left.className = 'cd-btw-row-left';
@@ -654,14 +657,26 @@
     }
 
     const readLiveTasks = createChatLoader('/api/live-tasks',
-      () => ({ conversationId: activeConversationId || '', unbound: isConversationUnbound }),
+      (opts) => ({
+        conversationId: activeConversationId || '',
+        unbound: isConversationUnbound,
+        ...(opts?.fresh ? { fresh: true } : {}),
+      }),
       (data) => {
         liveTasksState = data;
         renderLiveTasksCard();
       });
 
-    async function loadLiveTasks() {
-      await readLiveTasks();
+    async function loadLiveTasks(opts) {
+      await readLiveTasks(opts);
+      const hasRunning = Array.isArray(liveTasksState.running) && liveTasksState.running.length > 0;
+      if (hasRunning) {
+        pendingWakeConfirm = false;
+      } else if (typeof pendingWakeConfirm === 'boolean' && pendingWakeConfirm) {
+        pendingWakeConfirm = false;
+        scheduleChatPoll({ liveDelayMs: 800, liveFresh: true });
+        return;
+      }
       scheduleChatPoll();
     }
 

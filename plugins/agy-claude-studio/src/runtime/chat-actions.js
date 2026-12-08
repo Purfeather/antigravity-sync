@@ -7,177 +7,452 @@
     findHostReduxStore, SETTINGS_SEC_ID,
   } = runtime;
 
-  // ── Chat File Link Right-Click Context Menu ────────────────────────────
+  // Chat links, message images, installed plugin cards and the right-hand workspace tree.
   const FILE_MENU_CLS = 'ag-cs-file-menu';
   const FILE_TOAST_CLS = 'ag-cs-file-toast';
+  const MENU_FLAGS = { chat: 'fileLinkContextMenu', image: 'imageContextMenu', plugin: 'pluginCardContextMenu', tree: 'fileTreeContextMenu' };
+  const menuEpoch = { chat: 0, image: 0, plugin: 0, tree: 0 };
+  const pendingFileActions = new Map();
+  const downloadUrls = new Map();
+  let nextFileActionId = 0;
   let openFileMenu = null;
   let fileToastEl = null;
   let fileToastTimer = null;
-  const pendingFileActions = new Map();
-  let nextFileActionId = 0;
 
-  function clearFileLinkToast() {
-    if (fileToastTimer) {
-      clearTimeout(fileToastTimer);
-      fileToastTimer = null;
-    }
-    if (fileToastEl) {
-      try {
-        fileToastEl.remove();
-      } catch {}
-      fileToastEl = null;
-    }
+  function menuEnabled(source, config = runtime.cfg) {
+    return !runtime.destroyed && Boolean(MENU_FLAGS[source] && config[MENU_FLAGS[source]] !== false);
   }
 
-  function showFileLinkToast(message, isError = false) {
+  function clearFileLinkToast() {
+    if (fileToastTimer) clearTimeout(fileToastTimer);
+    fileToastTimer = null;
+    fileToastEl?.remove();
+    fileToastEl = null;
+  }
+
+  function showFileLinkToast(source, message, isError = false) {
+    if (!menuEnabled(source) || !message || !document.body) return;
     clearFileLinkToast();
-    if (!message || !document.body) return;
     const el = document.createElement('div');
     el.className = FILE_TOAST_CLS + (isError ? ' is-error' : '');
+    el.menuSource = source;
     el.setAttribute('data-ag-no-i18n', '1');
     el.setAttribute('role', 'status');
-    el.textContent = String(message);
+    el.textContent = message;
     document.body.appendChild(el);
     fileToastEl = el;
-    fileToastTimer = setTimeout(() => {
-      clearFileLinkToast();
-    }, 2000);
+    fileToastTimer = setTimeout(clearFileLinkToast, 2000);
   }
 
   function closeFileLinkMenu() {
-    if (openFileMenu) {
-      try {
-        openFileMenu.remove();
-      } catch {}
-      openFileMenu = null;
+    if (!openFileMenu) return;
+    openFileMenu.remove();
+    openFileMenu = null;
+    for (const [id, pending] of pendingFileActions) {
+      if (pending.mode !== 'list-tools') continue;
+      clearTimeout(pending.timer);
+      pendingFileActions.delete(id);
+    }
+  }
+
+  function releaseDownload(url) {
+    clearTimeout(downloadUrls.get(url));
+    downloadUrls.delete(url);
+    URL.revokeObjectURL(url);
+  }
+
+  function refreshFileMenus(previous, teardown = false) {
+    for (const source of Object.keys(MENU_FLAGS)) {
+      if (!teardown && (!menuEnabled(source, previous) || menuEnabled(source))) continue;
+      menuEpoch[source]++;
+      if (openFileMenu?.menuSource === source) closeFileLinkMenu();
+      if (fileToastEl?.menuSource === source) clearFileLinkToast();
+      for (const [id, pending] of pendingFileActions) {
+        if (pending.source !== source) continue;
+        clearTimeout(pending.timer);
+        pendingFileActions.delete(id);
+      }
+      if (source === 'image') for (const url of downloadUrls.keys()) releaseDownload(url);
     }
   }
 
   function decodeLocalFileUriForDisplay(rawUri) {
-    if (typeof rawUri !== 'string') return null;
-    const trimmed = rawUri.trim();
-    if (!/^file:\/\//i.test(trimmed)) return null;
-    const noFrag = trimmed.split('#')[0].split('?')[0];
-    let parsed;
-    try {
-      parsed = new URL(noFrag);
-    } catch {
-      return null;
-    }
-    if (parsed.protocol !== 'file:') return null;
-    const host = String(parsed.hostname || '').toLowerCase();
-    if (host && host !== 'localhost') return null;
-    let decoded = '';
-    try {
-      decoded = decodeURIComponent(parsed.pathname || '');
-    } catch {
-      return null;
-    }
-    if (!decoded || /[\x00-\x1f\x7f]/.test(decoded) || /^[\\/]{2}/.test(decoded)) return null;
+    if (typeof rawUri !== 'string' || rawUri.length > 4096 || /[\x00-\x1f\x7f"\\]/.test(rawUri)) return null;
+    // Inspect before URL normalization, which would silently erase dot segments.
+    const match = /^file:\/\/(\/[^?#]*)(?:#L?([1-9]\d{0,7})(?::C?[1-9]\d{0,7})?(?:-L?([1-9]\d{0,7})(?::C?[1-9]\d{0,7})?)?)?$/i.exec(rawUri);
+    if (!match || /%2f|%5c/i.test(match[1])) return null;
+    let decoded;
+    try { decoded = decodeURIComponent(match[1]); } catch { return null; }
+    if (decoded.includes('//') || /[\x00-\x1f\x7f"\\]/.test(decoded) || decoded.split('/').some(s => s === '.' || s === '..')) return null;
+    if (/^\/[A-Za-z]\|(?:\/|$)/.test(decoded)) return null;
     const isWinPath = /^\/[A-Za-z]:(?:\/|$)/.test(decoded);
+    if (isWinPath && (/[<>|?*:]/.test(decoded.slice(3)) || decoded.slice(3).split('/').some(part =>
+      /[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part)))) return null;
+    const start = match[2] ? Number.parseInt(match[2], 10) : null;
+    const end = match[3] ? Number.parseInt(match[3], 10) : start;
+    if (start !== null && (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start)) return null;
+    const cleanUri = 'file://' + decoded.split('/').map((seg, idx) => (isWinPath && idx === 1 ? seg : encodeURIComponent(seg))).join('/');
     const fullPath = isWinPath ? decoded.slice(1).replace(/\//g, '\\') : decoded;
     const sep = isWinPath ? '\\' : '/';
-    const cleanNoTrail = fullPath.length > 3 ? fullPath.replace(/[\\/]+$/, '') : fullPath;
-    const idx = cleanNoTrail.lastIndexOf(sep);
-    const baseName = idx >= 0 ? cleanNoTrail.slice(idx + 1) : cleanNoTrail;
-    const dirName = idx >= 0 ? cleanNoTrail.slice(0, idx) : '';
-    return { fullPath, baseName: baseName || fullPath, dirName, uri: trimmed };
+    const clean = fullPath.replace(/[\\/]+$/, '');
+    const idx = clean.lastIndexOf(sep);
+    return {
+      fullPath,
+      baseName: clean.slice(idx + 1) || fullPath,
+      dirName: idx < 0 ? '' : clean.slice(0, idx),
+      uri: rawUri,
+      cleanUri,
+      ...(start !== null ? { startLine: start, endLine: end } : {}),
+    };
   }
 
-  function extractHrefFromFiberNode(el) {
-    if (!el || typeof el !== 'object') return '';
-    let fiberKey = '';
-    try {
-      const keys = Object.keys(el);
-      for (let i = 0; i < keys.length; i += 1) {
-        if (keys[i].startsWith('__reactFiber')) {
-          fiberKey = keys[i];
-          break;
-        }
-      }
-    } catch {
-      return '';
-    }
-    if (!fiberKey) return '';
-    let f = el[fiberKey];
-    for (let depth = 0; depth < 8 && f; depth += 1, f = f.return) {
-      const mp = f.memoizedProps;
-      if (!mp || typeof mp !== 'object') continue;
-      if (typeof mp.href === 'string' && /^file:\/\//i.test(mp.href.trim())) {
-        return mp.href.trim();
-      }
-      const nodeHref = mp.node?.properties?.href;
-      if (typeof nodeHref === 'string' && /^file:\/\//i.test(nodeHref.trim())) {
-        return nodeHref.trim();
-      }
-    }
-    return '';
+  function localPathInfo(value) {
+    if (typeof value !== 'string' || value.length > 4096 || /[\x00-\x1f\x7f]/.test(value)) return null;
+    if (/^file:\/\//i.test(value)) return decodeLocalFileUriForDisplay(value);
+    const win = /^[A-Za-z]:[\\/]/.test(value);
+    if (!win && (!value.startsWith('/') || /\\/.test(value))) return null;
+    const path = win ? '/' + value.replace(/\\/g, '/') : value;
+    return decodeLocalFileUriForDisplay('file://' + path.split('/').map(encodeURIComponent).join('/'));
   }
 
-  function extractLocalFileLinkFromTarget(target) {
-    const el = target && target.nodeType === 1 ? target : target?.parentElement;
-    if (!el || typeof el.closest !== 'function') return null;
-    if (isOwnPluginNode(el) || !el.closest('[data-testid="conversation-view"]')) return null;
+  // Data properties only: do not invoke a host getter, traverse a component store,
+  // or borrow a parent row's metadata when a recycled/unknown row has none.
+  function ownData(obj, key) {
+    return obj && Object.getOwnPropertyDescriptor(obj, key)?.value;
+  }
 
-    // 1. Direct <a href="file://...">
-    const anchor = el.closest('a[href]');
-    if (anchor) {
-      const href = String(anchor.getAttribute('href') || '').trim();
-      if (/^file:\/\//i.test(href)) {
-        return decodeLocalFileUriForDisplay(href);
-      }
-    }
+  // Live Antigravity HostRoot sits ~276-350 Fibers above chat/tree nodes.
+  const FIBER_ROOT_CAP = 1024;
 
-    // 2. Antigravity file mention pill (<bdi class="context-scope-mention"> or inline quotable wrapper)
-    const mention = el.closest('bdi.context-scope-mention, [data-quotable-inline="true"], .context-scope-mention');
-    if (mention) {
-      const fiberHref = extractHrefFromFiberNode(mention) || extractHrefFromFiberNode(mention.parentElement);
-      if (fiberHref) {
-        return decodeLocalFileUriForDisplay(fiberHref);
-      }
-    }
-
-    // 3. Fallback: clickable inline file pill inside conversation view whose React fiber carries a file:// href
-    const conv = el.closest('[data-testid="conversation-view"]');
-    if (conv) {
-      let cur = el;
-      for (let depth = 0; depth < 3 && cur && cur !== conv; depth += 1, cur = cur.parentElement) {
-        const directHref = String(cur.getAttribute?.('data-href') || cur.getAttribute?.('href') || '').trim();
-        if (/^file:\/\//i.test(directHref)) {
-          return decodeLocalFileUriForDisplay(directHref);
+  function committedFiber(row) {
+    if (!row) return null;
+    const key = Object.keys(row).find(k => k.startsWith('__reactFiber$'));
+    const fiber = key && ownData(row, key);
+    if (!fiber) return null;
+    // A recycled or bailed-out host node can still point at an old Fiber whose
+    // .return chain shares the committed HostRoot. Verify parent.child linkage
+    // whenever child pointers exist so detached branches fail immediately.
+    const committed = (start, requireRoot) => {
+      if (ownData(start, 'stateNode') !== row) return false;
+      for (let f = start, d = 0; f && d < FIBER_ROOT_CAP; d++) {
+        if (ownData(f, 'tag') === 3) return ownData(ownData(f, 'stateNode'), 'current') === f;
+        const parent = ownData(f, 'return');
+        if (!parent) return !requireRoot;
+        const firstChild = ownData(parent, 'child');
+        if (firstChild !== undefined) {
+          let linked = false;
+          for (let s = firstChild, h = 0; s && h < 4096; s = ownData(s, 'sibling'), h++) {
+            if (s === f) { linked = true; break; }
+          }
+          if (!linked) return false;
         }
-        const fHref = extractHrefFromFiberNode(cur);
-        if (fHref) {
-          return decodeLocalFileUriForDisplay(fHref);
-        }
+        f = parent;
       }
+      return false;
+    };
+    const alt = ownData(fiber, 'alternate');
+    if (!alt) return committed(fiber, false) ? fiber : null;
+    const first = committed(fiber, true), second = committed(alt, true);
+    if (first === second) return null;
+    return second ? alt : fiber;
+  }
+
+  function rowFiberData(row, read, hostParent = null, maxSteps = 8) {
+    let fiber = committedFiber(row);
+    for (let i = 0; fiber && i < maxSteps; i++, fiber = ownData(fiber, 'return')) {
+      const host = ownData(fiber, 'stateNode');
+      if (i && (typeof ownData(fiber, 'type') === 'string' || host?.nodeType === 1) && !(hostParent && host === hostParent)) break;
+      const found = read(ownData(fiber, 'memoizedProps'));
+      if (found) return found;
     }
     return null;
   }
 
-  async function copyPathToClipboard(text) {
+  function chatFileInfo(el, view) {
+    if (!view) return null;
+    // Live mentions: <bdi.context-scope-mention><button data-uri="file:///...">.
+    const uriEl = el.closest('[data-uri]');
+    const fromUri = uriEl && decodeLocalFileUriForDisplay(uriEl.getAttribute('data-uri'));
+    if (fromUri) return fromUri;
+    const anchor = el.closest('a[href]');
+    if (anchor) return decodeLocalFileUriForDisplay(anchor.getAttribute('href'));
+    const pill = el.closest('bdi.context-scope-mention, [data-quotable-inline="true"], .context-scope-mention, [role="link"], [data-href], [data-uri]');
+    if (!pill) return null;
+    const fromProps = p => decodeLocalFileUriForDisplay(ownData(p, 'href') || ownData(p, 'data-uri') ||
+      ownData(ownData(ownData(p, 'node'), 'properties'), 'href'));
+    const parent = pill.parentElement;
+    const mentionWrap = pill.tagName === 'BUTTON' && parent?.tagName === 'BDI' && parent.classList.contains('context-scope-mention');
+    const wrapper = parent && parent !== view && parent.children.length === 1 && (parent.tagName === 'SPAN' || mentionWrap) ? parent : null;
+    const attr = pill.getAttribute('data-uri') || pill.getAttribute('data-href') || pill.querySelector?.('[data-uri]')?.getAttribute('data-uri');
+    return decodeLocalFileUriForDisplay(attr) || rowFiberData(pill, fromProps, wrapper) || rowFiberData(wrapper, fromProps);
+  }
+
+  // Live /customizations/installed: GJd(plugins) -> O3(key=path|name, name, action=<W3 .../>)
+  // -> div[data-testid="customization-card"]. Read committed own data props only.
+  function customizationPluginInfo(card) {
+    let fiber = committedFiber(card);
+    let o3 = null, o3Key = null, plugins = null;
+    for (let i = 0; fiber && i < 12 && !plugins; i++, fiber = ownData(fiber, 'return')) {
+      const p = ownData(fiber, 'memoizedProps');
+      if (!p || typeof p !== 'object') continue;
+      const list = ownData(p, 'plugins');
+      if (o3 && Array.isArray(list)) { plugins = list; break; }
+      const action = ownData(p, 'action');
+      const name = ownData(p, 'name');
+      if (typeof name !== 'string' || !action || typeof action !== 'object') continue;
+      if (!o3) o3 = p;
+      else if (name !== ownData(o3, 'name')) return null;
+      const key = ownData(fiber, 'key');
+      if (o3Key == null && typeof key === 'string' && key) o3Key = key;
+    }
+    if (!o3 || !plugins) return null;
+    const o3Name = ownData(o3, 'name');
+    const cardName = card.getAttribute('data-card-name');
+    if (cardName != null && cardName !== o3Name) return null;
+    let matches = o3Key ? plugins.filter(x => ownData(x, 'path') === o3Key || ownData(x, 'name') === o3Key) : [];
+    if (!matches.length) matches = plugins.filter(x => ownData(x, 'displayName') === o3Name || ownData(x, 'name') === o3Name);
+    if (matches.length !== 1) return null;
+    const x = matches[0];
+    const file = localPathInfo(ownData(x, 'path') || ownData(x, 'installPath'));
+    if (!file) return null;
+    const actionProps = ownData(ownData(o3, 'action'), 'props');
+    const isDisabled = Boolean(ownData(actionProps, 'pluginDisabled') ?? ownData(x, 'disabled'));
+    const onToggle = ownData(actionProps, 'onToggle');
+    const busy = Boolean(ownData(actionProps, 'disabled')) || Boolean(ownData(x, 'forceDisabled'));
+    return { ...file, source: 'plugin', target: card, enabled: !isDisabled, onToggle: typeof onToggle === 'function' && !busy ? onToggle : null };
+  }
+
+  function pluginInfo(el) {
+    const liveCard = el.closest('[data-testid="customization-card"]');
+    if (liveCard) {
+      return liveCard.closest('[data-testid="customizations-installed-plugins"], [data-testid="customizations-installed"]') ?
+        customizationPluginInfo(liveCard) : null;
+    }
+    const card = el.closest('[data-testid="installed-plugin-card"]');
+    const view = card?.closest('[data-testid="plugins-view"], main');
+    if (!view?.querySelector('nav[data-testid="plugins-tabs"]')) return null;
+    const plugin = rowFiberData(card, p => ownData(p, 'plugin'));
+    if (ownData(plugin, 'installed') !== true) return null;
+    const file = localPathInfo(ownData(plugin, 'installPath'));
+    const controls = card.querySelectorAll('button[data-testid="plugin-enabled"][role="switch"]');
+    if (!file || controls.length !== 1) return null;
+    const control = controls[0];
+    const state = control.getAttribute('aria-checked');
+    if (!['true', 'false'].includes(state) || control.disabled || control.getAttribute('aria-disabled') === 'true') return null;
+    return { ...file, source: 'plugin', target: card, control, enabled: state === 'true' };
+  }
+
+  function isLoopbackConversationRoute() {
+    if (typeof location !== 'object' || !location) return true;
+    const proto = String(location.protocol || '');
+    const host = String(location.hostname || '').toLowerCase();
+    const isLoopbackHttp = /^https?:$/i.test(proto) && (host === '127.0.0.1' || host === 'localhost' || host === '[::1]');
+    if (!isLoopbackHttp) return true;
+    return /^\/c\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(String(location.pathname || ''));
+  }
+
+  function treeInfo(el) {
+    if (!isLoopbackConversationRoute()) return null;
+    const row = el.closest('[role="treeitem"]');
+    const tree = row?.closest('[role="tree"]');
+    if (!tree?.closest('[data-aux-pane-open="true"]')) return null;
+    const file = rowFiberData(row, p => {
+      // Live Vbd memo row: entry { uri, fileType: 1 file | 2 directory }.
+      const entry = ownData(p, 'entry');
+      const fileType = ownData(entry, 'fileType');
+      if (entry && (fileType === 1 || fileType === 2)) {
+        const info = localPathInfo(ownData(entry, 'uri') || ownData(entry, 'path'));
+        return info && { ...info, isDirectory: fileType === 2 };
+      }
+      const node = ownData(p, 'node') || ownData(p, 'item');
+      const nodeType = ownData(node, 'type');
+      if (!['file', 'directory', 'folder'].includes(nodeType)) return null;
+      const info = localPathInfo(ownData(node, 'uri') || ownData(node, 'path'));
+      return info && { ...info, isDirectory: nodeType === 'directory' || nodeType === 'folder' };
+    });
+    return file && { ...file, source: 'tree', target: row };
+  }
+
+  const MEDIA_SCROLL_SEL = '[data-testid="user-message-media-scroll"]';
+  const MESSAGE_SEL = '[data-testid="agent-response"], [data-testid="user-message-bubble"], [data-testid="user-message-content"], ' + MEDIA_SCROLL_SEL;
+
+  // The live uploaded-media thumbnail is a preview <button> wrapping exactly one <img>.
+  function mediaThumbImage(btn) {
+    if (!btn?.closest(MEDIA_SCROLL_SEL)) return null;
+    const imgs = btn.querySelectorAll('img');
+    return imgs.length === 1 && imgs[0].getAttribute('data-testid') !== 'user-message-video-preview' ? imgs[0] : null;
+  }
+
+  function imageMediaFile(img) {
+    const mediaScroll = img.closest(MEDIA_SCROLL_SEL);
+    if (!mediaScroll) return null;
+    let fiber = committedFiber(img);
+    for (let i = 0; fiber && i < 12; i++, fiber = ownData(fiber, 'return')) {
+      const host = ownData(fiber, 'stateNode');
+      const isDomHost = Boolean(host && (typeof Element === 'function' ? host instanceof Element : ownData(host, 'nodeType') === 1));
+      if (i && isDomHost) {
+        const testId = host.getAttribute?.('data-testid');
+        if (host === mediaScroll || !nodeContains(host, img) ||
+            testId === 'user-message-media-scroll' || testId === 'agent-response' ||
+            testId === 'user-message-bubble' || testId === 'user-message-content' ||
+            testId === 'conversation-view') break;
+      }
+      const props = ownData(fiber, 'memoizedProps');
+      const mediaUri = ownData(ownData(props, 'mediaItem'), 'uri') || ownData(ownData(props, 'media'), 'uri');
+      const file = localPathInfo(mediaUri);
+      if (file) return file;
+    }
+    return null;
+  }
+
+  function imageInfo(img, view) {
+    if (!view || !img.closest(MESSAGE_SEL) || img.getAttribute('data-testid') === 'user-message-video-preview' ||
+        img.closest('.context-scope-mention, [data-uri], [role="toolbar"], [data-testid="cascade-system-message-toolbar"]')) return null;
+    const btn = img.closest('button, [role="button"]');
+    if (btn && mediaThumbImage(btn) !== img) return null;
+    const src = img.currentSrc || img.src;
+    if (typeof src !== 'string' || /\/symbols-icons\//i.test(src) || /\/symbols-icons\//i.test(img.getAttribute('src') || '') ||
+        !/^(?:https?:\/\/|file:\/\/|blob:|data:image\/(?:png|jpeg|webp|gif|avif);base64,)/i.test(src)) return null;
+    const file = /^file:/i.test(src) ? decodeLocalFileUriForDisplay(src) : imageMediaFile(img);
+    if (/^file:/i.test(src) && !file) return null;
+    // Never insert a data/blob URL, signed query string or credentials in a draft.
+    const alt = String(img.alt || '').slice(0, 160).replace(/[\x00-\x1f\x7f]/g, ' ').trim();
+    const baseName = file?.baseName || alt || uiText(getLang()).fileMenuImage || 'Image';
+    let reference;
+    let linkUrl = null;
+    if (file) reference = '@' + file.fullPath;
+    else if (/^https?:/i.test(src)) {
+      let url;
+      try { url = new URL(src); } catch { return null; }
+      const clean = url.origin + url.pathname;
+      if (clean.length <= 2048) {
+        reference = clean;
+        if (url.protocol === 'https:' && url.origin !== 'null') linkUrl = clean;
+      }
+    }
+    if (!reference) {
+      const ordinal = Array.from(view.querySelectorAll('img')).filter(el => el.closest(MESSAGE_SEL)).indexOf(img) + 1;
+      reference = '[' + (uiText(getLang()).fileMenuImage || 'Image') + (ordinal > 0 ? ' ' + ordinal : '') + (alt ? ': ' + alt : '') + ']';
+    }
+    return {
+      source: 'image',
+      target: img,
+      view,
+      src,
+      baseName,
+      reference,
+      ...(file ? { uri: file.uri, cleanUri: file.cleanUri, fullPath: file.fullPath, dirName: file.dirName } : {}),
+      ...(linkUrl ? { linkUrl } : {}),
+    };
+  }
+
+  function getContextInfo(el) {
+    if (!el?.closest || isOwnPluginNode(el) || el.closest('[contenteditable="true"], textarea, input, [data-testid="agent-input-box"], [hidden], [inert], [aria-hidden="true"]')) return null;
+    const view = el.closest('[data-testid="conversation-view"]');
+    if (view) {
+      if (el.tagName === 'IMG') {
+        const image = menuEnabled('image') ? imageInfo(el, view) : null;
+        // A file-type icon inside a live mention pill belongs to the file link.
+        if (image || !el.closest('.context-scope-mention, [data-uri]')) return image;
+      }
+      const thumb = menuEnabled('image') && el.tagName === 'BUTTON' ? mediaThumbImage(el) : null;
+      if (thumb) return imageInfo(thumb, view);
+      const file = menuEnabled('chat') && chatFileInfo(el, view);
+      return file && { ...file, source: 'chat', target: el, view };
+    }
+    return (menuEnabled('plugin') && pluginInfo(el)) || (menuEnabled('tree') && treeInfo(el)) || null;
+  }
+
+  function getQuoteEditor(info) {
+    const scope = info.view || document;
+    const editors = Array.from(scope.querySelectorAll?.('[data-testid="agent-input-box"] [data-lexical-editor="true"][contenteditable="true"]') || []).filter(ed => {
+      const view = ed.closest('[data-testid="conversation-view"]');
+      return view && (!info.view || info.view === view) &&
+        ed.closest('[data-testid="subagent-tab-conversation"]') === (info.view ? info.target.closest('[data-testid="subagent-tab-conversation"]') : null) &&
+        !ed.closest('[aria-hidden="true"], [hidden], [inert], fieldset[disabled]') && ed.getClientRects().length &&
+        ed.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) !== false;
+    });
+    return editors.length === 1 ? editors[0] : null;
+  }
+
+  function quoteScopePayload(info) {
+    const absoluteUri = info?.cleanUri;
+    if (absoluteUri) {
+      if (info.isDirectory) return JSON.stringify({ directory: { absoluteUri } });
+      if (Number.isInteger(info.startLine) && Number.isInteger(info.endLine) && info.startLine > 0 && info.endLine >= info.startLine) {
+        return JSON.stringify({ fileLineRange: { absoluteUri, startLine: info.startLine, endLine: info.endLine } });
+      }
+      return JSON.stringify({ file: { absoluteUri } });
+    }
+    if (info?.linkUrl) return JSON.stringify({ link: { url: info.linkUrl } });
+    return null;
+  }
+
+  function quoteToComposer(info, expectedEditor) {
+    const ed = getQuoteEditor(info);
+    const lex = ed?.__lexicalEditor;
+    if (!ed || ed !== expectedEditor || !ed.isConnected || ed._agCsComposing || !lex?.update || lex.isComposing?.() || lex.isEditable?.() === false) return false;
+    // Lexical's own end selection preserves nodes, marks and chips. Never mutate
+    // DOM, replace a selection, use global composer fallbacks, or send a message.
+    let inserted = false;
+    lex.update(() => {
+      const root = lex._pendingEditorState?._nodeMap?.get('root');
+      const selection = root?.selectEnd?.();
+      if (typeof selection?.insertText !== 'function') return;
+      const text = root.getTextContent?.();
+      const prefix = text && !/\s$/.test(text) ? ' ' : '';
+      const payload = quoteScopePayload(info);
+      const MentionKlass = lex._nodes?.get?.('contextScopeItemMention')?.klass;
+      let prefixInserted = false;
+      if (payload && typeof MentionKlass?.importJSON === 'function' && typeof selection.insertNodes === 'function') {
+        try {
+          const node = MentionKlass.importJSON({ data: { data: payload } });
+          if (node) {
+            if (prefix) {
+              selection.insertText(prefix);
+              prefixInserted = true;
+            }
+            selection.insertNodes([node]);
+            inserted = true;
+          }
+        } catch {}
+        if (inserted) {
+          try { if (typeof selection.insertText === 'function') selection.insertText(' '); } catch {}
+          return;
+        }
+      }
+      if (!inserted) {
+        selection.insertText((prefixInserted ? '' : prefix) + (info.reference || '@' + info.fullPath));
+        inserted = true;
+      }
+    }, { discrete: true });
+    if (inserted) ed.focus();
+    return inserted;
+  }
+
+  async function copyPathToClipboard(info) {
     const ui = uiText(getLang());
+    const { source, fullPath } = info;
+    const epoch = menuEpoch[source];
     let copied = false;
     try {
-      if (typeof navigator.clipboard?.writeText === 'function') {
-        await navigator.clipboard.writeText(text);
-        copied = true;
-      }
+      await navigator.clipboard.writeText(fullPath);
+      copied = true;
     } catch {}
-    if (runtime.destroyed || runtime.cfg.fileLinkContextMenu === false) return;
+    if (!menuEnabled(source) || epoch !== menuEpoch[source]) return;
     if (!copied && document.body) {
       const ta = document.createElement('textarea');
       const focused = document.activeElement;
       const selection = document.getSelection?.();
       const ranges = Array.from({ length: selection?.rangeCount || 0 }, (_, i) => selection.getRangeAt(i).cloneRange());
       try {
-        ta.value = text;
+        ta.value = fullPath;
         ta.style.position = 'fixed';
         ta.style.opacity = '0';
         document.body.appendChild(ta);
         ta.select();
         copied = document.execCommand('copy');
-      } catch {} finally {
+      } finally {
         ta.remove();
         focused?.focus?.({ preventScroll: true });
         if (selection && ranges.length) {
@@ -186,121 +461,285 @@
         }
       }
     }
-    showFileLinkToast(copied ? ui.fileMenuCopied : ui.fileMenuCopyFailed, !copied);
+    showFileLinkToast(source, copied ? ui.fileMenuCopied : ui.fileMenuCopyFailed, !copied);
+  }
+
+  function imageAction(info, mode) {
+    const img = info.target;
+    const { naturalWidth: w, naturalHeight: h } = img;
+    if (!img.complete || !Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 1 || h < 1 || w > 8192 || h > 8192 || w * h > 16777216) throw Error();
+    if (mode === 'copy' && (!navigator.clipboard?.write || typeof ClipboardItem !== 'function')) throw Error();
+    const epoch = menuEpoch.image;
+    const live = () => menuEnabled('image') && menuEpoch.image === epoch && img.isConnected && (img.currentSrc || img.src) === info.src;
+    // Draw the already displayed bitmap only. No fetch, refetch, upload, proxy,
+    // or origin bypass: a tainted canvas fails as it does in the native browser.
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext('2d').drawImage(img, 0, 0);
+    const blob = new Promise((resolve, reject) => canvas.toBlob(value => {
+      if (value?.type === 'image/png' && live()) resolve(value);
+      else reject(Error());
+    }, 'image/png'));
+    if (mode === 'copy') {
+      // Call write inside the trusted click, even where PNG serialization is async.
+      blob.catch(() => {});
+      return navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).then(() => {
+        if (live()) showFileLinkToast('image', uiText(getLang()).fileMenuPngCopied || 'PNG copied');
+      });
+    }
+    return blob.then(value => {
+      if (!live()) return;
+      const url = URL.createObjectURL(value);
+      downloadUrls.set(url, setTimeout(() => releaseDownload(url), 30000));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = (info.baseName.replace(/\.[^.]{1,6}$/, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100) || 'image') + '.png';
+      a.click();
+    });
+  }
+
+  const FILE_TOOLS = new Map([
+    ['vscode', 'VS Code'], ['cursor', 'Cursor'], ['antigravity', 'Antigravity'], ['notepad-plus-plus', 'Notepad++'],
+    ['windows-terminal', 'Windows Terminal'], ['powershell', 'PowerShell'], ['terminal', 'Terminal'],
+    ['finder', 'Finder'], ['explorer', 'Explorer'], ['file-manager', 'File Manager'],
+  ]);
+  const ICON_PATHS = {
+    file: 'M4 2h5l3 3v9H4z M9 2v4h3',
+    folder: 'M2 4h4l2 2h6v7H2z',
+    copy: 'M6 6h7v8H6z M3 11V3h7',
+    quote: 'M3 4h4v5l-3 3 M10 4h4v5l-3 3',
+    png: 'M2 3h12v10H2z M3 11l4-4 3 3 2-2 2 2 M11 5h.01',
+    save: 'M8 2v8 M5 7l3 3 3-3 M3 11v3h10v-3',
+    openWith: 'M9 3h4v4 M13 3L7 9 M7 4H3v9h9v-4',
+    toggle: 'M8 2v6 M4 4a5.5 5.5 0 1 0 8 0',
+    chevron: 'M6 4l4 4-4 4',
+  };
+
+  function fileIcon(key) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    for (const [k, v] of Object.entries({ class: 'ag-cs-file-menu-ico', viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+      'stroke-width': '1.4', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', ICON_PATHS[key]);
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function handleFileMenuResult(result) {
+    const id = result?.requestId;
+    const pending = pendingFileActions.get(id);
+    if (!pending || (result.mode && result.mode !== pending.mode)) return;
+    pendingFileActions.delete(id);
+    clearTimeout(pending.timer);
+    const { source, mode } = pending;
+    if (!menuEnabled(source)) return;
+    if (mode === 'list-tools') {
+      if (openFileMenu === pending.menu) pending.onTools(result);
+      return;
+    }
+    const ui = uiText(getLang());
+    const ok = result.ok === true;
+    const label = !ok
+      ? (result.reason === 'unsupported-platform'
+        ? ui.fileMenuUnsupported || 'Not supported on this platform'
+        : result.reason === 'path-not-allowed'
+          ? ui.fileMenuPathNotAllowed || 'Only workspace paths are allowed for this action'
+          : result.reason === 'not-found'
+            ? ui.fileMenuPathNotFound || 'File or folder not found'
+            : ui.fileMenuActionFailed || 'File action failed')
+      : mode === 'copy-file' ? ui.fileMenuFileCopied || 'File copied' : mode === 'reveal' || mode === 'open-plugin' ? ui.fileMenuRevealed || 'Shown in folder' : ui.fileMenuOpened || 'File opened';
+    showFileLinkToast(source, label, !ok);
+  }
+
+  function requestFileAction(info, mode, toolId, onTools) {
+    const send = window[runtime.cfg.binding];
+    const requestId = 'file-' + Date.now() + '-' + (++nextFileActionId);
+    if (pendingFileActions.size >= 32 || typeof send !== 'function') {
+      if (onTools) onTools({ ok: false });
+      else showFileLinkToast(info.source, uiText(getLang()).fileMenuActionUnavailable || 'File action unavailable', true);
+      return;
+    }
+    const timer = setTimeout(() => handleFileMenuResult({ requestId, ok: false }), 15000);
+    pendingFileActions.set(requestId, { mode, source: info.source, timer, menu: onTools && openFileMenu, onTools });
+    try {
+      send(JSON.stringify({ action: 'fileLinkAction', source: info.source, mode, uri: info.uri, requestId, ...(toolId ? { toolId } : {}) }));
+    } catch {
+      handleFileMenuResult({ requestId, ok: false });
+    }
   }
 
   function openFileLinkContextMenu(info, clientX, clientY) {
     closeFileLinkMenu();
-    if (!info || !document.body) return;
-    const lang = getLang();
-    const ui = uiText(lang);
-    const copyLabel = ui.fileMenuCopyPath || 'Copy Full Path';
-    const openLabel = ui.fileMenuOpen || 'Open file';
-    const revealLabel = ui.fileMenuReveal || 'Show in folder';
-
+    const ui = uiText(getLang());
+    const { source } = info;
+    const epoch = menuEpoch[source];
+    const page = window.location?.href;
+    const conversation = info.view?.getAttribute('data-cascade-id');
     const menu = document.createElement('div');
+    menu.menuSource = source;
     menu.className = FILE_MENU_CLS;
     menu.setAttribute('data-ag-no-i18n', '1');
     menu.setAttribute('role', 'menu');
-
-    const head = document.createElement('div');
-    head.className = 'ag-cs-file-menu-head';
-    const nameEl = document.createElement('div');
-    nameEl.className = 'ag-cs-file-menu-name';
-    nameEl.textContent = info.baseName;
-    nameEl.title = info.fullPath;
-    head.appendChild(nameEl);
+    const name = document.createElement('div');
+    name.className = 'ag-cs-file-menu-head';
+    const heading = document.createElement('div');
+    heading.className = 'ag-cs-file-menu-name';
+    heading.title = info.fullPath || info.baseName;
+    heading.textContent = info.baseName;
+    name.appendChild(heading);
     if (info.dirName) {
-      const dirEl = document.createElement('div');
-      dirEl.className = 'ag-cs-file-menu-dir';
-      dirEl.textContent = info.dirName;
-      dirEl.title = info.dirName;
-      head.appendChild(dirEl);
+      const dir = document.createElement('div');
+      dir.className = 'ag-cs-file-menu-dir';
+      dir.title = dir.textContent = info.dirName;
+      name.appendChild(dir);
     }
-    menu.appendChild(head);
+    menu.appendChild(name);
 
-    const makeItem = (label, svgPath, onClick) => {
+    const fail = () => {
+      if (menuEnabled(source) && epoch === menuEpoch[source]) showFileLinkToast(source, ui.fileMenuActionFailed || 'File action failed', true);
+    };
+    const current = () => {
+      if (menu !== openFileMenu || !menuEnabled(source) || info.target.isConnected === false ||
+          window.location?.href !== page || info.view?.getAttribute('data-cascade-id') !== conversation) return false;
+      const fresh = getContextInfo(info.target);
+      return fresh?.source === source && fresh.view === info.view && fresh.uri === info.uri && fresh.src === info.src &&
+        fresh.control === info.control && fresh.enabled === info.enabled && fresh.isDirectory === info.isDirectory;
+    };
+    const button = (parent, label, icon, action, keepOpen = false) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ag-cs-file-menu-item';
       btn.setAttribute('role', 'menuitem');
-      btn.innerHTML =
-        '<svg class="ag-cs-file-menu-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-        svgPath +
-        '</svg>' +
-        '<span></span>';
-      btn.querySelector('span').textContent = label;
-      btn.addEventListener('click', (ev) => {
+      btn.appendChild(fileIcon(icon));
+      const span = document.createElement('span');
+      span.textContent = label;
+      btn.appendChild(span);
+      btn.addEventListener('click', ev => {
         ev.preventDefault();
         ev.stopPropagation();
-        closeFileLinkMenu();
-        onClick();
+        if (ev.isTrusted !== true) return;
+        try {
+          if (!current()) { closeFileLinkMenu(); return; }
+          if (!keepOpen) closeFileLinkMenu();
+          Promise.resolve(action()).catch(fail);
+        } catch { fail(); }
       });
+      parent.appendChild(btn);
       return btn;
     };
-
-    const requestFileAction = (mode) => {
-      if (runtime.destroyed || runtime.cfg.fileLinkContextMenu === false) return;
-      const send = window[runtime.cfg.binding];
-      if (typeof send !== 'function') {
-        showFileLinkToast(ui.fileMenuActionUnavailable || 'File action unavailable', true);
-        return;
+    const editor = source === 'plugin' ? null : getQuoteEditor(info);
+    const quote = () => button(menu, ui.fileMenuQuote || 'Quote to Input', 'quote', () => {
+      if (!quoteToComposer(info, editor)) showFileLinkToast(source, ui.fileMenuQuoteFailed || 'No editable composer available', true);
+    });
+    const copyPath = () => button(menu, ui.fileMenuCopyPath || 'Copy Full Path', 'copy', () => copyPathToClipboard(info));
+    if (source === 'image') {
+      quote();
+      button(menu, ui.fileMenuCopyPng || 'Copy PNG', 'png', () => imageAction(info, 'copy'));
+      button(menu, ui.fileMenuSaveAs || 'Save As', 'save', () => imageAction(info, 'save'));
+    } else if (source === 'plugin') {
+      button(menu, ui.fileMenuOpenPlugin || 'Open Plugin Folder', 'folder', () => requestFileAction(info, 'open-plugin'));
+      copyPath();
+      const toggleLabel = info.enabled ? ui.fileMenuDisable || 'Disable' : ui.fileMenuEnable || 'Enable';
+      if (typeof info.onToggle === 'function') {
+        // Use the freshly committed host callback; current() already confirmed the same state.
+        button(menu, toggleLabel, 'toggle', () => {
+          const fresh = getContextInfo(info.target);
+          if (typeof fresh?.onToggle !== 'function' || fresh.enabled !== info.enabled) throw Error();
+          fresh.onToggle(!info.enabled);
+        });
+      } else if (info.control) button(menu, toggleLabel, 'toggle', () => info.control.click());
+    } else {
+      if (source === 'chat') button(menu, ui.fileMenuOpen || 'Open file', 'file', () => requestFileAction(info, 'open'));
+      button(menu, ui.fileMenuReveal || 'Show in folder', 'folder', () => requestFileAction(info, 'reveal'));
+      copyPath();
+      const holder = document.createElement('div');
+      holder.className = 'ag-cs-file-menu-branch';
+      menu.appendChild(holder);
+      let sub;
+      const openTools = () => {
+        if (sub || !current()) return;
+        sub = document.createElement('div');
+        sub.className = 'ag-cs-file-menu ag-cs-file-submenu';
+        sub.setAttribute('role', 'menu');
+        holder.appendChild(sub);
+        trigger.setAttribute('aria-expanded', 'true');
+        const status = document.createElement('div');
+        status.className = 'ag-cs-file-menu-head';
+        status.textContent = ui.fileMenuLoading || 'Looking for apps…';
+        sub.appendChild(status);
+        status.setAttribute('role', 'status');
+        const place = () => {
+          const r = holder.getBoundingClientRect();
+          const maxX = window.innerWidth - sub.offsetWidth - 8;
+          const x = r.right <= maxX ? r.right : Math.max(8, Math.min(maxX, r.left - sub.offsetWidth));
+          sub.style.left = (x - r.left) + 'px';
+          sub.style.top = (Math.max(8, Math.min(r.top, window.innerHeight - sub.offsetHeight - 8)) - r.top) + 'px';
+        };
+        place();
+        requestFileAction(info, 'list-tools', null, res => {
+          if (!current()) { closeFileLinkMenu(); return; }
+          const ids = new Set((res.ok === true && Array.isArray(res.tools) ? res.tools : []).slice(0, 32).map(t => t?.id).filter(id => FILE_TOOLS.has(id)));
+          if (ids.size) status.remove();
+          else status.textContent = res.ok ? ui.fileMenuNoTools || 'No supported apps found' : ui.fileMenuActionUnavailable || 'File action unavailable';
+          for (const id of ids) button(sub, FILE_TOOLS.get(id), 'openWith', () => requestFileAction(info, 'open-with', id));
+          place();
+        });
+      };
+      const trigger = button(holder, ui.fileMenuOpenWith || 'Open With', 'openWith', openTools, true);
+      trigger.setAttribute('aria-haspopup', 'menu');
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.appendChild(fileIcon('chevron'));
+      trigger.addEventListener('pointerenter', ev => { if (ev.isTrusted === true) openTools(); });
+      trigger.addEventListener('keydown', ev => {
+        if (ev.isTrusted !== true || ev.key !== 'ArrowRight') return;
+        ev.preventDefault();
+        openTools();
+        sub?.querySelector('button')?.focus();
+      });
+      button(menu, ui.fileMenuCopyFile || 'Copy File Object', 'copy', () => requestFileAction(info, 'copy-file'));
+      quote();
+    }
+    menu.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); });
+    menu.addEventListener('keydown', ev => {
+      if (ev.isTrusted !== true || !['ArrowDown', 'ArrowUp', 'ArrowLeft', 'Home', 'End'].includes(ev.key)) return;
+      const group = ev.target.closest('[role="menu"]');
+      if (!group) return;
+      if (ev.key === 'ArrowLeft') {
+        if (group === menu) return;
+        group.parentElement.querySelector('[aria-haspopup="menu"]')?.focus();
+      } else {
+        const items = Array.from(group.querySelectorAll('button')).filter(b => b.closest('[role="menu"]') === group);
+        if (!items.length) return;
+        const i = items.indexOf(ev.target);
+        const next = ev.key === 'Home' ? 0 : ev.key === 'End' ? items.length - 1 :
+          (i + items.length + (ev.key === 'ArrowDown' ? 1 : -1)) % items.length;
+        items[next].focus();
       }
-      const requestId = `file-${Date.now()}-${++nextFileActionId}`;
-      const timer = setTimeout(() => {
-        pendingFileActions.delete(requestId);
-        if (!runtime.destroyed && runtime.cfg.fileLinkContextMenu !== false) showFileLinkToast(ui.fileMenuActionFailed || 'File action failed', true);
-      }, 15000);
-      pendingFileActions.set(requestId, { mode, timer });
-      send(JSON.stringify({ action: 'fileLinkAction', mode, uri: info.uri, requestId }));
-    };
-    menu.appendChild(makeItem(openLabel,
-      '<path d="M9.5 2.25H4.25A1.25 1.25 0 0 0 3 3.5v9a1.25 1.25 0 0 0 1.25 1.25h7.5A1.25 1.25 0 0 0 13 12.5V5.75L9.5 2.25z"/><path d="M9.5 2.25v3.5H13"/>',
-      () => requestFileAction('open')));
-    menu.appendChild(makeItem(revealLabel,
-      '<path d="M2.25 4.25A1.25 1.25 0 0 1 3.5 3h2.8a1.25 1.25 0 0 1 .95.44l.9 1.06a1.25 1.25 0 0 0 .95.44h3.4a1.25 1.25 0 0 1 1.25 1.25v5.56A1.25 1.25 0 0 1 12.5 13H3.5a1.25 1.25 0 0 1-1.25-1.25V4.25z"/>',
-      () => requestFileAction('reveal')));
-
-    menu.appendChild(
-      makeItem(
-        copyLabel,
-        '<rect x="5.25" y="5.25" width="8" height="8" rx="1.25"/><path d="M3.25 10.75A1.25 1.25 0 0 1 2 9.5v-6A1.25 1.25 0 0 1 3.25 2.25h6A1.25 1.25 0 0 1 10.5 3.5"/>',
-        () => copyPathToClipboard(info.fullPath)
-      )
-    );
-
-    menu.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
     });
-
     document.body.appendChild(menu);
     openFileMenu = menu;
-
-    const vw = window.innerWidth || 1024;
-    const vh = window.innerHeight || 768;
     const rect = menu.getBoundingClientRect();
-    const x = Math.max(8, Math.min(vw - rect.width - 8, clientX));
-    const y = Math.max(8, Math.min(vh - rect.height - 8, clientY));
-    menu.style.left = Math.round(x) + 'px';
-    menu.style.top = Math.round(y) + 'px';
+    menu.style.left = Math.max(8, Math.min((window.innerWidth || 1024) - rect.width - 8, clientX)) + 'px';
+    menu.style.top = Math.max(8, Math.min((window.innerHeight || 768) - rect.height - 8, clientY)) + 'px';
+    menu.querySelector('button')?.focus?.({ preventScroll: true });
   }
 
   function onDocContextMenu(ev) {
-    if (runtime.destroyed || runtime.cfg.fileLinkContextMenu === false) {
-      if (openFileMenu) closeFileLinkMenu();
-      return;
-    }
-    if (openFileMenu && nodeContains(openFileMenu, ev.target)) return;
-    const info = extractLocalFileLinkFromTarget(ev.target);
-    if (!info) {
-      if (openFileMenu) closeFileLinkMenu();
-      return;
-    }
+    if (runtime.destroyed || ev.isTrusted !== true || !document.body || (openFileMenu && nodeContains(openFileMenu, ev.target))) return;
+    let info;
+    try {
+      const el = ev.target?.nodeType === 1 ? ev.target : ev.target?.parentElement;
+      info = getContextInfo(el);
+      if (info) openFileLinkContextMenu(info, ev.clientX, ev.clientY);
+    } catch { info = null; }
+    if (!info) { closeFileLinkMenu(); return; }
     ev.preventDefault();
     ev.stopPropagation();
-    if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-    openFileLinkContextMenu(info, ev.clientX, ev.clientY);
+    ev.stopImmediatePropagation?.();
   }
 
   function isOwnPluginNode(target) {
@@ -308,7 +747,7 @@
     if (!el || !el.closest) return false;
     return Boolean(
       el.closest(
-        '.ag-cs-pinned-dock, .ag-cs-dock-toolbar-btn, .ag-cs-toolbar-pin-group, .ag-cs-toolbar-pin-btn, .ag-cs-menu-pin-btn, .ag-cs-home-panel-seat, .ag-cs-ripple-host, .ag-cs-crab, .ag-cs-inline-stats, .ag-cs-periodic-trigger, .ag-cs-orch-switch, .ag-cs-ps-backdrop, .ag-cs-ps-drawer, .ag-cs-context-ring, .ag-cs-um-ctx-proxy, .ag-cs-ctx-popover, .ag-cs-quota-floating-tip, .ag-cs-effort-popover, .ag-cs-smooth-caret, .ag-cs-compact-hint, .ag-cs-turn-bar, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-footer-chip, .ag-cs-page-translate-btn, .ag-cs-thought-tr-bar, .ag-cs-thought-tr-btn, .ag-cs-thought-tr-box, .ag-cs-quota-retry-wrap, .ag-cs-quota-chat-card, .ag-cs-file-menu, .ag-cs-file-toast, .ag-cs-fork-btn, .ag-cs-fork-toast, .ag-cs-script-chat-card, #' +
+        '.ag-cs-sidebar-extensions, .ag-cs-pinned-dock, .ag-cs-dock-toolbar-btn, .ag-cs-toolbar-pin-group, .ag-cs-toolbar-pin-btn, .ag-cs-menu-pin-btn, .ag-cs-home-panel-seat, .ag-cs-ripple-host, .ag-cs-crab, .ag-cs-inline-stats, .ag-cs-periodic-trigger, .ag-cs-orch-switch, .ag-cs-ps-backdrop, .ag-cs-ps-drawer, .ag-cs-context-ring, .ag-cs-um-ctx-proxy, .ag-cs-native-compact, .ag-cs-ctx-popover, .ag-cs-quota-floating-tip, .ag-cs-effort-popover, .ag-cs-smooth-caret, .ag-cs-compact-hint, .ag-cs-turn-bar, .ag-cs-hud-top-bar, .ag-cs-hud-bottom-bar, .ag-cs-hud-footer-chip, .ag-cs-page-translate-btn, .ag-cs-thought-tr-bar, .ag-cs-thought-tr-btn, .ag-cs-thought-tr-box, .ag-cs-quota-retry-wrap, .ag-cs-quota-chat-card, .ag-cs-file-menu, .ag-cs-file-toast, .ag-cs-branch-recovery, .ag-cs-branch-edit, .ag-cs-fork-btn, .ag-cs-fork-toast, .ag-cs-script-chat-card, #' +
           SETTINGS_SEC_ID +
           ', #ag-claude-studio-css, #ag-claude-style-css'
       )
@@ -897,7 +1336,7 @@
   }
 
   return {
-    pendingFileActions, clearFileLinkToast, showFileLinkToast, closeFileLinkMenu,
+    refreshFileMenus, handleFileMenuResult, clearFileLinkToast, closeFileLinkMenu,
     onDocContextMenu, isOwnPluginNode, syncForkedSidebarRows, teardownConversationFork,
     syncConversationForkButtons,
     get openFileMenu() { return openFileMenu; },

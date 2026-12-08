@@ -25,6 +25,7 @@ const DEFAULT_NOTIFY_CONFIG = {
   onlyFullyIdle: true,
   notifyOnError: true,
   skipUserCanceled: true,
+  suppressChildNotifications: true,
   includeSummary: true,
   channels: {
     serverchan: { sendKey: '', apiUrl: '', fullMarkdown: true },
@@ -139,6 +140,7 @@ function sanitizeNotifyConfig(raw, base = DEFAULT_NOTIFY_CONFIG) {
   if (typeof raw.onlyFullyIdle === 'boolean') out.onlyFullyIdle = raw.onlyFullyIdle;
   if (typeof raw.notifyOnError === 'boolean') out.notifyOnError = raw.notifyOnError;
   if (typeof raw.skipUserCanceled === 'boolean') out.skipUserCanceled = raw.skipUserCanceled;
+  if (typeof raw.suppressChildNotifications === 'boolean') out.suppressChildNotifications = raw.suppressChildNotifications;
   if (typeof raw.includeSummary === 'boolean') out.includeSummary = raw.includeSummary;
 
   const rawChannels = raw.channels && typeof raw.channels === 'object' ? raw.channels : {};
@@ -388,12 +390,102 @@ function summarizeReplyText(raw, maxLen = 180) {
   return `${head} … ${tailRaw}`;
 }
 
+// Only read fields describing the owner of the current conversation. A main
+// conversation *invoking* a browser, /swarm or invoke_subagent is not a child.
+function conversationIdOf(record) {
+  const id = record?.conversationId ?? record?.conversation_id;
+  return typeof id === 'string' ? id.trim() : '';
+}
+
+function sessionKindFromMetadata(record, conversationId) {
+  const matchesOwner = (value) => !conversationId || !conversationIdOf(value) || conversationIdOf(value) === conversationId;
+  if (!matchesOwner(record)) return null;
+  const envelope = matchesOwner(record?.metadata) ? record?.metadata : null;
+  const scopes = [record, envelope,
+    record?.trajectoryMetadata ?? record?.trajectory_metadata,
+    record?.conversationMetadata ?? record?.conversation_metadata,
+    envelope?.trajectoryMetadata ?? envelope?.trajectory_metadata];
+  const normalized = (fields) => fields.filter((v) => typeof v === 'string').map((v) => v.trim().toLowerCase());
+  let kind = null;
+  for (const scope of scopes) {
+    if (!scope || typeof scope !== 'object' || !matchesOwner(scope)) continue;
+    const spec = scope.subagentSpec ?? scope.subagent_spec;
+    const specType = spec?.typeName ?? spec?.type_name;
+    const ownerRoles = normalized([scope.agentRole ?? scope.agent_role, scope.agentType ?? scope.agent_type,
+      scope.sessionKind ?? scope.session_kind]);
+    const depth = scope.nestingDepth ?? scope.nesting_depth;
+    // When host fields disagree, never silence an explicitly top-level owner.
+    if (depth === 0 || depth === '0' || ownerRoles.some((r) => r === 'main' || r === 'root')) return 'main';
+    const roles = ownerRoles.concat(normalized([specType, spec?.role]));
+    // A bare "swarm" can be the coordinating main session; require a worker.
+    if (roles.some((r) => /^swarm[ _-]worker(?: *\([^()]*\))?$/.test(r)) ||
+        normalized([specType]).includes('worker')) {
+      kind = 'swarm';
+    } else if (roles.some((r) => /^(?:browser|browser[ _-]subagent)$/.test(r))) {
+      kind = 'browser';
+    } else if (!kind) {
+      const parent = scope.parentConversationId ?? scope.parent_conversation_id;
+      if ((typeof parent === 'string' && parent.trim() && parent.trim() !== (conversationId || conversationIdOf(scope))) ||
+          ((Number.isSafeInteger(depth) || (typeof depth === 'string' && /^\d+$/.test(depth))) && Number(depth) > 0) ||
+          scope.isSubagent === true || scope.is_subagent === true || roles.some((r) => r === 'subagent' || r === 'invoke_subagent') ||
+          normalized([specType, spec?.role]).some(Boolean)) kind = 'subagent';
+    }
+  }
+  return kind;
+}
+
+function classifyNotificationSession(payload, transcriptKind) {
+  const hookKind = sessionKindFromMetadata(payload, conversationIdOf(payload));
+  // Explicit root metadata beats a copied/mismatched transcript; a specific
+  // transcript subtype can refine a generic parent/depth signal from the hook.
+  if (hookKind === 'main' || hookKind === 'swarm' || hookKind === 'browser') return hookKind;
+  if (['swarm', 'browser', 'subagent'].includes(transcriptKind)) return transcriptKind;
+  return hookKind || 'main';
+}
+
+function readJsonlWindow(fd, offset, length, cutStart, cutEnd, conversationId) {
+  // Read one preceding byte to distinguish a split row from a row boundary.
+  const extra = cutStart ? 1 : 0;
+  const buf = Buffer.alloc(length + extra);
+  const n = fs.readSync(fd, buf, 0, buf.length, offset - extra);
+  let text = buf.toString('utf8', 0, n);
+  if (cutStart) {
+    const nl = text.indexOf('\n');
+    text = nl < 0 ? '' : text.slice(nl + 1);
+  }
+  if (cutEnd) text = text.slice(0, text.lastIndexOf('\n') + 1);
+  const entries = [];
+  for (const line of text.split('\n')) {
+    const row = line.trim();
+    if (!row) continue;
+    // Keep an invalid row as an unknown endpoint, not as evidence of a short turn.
+    let entry = null;
+    try { if (row[0] === '{') entry = JSON.parse(row); } catch {}
+    const owner = conversationIdOf(entry) || conversationIdOf(entry?.metadata);
+    // A row explicitly owned by another session is not this turn's text or clock.
+    entries.push(owner && conversationId && owner !== conversationId ? null : entry);
+  }
+  return entries;
+}
+
+function entryType(entry) {
+  return String(entry?.type || '').toUpperCase().replace(/^CORTEX_STEP_TYPE_/, '');
+}
+
+function entryTime(entry, nowMs = Infinity) {
+  const value = entry?.created_at ?? entry?.createdAt ?? entry?.metadata?.createdAt ?? entry?.timestamp;
+  if (typeof value !== 'string') return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && ms <= nowMs ? ms : null;
+}
+
 function readTranscriptTailSummary(
   transcriptPath,
-  { maxBytes = 65536, nowMs = Date.now(), maxSummaryLen = 180 } = {}
+  { maxBytes = 65536, nowMs = Date.now(), maxSummaryLen = 180, conversationId = '' } = {}
 ) {
   const empty = {
     durationSec: null,
+    sessionKind: 'main',
     truncatedBeforeUserInput: false,
     summary: '',
     fullReply: '',
@@ -403,84 +495,98 @@ function readTranscriptTailSummary(
 
   let fd = null;
   try {
-    if (!fs.existsSync(transcriptPath)) return empty;
     fd = fs.openSync(transcriptPath, 'r');
     const stat = fs.fstatSync(fd);
-    const size = Number(stat.size || 0);
-    if (size <= 0) return empty;
+    const size = stat.size;
+    if (!stat.isFile() || !size) return empty;
 
-    const toRead = Math.min(size, Math.max(1024, maxBytes));
+    const tailBudget = clampInt(maxBytes, 65536, 1024, 65536);
+    const headBudget = 8192;
+    // If the windows touch, parse once so the row at the join isn't lost.
+    const toRead = size <= tailBudget + headBudget ? size : tailBudget;
     const offset = size - toRead;
-    const buf = Buffer.allocUnsafe(toRead);
-    const bytesRead = fs.readSync(fd, buf, 0, toRead, offset);
-    let text = buf.subarray(0, bytesRead).toString('utf8');
-
-    if (offset > 0) {
-      const firstNl = text.indexOf('\n');
-      text = firstNl >= 0 ? text.slice(firstNl + 1) : '';
+    conversationId = typeof conversationId === 'string' ? conversationId.trim() : '';
+    const tail = readJsonlWindow(fd, offset, toRead, offset > 0, false, conversationId);
+    // Session headers often leave the tail window in longer runs. Never scan
+    // the middle or estimate the entire duration from the tail alone.
+    const head = offset ? readJsonlWindow(fd, 0, headBudget, false, true, conversationId) : [];
+    const sampled = head.concat(tail);
+    let sessionKind = null;
+    for (const e of sampled) {
+      if (!e || e.toolName || e.tool_name || e.toolCall || e.tool_call ||
+          !['', 'SYSTEM_MESSAGE', 'SESSION_START', 'SESSION_METADATA', 'TRAJECTORY_METADATA', 'CONVERSATION_METADATA'].includes(entryType(e))) continue;
+      const kind = sessionKindFromMetadata(e, conversationId);
+      if (kind === 'main') { sessionKind = kind; break; }
+      if (kind && (!sessionKind || sessionKind === 'subagent')) sessionKind = kind;
     }
 
-    const rawLines = text.split(/\r?\n/);
-    const entries = [];
-    for (const line of rawLines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed[0] !== '{') continue;
-      try {
-        entries.push(JSON.parse(trimmed));
-      } catch {}
-    }
-
-    let userInputMs = null;
-    let lastUserInputFromTranscript = '';
+    let userInput = null;
     let replyText = '';
-
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const e = entries[i];
-      if (!e || typeof e !== 'object') continue;
-      if (!replyText && e.type === 'PLANNER_RESPONSE' && typeof e.content === 'string' && e.content.trim()) {
+    for (let i = tail.length - 1; i >= 0; i--) {
+      const e = tail[i];
+      if (!e) continue;
+      const type = entryType(e);
+      if (!replyText && type === 'PLANNER_RESPONSE' && typeof e.content === 'string' && e.content.trim()) {
         replyText = e.content;
       }
-      if (userInputMs === null && (e.type === 'USER_INPUT' || e.source === 'USER_EXPLICIT')) {
-        if (e.created_at) {
-          const parsedTs = Date.parse(String(e.created_at));
-          if (Number.isFinite(parsedTs)) {
-            userInputMs = parsedTs;
-          }
-        }
-        if (typeof e.content === 'string' && e.content.trim()) {
-          lastUserInputFromTranscript = e.content.trim();
-        }
+      if (type === 'USER_INPUT' || e.source === 'USER_EXPLICIT') {
+        userInput = e;
+        break; // Earlier replies belong to an earlier turn.
       }
-      if (replyText && userInputMs !== null) break;
     }
 
-    const durationSec =
-      userInputMs !== null ? Math.max(0, Math.round((nowMs - userInputMs) / 1000)) : null;
-
+    const userMs = entryTime(userInput, nowMs);
+    let durationSec = null;
+    if (userMs !== null) {
+      durationSec = Math.floor((nowMs - userMs) / 1000);
+    } else {
+      // For a multi-turn file this span can overestimate the current turn,
+      // which is safer than muting a long main turn on a short tail sample.
+      const first = (offset ? head : tail)[0];
+      const last = tail.at(-1);
+      const start = entryTime(first, nowMs);
+      const end = entryTime(last, nowMs);
+      const within = (lo, hi) => sampled.every((e) => {
+        const ts = entryTime(e);
+        return ts === null || (ts >= lo && ts <= hi);
+      });
+      if (first !== last && start !== null && end !== null && end >= start && within(start, end)) {
+        durationSec = Math.floor((end - start) / 1000);
+      } else if (first && last && first !== last && stat.birthtimeMs > 0 &&
+          stat.mtimeMs - stat.birthtimeMs >= 1000 && Math.floor(stat.mtimeMs) <= nowMs &&
+          (start === null || end === null || end >= start) &&
+          within(Math.floor(stat.birthtimeMs), Math.ceil(stat.mtimeMs))) {
+        // ctime is not creation time on POSIX. A single write/copy or replayed
+        // log cannot establish a short turn from the age of its new inode.
+        durationSec = Math.floor((stat.mtimeMs - stat.birthtimeMs) / 1000);
+      }
+    }
     return {
       durationSec,
-      truncatedBeforeUserInput: size > toRead && userInputMs === null,
+      sessionKind: sessionKind || 'main',
+      truncatedBeforeUserInput: offset > 0 && userMs === null,
       summary: summarizeReplyText(replyText, maxSummaryLen),
       fullReply: clipUtf8Bytes(String(replyText || '').trim(), SERVERCHAN_MAX_DESP_BYTES),
-      lastUserInputFromTranscript,
+      lastUserInputFromTranscript: typeof userInput?.content === 'string' ? userInput.content.trim() : '',
     };
   } catch {
     return empty;
   } finally {
     if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch {}
+      try { fs.closeSync(fd); } catch {}
     }
   }
 }
 
-function shouldSendNotification(payload, cfg, state, nowMs = Date.now(), durationSec = null) {
+function shouldSendNotification(payload, cfg, state, nowMs = Date.now(), durationSec = null, transcriptKind) {
   if (!cfg?.enabled) {
     return { send: false, reason: 'disabled' };
   }
   if (!isChannelConfigured(cfg)) {
     return { send: false, reason: 'not_configured' };
+  }
+  if (cfg.suppressChildNotifications !== false && classifyNotificationSession(payload, transcriptKind) !== 'main') {
+    return { send: false, reason: 'child_session' };
   }
 
   const terminationReason = String(payload?.terminationReason || '').toUpperCase();
@@ -505,7 +611,7 @@ function shouldSendNotification(payload, cfg, state, nowMs = Date.now(), duratio
     return { send: false, reason: 'below_min_duration', durationSec };
   }
 
-  const convId = String(payload?.conversationId || '').trim();
+  const convId = conversationIdOf(payload);
   const lastSentAt =
     convId && state?.lastSentByConv ? Number(state.lastSentByConv[convId] || 0) : 0;
   if (
@@ -548,11 +654,13 @@ function buildNotificationMessage(payload, summaryInfo = {}, cfg = DEFAULT_NOTIF
   const durStr = formatDuration(durationSec);
   const durSuffix = durStr ? ` (${durStr})` : '';
 
+  const kind = classifyNotificationSession(payload, summaryInfo?.sessionKind);
+  const tag = ({ subagent: '[Subagent] ', swarm: '[Swarm] ', browser: '[Browser] ' })[kind] || '';
   const title = isError
-    ? `❌ [${workspace}] 执行异常${durSuffix}`
+    ? `❌ ${tag}[${workspace}] 执行异常${durSuffix}`
     : isWarn
-    ? `⚠️ [${workspace}] 任务暂停${durSuffix}`
-    : `✅ [${workspace}] 任务完成${durSuffix}`;
+    ? `⚠️ ${tag}[${workspace}] 任务暂停${durSuffix}`
+    : `✅ ${tag}[${workspace}] 任务完成${durSuffix}`;
 
   const rawPrompt = String(
     payload?.lastUserInput || summaryInfo?.lastUserInputFromTranscript || ''
@@ -574,7 +682,7 @@ function buildNotificationMessage(payload, summaryInfo = {}, cfg = DEFAULT_NOTIF
   const body = parts.length > 0 ? parts.join('\n\n') : '任务已结束，请回到电脑查看结果。';
 
   const short = clipText(
-    String(detailLine || summaryInfo?.summary || body)
+    String(detailLine || body)
       .replace(/\s+/g, ' ')
       .trim(),
     64
@@ -603,7 +711,7 @@ function buildNotificationMessage(payload, summaryInfo = {}, cfg = DEFAULT_NOTIF
     workspace,
     durationSec,
     terminationReason,
-    conversationId: String(payload?.conversationId || ''),
+    conversationId: conversationIdOf(payload),
     timestamp: new Date().toISOString(),
   };
 }
@@ -915,6 +1023,7 @@ module.exports = {
   readNotifyState,
   recordNotifySent,
   summarizeReplyText,
+  classifyNotificationSession,
   readTranscriptTailSummary,
   shouldSendNotification,
   formatDuration,

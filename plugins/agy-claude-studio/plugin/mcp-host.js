@@ -10,6 +10,7 @@ const {
   isBrokenPipeError,
   isPidAlive,
   normalizeLsHealthzUrl,
+  probeHostLiveness,
   startHostWatchdog,
   readWatcherLockInfo,
   registerMcpHost,
@@ -120,7 +121,7 @@ async function isHostStillAlive(reason, healthzUrl) {
   if (reason === 'ls-dead' || reason === 'parent-dead') return false;
   if (!healthzUrl) return false;
   try {
-    await fetch(healthzUrl, { signal: AbortSignal.timeout(450) });
+    await probeHostLiveness(healthzUrl, 450);
     return true;
   } catch {
     return false;

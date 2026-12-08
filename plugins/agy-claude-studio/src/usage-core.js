@@ -252,20 +252,30 @@
     return trajObj;
   }
 
+  const FORBIDDEN_MODEL_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+  function safeModelKey(name) {
+    const s = String(name || '').trim();
+    return s && !FORBIDDEN_MODEL_KEYS.has(s) ? s : 'unknown';
+  }
+
   function cleanModelName(val, stepMeta, gmEntry) {
     const directDisplay = String(val?.modelDisplayName || '').trim();
-    if (directDisplay) return directDisplay;
+    if (directDisplay) return safeModelKey(directDisplay);
     const infoDisplay = String(stepMeta?.modelInfo?.displayName || '').trim();
     const gmPlanName = String(gmEntry?.plannerConfig?.modelName || '').trim();
     if (infoDisplay && gmPlanName) {
       const infoLooksSlug = /^[a-z0-9._-]+$/.test(infoDisplay);
       const gmLooksPretty = /[A-Z\s]/.test(gmPlanName);
-      if (infoLooksSlug && gmLooksPretty) return gmPlanName;
+      if (infoLooksSlug && gmLooksPretty) return safeModelKey(gmPlanName);
     }
-    if (infoDisplay) return infoDisplay;
-    if (gmPlanName) return gmPlanName;
+    if (infoDisplay) return safeModelKey(infoDisplay);
+    if (gmPlanName) return safeModelKey(gmPlanName);
     const respModel = String(val?.responseModel || stepMeta?.modelInfo?.modelName || '').trim();
-    if (respModel) return respModel;
+    if (respModel) return safeModelKey(respModel);
+    if (typeof val?.model === 'string' && val.model.trim() && Number.isNaN(Number(val.model))) {
+      return safeModelKey(val.model.trim());
+    }
     const modelNum = Number(val?.model || stepMeta?.generatorModel || stepMeta?.requestedModel?.choice?.value || 0);
     if (modelNum) return 'Model #' + modelNum;
     return 'unknown';
@@ -300,11 +310,15 @@
         if (!gmByStepIdx.has(sIndices[k])) gmByStepIdx.set(sIndices[k], gmList[i]);
       }
     }
-    const fallbackMs =
-      tsToMs(summaryObj?.lastModifiedTime) ||
-      tsToMs(summaryObj?.createdTime) ||
-      tsToMs(t?.metadata?.createdAt) ||
-      0;
+    const createdMs = tsToMs(summaryObj?.createdTime) || tsToMs(t?.metadata?.createdAt) || 0;
+    const lastMs = tsToMs(summaryObj?.lastModifiedTime) || 0;
+    const fallbackMs = lastMs || createdMs || 0;
+    const canInterpolateGm =
+      steps.length === 0 &&
+      gmList.length > 1 &&
+      createdMs > 0 &&
+      lastMs > createdMs &&
+      lastMs - createdMs <= 365 * 86400000;
 
     const days = {}; // YYYY-MM-DD -> { calls, input, output, cacheRead, cacheWrite, total, hours: number[24], models: { [id]: { input, output, cacheRead, cacheWrite, total, calls } } }
     let calls = 0;
@@ -348,10 +362,11 @@
       day.total += total;
       day.hours[hour] = (day.hours[hour] || 0) + 1;
 
-      let mod = day.models[modelId];
+      const safeModId = safeModelKey(modelId);
+      let mod = Object.prototype.hasOwnProperty.call(day.models, safeModId) ? day.models[safeModId] : null;
       if (!mod) {
         mod = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, calls: 0 };
-        day.models[modelId] = mod;
+        day.models[safeModId] = mod;
       }
       mod.input += input;
       mod.output += output;
@@ -364,7 +379,7 @@
     let gmWithUsageCount = 0;
     let gmWithoutStepIndicesCount = 0;
     for (let i = 0; i < gmList.length; i++) {
-      const val = gmList[i]?.metadata?.value;
+      const val = gmList[i]?.metadata?.value || gmList[i]?.chatModel;
       if (!val) continue;
       const u = hasUsageTokens(val.usage) ? val.usage : val.retryInfos?.[val.retryInfos.length - 1]?.usage || val.usage;
       if (!u) continue;
@@ -385,7 +400,11 @@
           break;
         }
       }
-      if (!ts) ts = fallbackMs;
+      if (!ts) {
+        ts = canInterpolateGm
+          ? Math.round(createdMs + ((lastMs - createdMs) * i) / (gmList.length - 1))
+          : fallbackMs;
+      }
       addUsageSample(u, ts, cleanModelName(val, null, gmList[i]));
     }
 
@@ -717,6 +736,19 @@
     return `${Math.max(1, m)}m`;
   }
 
+  function fmtCompactResetTime(tsSeconds, nowSec) {
+    const now = typeof nowSec === 'number' ? nowSec : Date.now() / 1000;
+    const ts = Number(tsSeconds || 0);
+    const sec = ts - now;
+    if (!Number.isFinite(ts) || ts <= 0 || !Number.isFinite(sec) || sec <= 0) return '';
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    if (d > 0) return h > 0 ? `${d}d${h}h` : `${d}d`;
+    if (h > 0) return m > 0 ? `${h}h${m}m` : `${h}h`;
+    return `${Math.max(1, m)}m`;
+  }
+
   // Estimate tokens for live draft text in the input box
   function estimateTextTokens(text) {
     if (!text) return { tokens: 0, chars: 0, cjk: 0 };
@@ -742,8 +774,9 @@
   }
 
   function isChatContextMessageKind(kind) {
-    const k = String(kind || '').trim().toUpperCase();
-    return k === 'USER_INPUT' || k === 'PLANNER_RESPONSE' || k === 'CHECKPOINT' || k === 'SYSTEM_MESSAGE';
+    // Accept both breakdown enum names (CONTEXT_SUMMARY) and step cases (contextSummary).
+    const k = String(kind || '').trim().replace(/_/g, '').toUpperCase();
+    return k === 'USERINPUT' || k === 'PLANNERRESPONSE' || k === 'CHECKPOINT' || k === 'CONTEXTSUMMARY' || k === 'SYSTEMMESSAGE';
   }
 
   function isUserTurnBoundary(step) {
@@ -844,6 +877,7 @@
     const stepInfoMap = new Map();
     const stepRealIndices = new Array(steps.length);
     const realToArrIdx = new Map();
+    let checkpointArrIdx = -1;
     for (let idx = 0; idx < steps.length; idx++) {
       const st = steps[idx];
       const realIdx = getStepRealIndex(st, idx, stepOffset);
@@ -851,6 +885,7 @@
       realToArrIdx.set(realIdx, idx);
       if (!st) continue;
       const stepCase = st.step?.case || 'unknown';
+      if (stepCase === 'checkpoint') checkpointArrIdx = idx;
       const val = st.step?.value || {};
       const uri =
         val.absolutePathUri ||
@@ -895,6 +930,37 @@
       return rel >= 0 && rel < steps.length ? rel : -1;
     };
 
+    const visibleCheckpoint = checkpointArrIdx < 0 ? -1 : stepRealIndices[checkpointArrIdx];
+    const resolveEffectiveCheckpointIdx = (raw) => {
+      const n = Number(raw ?? -1);
+      if (!Number.isInteger(n) || n < 0) return -1;
+      if (n === 0) {
+        const arr0 = resolveArrIdx(0);
+        return arr0 >= 0 && steps[arr0]?.step?.case === 'checkpoint' ? 0 : -1;
+      }
+      return n;
+    };
+    // The checkpoint step can already have fallen outside the host's steps slice.
+    // Its explicit GM index is still a boundary for both prompt totals and token groups.
+    const effectiveFinalCheckpointIdx = gmList.reduce((latest, entry) => Math.max(latest,
+      resolveEffectiveCheckpointIdx(entry?.metadata?.value?.chatStartMetadata?.checkpointIndex)), visibleCheckpoint);
+    const checkpointFloor = effectiveFinalCheckpointIdx < 0 ? -1 :
+      stepRealIndices.findLastIndex((index) => index <= effectiveFinalCheckpointIdx);
+    // AgentState snapshots need not arrive together with steps. Indexed chat children
+    // can establish their window even when no call/explicit checkpoint index is available.
+    const lastChatStep = (groups) => {
+      let last = -1;
+      if (effectiveFinalCheckpointIdx < 0 || !Array.isArray(groups)) return last;
+      for (const g of groups) {
+        if (!(g?.type === 7 || /message|chat/i.test(g?.name || '')) || !Array.isArray(g.children)) continue;
+        for (const c of g.children) {
+          const m = /^(\d+):/.exec(c?.name || '');
+          if (m) last = Math.max(last, Number(m[1]));
+        }
+      }
+      return last;
+    };
+    const groupTotal = (groups) => groups.reduce((sum, g) => sum + Number(g?.numTokens || 0), 0);
     const callList = [];
     const callArrIndicesMap = new Map();
     let sumInput = 0;
@@ -913,6 +979,7 @@
     let latestCw = null;
     let latestCwMaxTokens = 0;
     let latestCwUsed = 0;
+    let snapshotArrIdx = -1;
     let latestModelInfoMaxTokens = 0;
     let latestChatStart = null;
     let latestBreakdown = null;
@@ -949,20 +1016,36 @@
 
       const cs = val.chatStartMetadata;
       const cwMeta = cs?.contextWindowMetadata;
+      const stepIndices = Array.isArray(gmList[i].stepIndices) ? gmList[i].stepIndices : [];
+      const arrIndices = stepIndices.map(resolveArrIdx).filter((n) => n >= 0);
+      const headerCheckpoint = Number(cs?.checkpointIndex ?? -1);
+      const groupStep = lastChatStep(cwMeta?.tokenBreakdown?.groups);
+      const callAfterCheckpoint = stepIndices.some((n) => n > effectiveFinalCheckpointIdx);
+      // Some hosts repeat an earlier chatStartMetadata on a later, valid call.
+      // Trust that call's usage, not the old prompt snapshot it happens to carry.
+      const currentHeader = effectiveFinalCheckpointIdx < 0 || headerCheckpoint >= effectiveFinalCheckpointIdx ||
+        groupStep >= effectiveFinalCheckpointIdx || (callAfterCheckpoint && headerCheckpoint < 0 && groupStep < 0);
+      const inCurrentWindow = currentHeader || callAfterCheckpoint;
       if (cs) latestChatStart = cs;
       if (Number(cwMeta?.maxContextTokens || 0) > 0) {
         latestCwMaxTokens = Number(cwMeta.maxContextTokens);
       }
-      if (Number(cwMeta?.estimatedTokensUsed || 0) > 0) {
-        latestCwUsed = Number(cwMeta.estimatedTokensUsed);
+      const ownCwUsed = Number(cwMeta?.estimatedTokensUsed || 0);
+      if (currentHeader && ownCwUsed > 0) {
+        latestCwUsed = ownCwUsed;
+        snapshotArrIdx = resolveArrIdx(groupStep);
       }
-      if (cwMeta && (cwMeta.estimatedTokensUsed || cwMeta.maxContextTokens || cwMeta.truncationReason)) {
+      if (currentHeader && cwMeta && (cwMeta.estimatedTokensUsed || cwMeta.maxContextTokens || cwMeta.truncationReason)) {
         latestCw = cwMeta;
       }
       const hasFreshBreakdown = Boolean(cwMeta?.tokenBreakdown?.groups?.length);
-      if (hasFreshBreakdown) {
+      if (currentHeader && hasFreshBreakdown) {
         latestBreakdown = cwMeta.tokenBreakdown;
-        latestBreakdownCheckpointIdx = Number(cs?.checkpointIndex ?? -1);
+        latestBreakdownCheckpointIdx = headerCheckpoint;
+        if (effectiveFinalCheckpointIdx >= 0 && ownCwUsed <= 0) {
+          latestCwUsed = groupTotal(latestBreakdown.groups);
+          snapshotArrIdx = Math.max(checkpointFloor, resolveArrIdx(groupStep));
+        }
       }
       if (val.customizationTokenBudget || val.rulesTokenBudget) {
         latestBudgets = {
@@ -971,15 +1054,12 @@
         };
       }
 
-      const stepIndices = Array.isArray(gmList[i].stepIndices) ? gmList[i].stepIndices : [];
-      const arrIndices = stepIndices.map(resolveArrIdx).filter((n) => n >= 0);
       const callPromptTokens = inp + cr + cw;
       const callCacheHitPct = callPromptTokens > 0 ? (cr / callPromptTokens) * 100 : 0;
-      const ownCwUsed = Number(cwMeta?.estimatedTokensUsed || 0);
       const usageCtxAfterCall = callPromptTokens > 0 ? callPromptTokens + resp : 0;
-      const callCtxUsed = Math.max(ownCwUsed, usageCtxAfterCall);
+      const callCtxUsed = Math.max(currentHeader || !callAfterCheckpoint ? ownCwUsed : 0, usageCtxAfterCall);
 
-      const csCheckpointIdx = Number(cs?.checkpointIndex ?? -1);
+      const csCheckpointIdx = headerCheckpoint;
       const firstArrIdx = arrIndices.length > 0 ? arrIndices[0] : -1;
       let checkpointBetween = false;
       if (lastContextStepIdx >= 0 && firstArrIdx > lastContextStepIdx) {
@@ -998,12 +1078,12 @@
         checkpointBetween;
       if (csCheckpointIdx >= 0) prevCheckpointIdx = csCheckpointIdx;
       // A compaction invalidates the pre-compact breakdown; never let it leak into the new window.
-      if (checkpointOccurred && !hasFreshBreakdown) {
+      if (checkpointOccurred && !(currentHeader && hasFreshBreakdown)) {
         latestBreakdown = null;
         latestBreakdownCheckpointIdx = -1;
       }
 
-      if (callCtxUsed > 0) {
+      if (inCurrentWindow && callCtxUsed > 0) {
         if (
           stepIndices.length > 0 ||
           ownCwUsed > 0 ||
@@ -1073,17 +1153,8 @@
       if (arrIndices.length > 0) callArrIndicesMap.set(callObj, arrIndices);
     }
 
-    const resolveEffectiveCheckpointIdx = (raw) => {
-      const n = Number(raw ?? -1);
-      if (!Number.isFinite(n) || n < 0) return -1;
-      if (n === 0) {
-        const arr0 = resolveArrIdx(0);
-        return arr0 >= 0 && steps[arr0]?.step?.case === 'checkpoint' ? 0 : -1;
-      }
-      return n;
-    };
-    const effectiveFinalCheckpointIdx = resolveEffectiveCheckpointIdx(latestChatStart?.checkpointIndex);
-    if (latestBreakdown && latestBreakdownCheckpointIdx >= 0 && effectiveFinalCheckpointIdx > latestBreakdownCheckpointIdx) {
+    const reportedCheckpoint = resolveEffectiveCheckpointIdx(latestChatStart?.checkpointIndex);
+    if (latestBreakdown && latestBreakdownCheckpointIdx >= 0 && reportedCheckpoint > latestBreakdownCheckpointIdx) {
       latestBreakdown = null;
     }
 
@@ -1093,20 +1164,24 @@
       if (!latestCwMaxTokens && Number(cwUsage.maxContextTokens || 0) > 0) {
         latestCwMaxTokens = Number(cwUsage.maxContextTokens);
       }
-      if (!latestCwUsed && Number(cwUsage.estimatedTokensUsed || 0) > 0) {
-        latestCwUsed = Number(cwUsage.estimatedTokensUsed);
+      const groupStep = lastChatStep(cwUsage.tokenGroups);
+      const currentSnapshot = effectiveFinalCheckpointIdx < 0 || groupStep >= effectiveFinalCheckpointIdx;
+      if (currentSnapshot && !latestCwUsed) {
+        latestCwUsed = Number(cwUsage.estimatedTokensUsed || 0);
+        if (groupStep >= 0) {
+          snapshotArrIdx = resolveArrIdx(groupStep);
+          if (!latestCwUsed) latestCwUsed = groupTotal(cwUsage.tokenGroups);
+        }
       }
-      if (!latestBreakdown && Array.isArray(cwUsage.tokenGroups) && cwUsage.tokenGroups.length > 0) {
+      if (currentSnapshot && !latestBreakdown && Array.isArray(cwUsage.tokenGroups) && cwUsage.tokenGroups.length > 0) {
         latestBreakdown = { groups: cwUsage.tokenGroups };
       }
     }
 
     // Capture modelInfo.maxTokens across steps (used in remote/cloud mode where contextWindowMetadata is omitted)
-    let hasCheckpointStep = false;
     for (let idx = 0; idx < steps.length; idx++) {
       const st = steps[idx];
       if (!st) continue;
-      if (st.step?.case === 'checkpoint') hasCheckpointStep = true;
       const md = st.metadata || st.step?.value?.metadata;
       if (Number(md?.modelInfo?.maxTokens || 0) > 0) {
         latestModelInfoMaxTokens = Number(md.modelInfo.maxTokens);
@@ -1118,11 +1193,7 @@
       for (let idx = 0; idx < steps.length; idx++) {
         const st = steps[idx];
         if (!st) continue;
-        if (st.step?.case === 'checkpoint') {
-          activeContextUsed = 0;
-          lastContextStepIdx = idx;
-          continue;
-        }
+        if (st.step?.case === 'checkpoint') continue;
         const md = st.metadata || st.step?.value?.metadata || {};
         const mu = md.modelUsage;
         if (!hasUsageTokens(mu)) continue;
@@ -1172,7 +1243,7 @@
 
         const callCacheHitPct = callPromptTokens > 0 ? (cr / callPromptTokens) * 100 : 0;
         const callCtxUsed = callPromptTokens > 0 ? callPromptTokens + resp : 0;
-        if (callCtxUsed > 0) {
+        if (idx > checkpointFloor && callCtxUsed > 0) {
           activeContextUsed = callCtxUsed;
           lastContextStepIdx = idx;
         }
@@ -1226,16 +1297,29 @@
             return arr && arr.length ? Math.max(mx, ...arr) : mx;
           }, -1)
         : steps.length - 1;
-    let lastMeasuredStepIdx = lastCoveredArrIdx;
+    // A checkpoint can arrive before any call in its window. Start with just its
+    // summary and known fixed costs, then measure/estimate steps strictly after it.
+    if (effectiveFinalCheckpointIdx >= 0 && latestCwUsed > 0 &&
+        (!activeContextUsed || (lastContextStepIdx >= 0 && snapshotArrIdx > lastContextStepIdx))) {
+      activeContextUsed = latestCwUsed;
+      lastContextStepIdx = snapshotArrIdx;
+    }
+    const needsCheckpointBaseline = effectiveFinalCheckpointIdx >= 0 && !activeContextUsed;
+    let summaryTokens = 0;
+    if (needsCheckpointBaseline) {
+      const value = visibleCheckpoint === effectiveFinalCheckpointIdx ? steps[checkpointArrIdx]?.step?.value || {} : {};
+      const summary = [value.summary, value.contextSummary, value.summaryText, value.text, value.content]
+        .find((v) => typeof v === 'string' && v);
+      summaryTokens = estimateTextTokens(summary).tokens;
+      activeContextUsed = Number(known.sysTokens || 0) + Number(known.toolsTokens || 0) + summaryTokens;
+    }
+    let lastMeasuredStepIdx = Math.max(checkpointFloor, lastContextStepIdx, lastCoveredArrIdx);
+    if (needsCheckpointBaseline) lastMeasuredStepIdx = checkpointFloor;
+    else if (effectiveFinalCheckpointIdx >= 0 && lastContextStepIdx >= checkpointFloor) lastMeasuredStepIdx = lastContextStepIdx;
 
-    for (let idx = lastCoveredArrIdx + 1; idx < steps.length; idx++) {
+    for (let idx = lastMeasuredStepIdx + 1; idx < steps.length; idx++) {
       const st = steps[idx];
       if (!st) continue;
-      if (st.step?.case === 'checkpoint') {
-        activeContextUsed = 0;
-        lastMeasuredStepIdx = idx;
-        continue;
-      }
       const mu = st.metadata?.modelUsage || st.step?.value?.metadata?.modelUsage;
       if (!mu) continue;
       const sInp = Number(mu.inputTokens || 0);
@@ -1246,6 +1330,7 @@
       const sResp = Number(mu.responseOutputTokens || Math.max(0, sOut - sThink) || 0);
       if (sInp + sCr + sCw > 0) {
         activeContextUsed = sInp + sCr + sCw + sResp;
+        summaryTokens = 0; // included in the measured prompt
         lastMeasuredStepIdx = idx;
       }
     }
@@ -1268,13 +1353,13 @@
         const muThink = Number(st.metadata?.modelUsage?.thinkingOutputTokens || 0);
         const estVis = visText ? estimateTextTokens(visText).tokens : 0;
         pendingStepTokens += Math.max(Math.max(0, muOut - muThink), estVis);
-      } else if (sc && sc !== 'systemMessage' && sc !== 'checkpoint') {
+      } else if (sc && !isChatContextMessageKind(sc)) {
         const estTool = estimateToolStepTokens(val);
         if (estTool > 0) pendingStepTokens += estTool;
       }
     }
     if (pendingStepTokens > 0) {
-      if (activeContextUsed > 0) {
+      if (activeContextUsed > 0 || needsCheckpointBaseline) {
         activeContextUsed += pendingStepTokens;
       } else if (callList.length === 0) {
         activeContextUsed = Number(known.sysTokens || 0) + Number(known.toolsTokens || 0) + pendingStepTokens;
@@ -1294,14 +1379,14 @@
 
     let sysTokens = 0;
     let toolsTokens = 0;
-    let msgTokens = 0;
+    let msgTokens = summaryTokens;
     let sysChildren = [];
     let toolsChildren = [];
     let msgChildren = [];
     let userMsgTokens = 0;
     let botMsgTokens = 0;
     let toolIoTokens = 0;
-    let ctxMarkerTokens = 0;
+    let ctxMarkerTokens = summaryTokens;
     let maxBreakdownArrIdx = -1;
 
     if (latestBreakdown && Array.isArray(latestBreakdown.groups)) {
@@ -1383,7 +1468,7 @@
       sysTokens === 0 &&
       toolsTokens === 0 &&
       stepOffset === 0 &&
-      !hasCheckpointStep &&
+      effectiveFinalCheckpointIdx < 0 &&
       callList.length > 0 &&
       contextUsed > 0
     ) {
@@ -1419,8 +1504,7 @@
       const postToolSteps = [];
       // Steps at or before the latest real checkpoint are already compacted away.
       // Proto3 default checkpointIndex: 0 is ignored unless step 0 is actually a checkpoint.
-      const scanCheckpointArrIdx = effectiveFinalCheckpointIdx >= 0 ? resolveArrIdx(effectiveFinalCheckpointIdx) : -1;
-      for (let idx = Math.max(maxBreakdownArrIdx, scanCheckpointArrIdx) + 1; idx < steps.length; idx++) {
+      for (let idx = Math.max(maxBreakdownArrIdx, checkpointFloor) + 1; idx < steps.length; idx++) {
         const st = steps[idx];
         if (!st) continue;
         const sc = st.step?.case || '';
@@ -1431,7 +1515,7 @@
           postChatWeight += w;
           continue;
         }
-        if (!sc || sc === 'systemMessage' || sc === 'checkpoint') continue;
+        if (!sc || (sc !== 'plannerResponse' && isChatContextMessageKind(sc))) continue;
         const val = st.step?.value || {};
         if (sc === 'plannerResponse') {
           const tcText = Array.isArray(val.toolCalls)
@@ -1527,8 +1611,7 @@
     const displaySpeed = liveSpeed > 0 ? liveSpeed : lastCall?.speed > 0 ? lastCall.speed : latestValidSpeed;
     const isLiveSpeed = liveSpeed > 0;
 
-    const checkpointIdx = Number(latestChatStart?.checkpointIndex ?? -1);
-    const compactedSteps = Array.isArray(latestChatStart?.stepsCoveredByCheckpoint)
+    const compactedSteps = reportedCheckpoint === effectiveFinalCheckpointIdx && Array.isArray(latestChatStart?.stepsCoveredByCheckpoint)
       ? latestChatStart.stepsCoveredByCheckpoint.length
       : 0;
     const truncationReason = Number(latestCw?.truncationReason || 0);
@@ -1835,9 +1918,9 @@
       }
     }
 
+    const toolChildren = msgChildren.filter((mc) => !isChatContextMessageKind(mc.kind));
     const toolMap = new Map();
-    for (const mc of msgChildren) {
-      if (isChatContextMessageKind(mc.kind)) continue;
+    for (const mc of toolChildren) {
       const rawTool = mc.toolName ? mc.toolName.split(':')[0].trim() : mc.kind || 'tool';
       const entry = toolMap.get(rawTool) || { name: rawTool, count: 0, tokens: 0 };
       entry.count += 1;
@@ -1846,7 +1929,7 @@
     }
     if (toolMap.size === 0 && stepInfoMap.size > 0) {
       for (const [sKey, sInfo] of stepInfoMap.entries()) {
-        if (!sInfo.toolName) continue;
+        if (!sInfo.toolName || isChatContextMessageKind(sInfo.stepCase)) continue;
         if (effectiveFinalCheckpointIdx >= 0 && !(Number(sKey) > effectiveFinalCheckpointIdx)) continue;
         const rawTool = sInfo.toolName.split(':')[0].trim();
         const entry = toolMap.get(rawTool) || { name: rawTool, count: 0, tokens: 0 };
@@ -1895,7 +1978,7 @@
       sysChildren,
       toolsChildren,
       msgChildren,
-      topSteps: [...msgChildren].sort((a, b) => b.tokens - a.tokens).slice(0, 10),
+      topSteps: toolChildren.sort((a, b) => b.tokens - a.tokens).slice(0, 10),
       userMsgTokens,
       botMsgTokens,
       toolIoTokens,
@@ -1922,7 +2005,7 @@
       isLiveSpeed,
       peakSpeed,
       sustainedPeakSpeed,
-      checkpointIdx,
+      checkpointIdx: effectiveFinalCheckpointIdx,
       compactedSteps,
       truncationReason,
       budgets: latestBudgets || {
@@ -2098,6 +2181,37 @@
     return `${candidate} #${idx}`;
   }
 
+  // Classify only real, enabled buckets. Five-hour and weekly buckets in two
+  // different groups are not a dual-window pool.
+  const quotaCoverageByData = new WeakMap();
+  function quotaCoverage(data) {
+    if (!data || typeof data !== 'object' || data.readFailed || data.response?.readFailed ||
+        data.isInitialized === false || data.response?.isInitialized === false) return null;
+    // Immutable RTK data is shared by all HUD readers. Don't walk its buckets
+    // again on each render, nor retain evicted entries.
+    if (quotaCoverageByData.has(data)) return quotaCoverageByData.get(data);
+    const groups = data.response?.groups || data.groups;
+    if (!Array.isArray(groups)) return null;
+    let usable = false;
+    const dualPools = [];
+    for (const g of groups) {
+      if (!Array.isArray(g?.buckets)) return null;
+      let five = false, week = false;
+      for (const b of g.buckets) {
+        if (!b) return null;
+        if (b.disabled || !(Number.isFinite(b.remainingPct) ||
+            (b.remaining?.case === 'remainingFraction' && Number.isFinite(b.remaining.value)))) continue;
+        usable = true;
+        if (b.window === '5h') five = true;
+        if (b.window === 'weekly') week = true;
+      }
+      if (five && week) dualPools.push(String(g.displayName || g.name || ''));
+    }
+    const result = usable ? dualPools : null;
+    quotaCoverageByData.set(data, result);
+    return result;
+  }
+
   // Passively read host Redux quota cache without triggering network requests.
   // Matches Antigravity v2.37+ RTK Query slice `modelQuotaApi.queries` (endpoint `getModelQuota`, key `all`)
   // and falls back to `userStatus.cascadeModelConfigData.clientModelConfigs` when `queries` is cold.
@@ -2109,47 +2223,30 @@
     if (queries && typeof queries === 'object') {
       let best = null;
       let bestKey = '';
-      let bestHasGroups = false;
       let bestTs = -1;
-      let bestFailed = true;
+      let bestDualPools = [];
       for (const [key, entry] of Object.entries(queries)) {
         if (!entry || typeof entry !== 'object') continue;
-        const isKnownQuotaQuery =
-          entry.endpointName === 'getModelQuota' ||
-          key === 'all' ||
-          key.startsWith('getModelQuota(');
-        if (!isKnownQuotaQuery) continue;
-        const data = entry.data;
-        if (!data || typeof data !== 'object') continue;
-        const groups = Array.isArray(data.response?.groups)
-          ? data.response.groups
-          : Array.isArray(data.groups)
-          ? data.groups
-          : null;
-        if (!groups) continue;
-        const hasGroups = groups.length > 0;
-        const ts = Number(entry.fulfilledTimeStamp || entry.startedTimeStamp || 0);
-        const failed = Boolean(data.readFailed);
-        const better =
-          !best ||
-          (hasGroups && !bestHasGroups) ||
-          (hasGroups === bestHasGroups && !failed && bestFailed) ||
-          (hasGroups === bestHasGroups && failed === bestFailed && ts >= bestTs);
-        if (better) {
+        const isKnownQuotaQuery = entry.endpointName
+          ? entry.endpointName === 'getModelQuota'
+          : key === 'all' || key.startsWith('getModelQuota(');
+        if (!isKnownQuotaQuery || entry.status === 'rejected' || entry.status === 'uninitialized') continue;
+        const dualPools = quotaCoverage(entry.data);
+        if (!dualPools) continue;
+        // A refetch can keep old data while it is pending. Its start time
+        // must never make the *previous* response look newly fulfilled.
+        const ts = Number(entry.fulfilledTimeStamp) || 0;
+        if (!best || ts > bestTs || (ts === bestTs && dualPools.length >= bestDualPools.length)) {
           best = entry;
           bestKey = key;
-          bestHasGroups = hasGroups;
+          bestDualPools = dualPools;
           bestTs = ts;
-          bestFailed = failed;
         }
       }
-      if (best && bestHasGroups) {
+      if (best) {
         return {
-          raw: best.data,
-          source: 'modelQuotaApi',
-          updatedAt: Number(best.fulfilledTimeStamp || best.startedTimeStamp || 0),
-          readFailed: Boolean(best.data?.readFailed),
-          cacheKey: bestKey,
+          raw: best.data, source: 'modelQuotaApi', updatedAt: bestTs,
+          readFailed: false, cacheKey: bestKey, dualPools: bestDualPools,
         };
       }
     }
@@ -2487,17 +2584,25 @@
     if (preferred && preferred.buckets.length > 0) {
       const b5h = preferred.buckets.find((b) => b.window === '5h') || null;
       const bWeek = preferred.buckets.find((b) => b.window === 'weekly') || preferred.buckets[0] || null;
-      const enabledPcts = preferred.buckets
-        .filter((b) => !b.disabled && typeof b.remainingPct === 'number')
-        .map((b) => b.remainingPct);
-      const anyPcts = preferred.buckets
-        .filter((b) => typeof b.remainingPct === 'number')
-        .map((b) => b.remainingPct);
-      const effectiveRemainingPct = enabledPcts.length
-        ? Math.min(...enabledPcts)
-        : anyPcts.length
-        ? Math.min(...anyPcts)
+      const numeric = preferred.buckets.filter((b) => typeof b.remainingPct === 'number');
+      const enabled = numeric.filter((b) => !b.disabled);
+      const candidates = enabled.length ? enabled : numeric;
+      const effectiveRemainingPct = candidates.length
+        ? Math.min(...candidates.map((b) => b.remainingPct))
         : matchedModel?.remainingPct ?? null;
+      let effectiveResetSeconds = 0;
+      if (Number.isFinite(effectiveRemainingPct)) {
+        if (preferred.isPerModelFallback) {
+          effectiveResetSeconds = bWeek?.resetSeconds || 0;
+        } else if (!candidates.length) {
+          effectiveResetSeconds = matchedModel?.resetSeconds || 0;
+        } else {
+          // A tied minimum only has a usable deadline if all its source buckets agree.
+          const sources = candidates.filter((b) => b.remainingPct === effectiveRemainingPct);
+          const reset = sources[0]?.resetSeconds || 0;
+          if (sources.every((b) => (b.resetSeconds || 0) === reset)) effectiveResetSeconds = reset;
+        }
+      }
 
       return {
         groupName: preferred.name,
@@ -2506,6 +2611,7 @@
         bWeek,
         buckets: preferred.buckets,
         effectiveRemainingPct,
+        effectiveResetSeconds,
         modelQuotaPct: matchedModel?.remainingPct ?? null,
       };
     }
@@ -2525,6 +2631,7 @@
         },
         buckets: [],
         effectiveRemainingPct: matchedModel.remainingPct,
+        effectiveResetSeconds: matchedModel.resetSeconds || 0,
         modelQuotaPct: matchedModel.remainingPct,
       };
     }
@@ -2718,6 +2825,7 @@
     fmtPct,
     fmtSec,
     fmtResetTime,
+    fmtCompactResetTime,
     estimateTextTokens,
     isUserTurnBoundary,
     extractUserPromptText,

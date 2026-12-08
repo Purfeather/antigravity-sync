@@ -4,6 +4,53 @@
 })(typeof globalThis !== 'undefined' ? globalThis : window, function () {
   const SWARM_URL_PREFIX = 'plugin://swarm--';
 
+  // Width is in CSS pixels. The stored user preference is independent of both
+  // the iframe's measured floor and any temporary host-space constraint.
+  const DOCK_FALLBACK_MIN = 250;
+  const DOCK_MAX_MIN = 340;
+  const DOCK_DEFAULT_WIDTH = 310;
+  const DOCK_MAX_WIDTH = 480;
+
+  function clampDockMinWidth(measured, chrome = 0) {
+    if (!Number.isFinite(measured) || measured <= 0) return DOCK_FALLBACK_MIN;
+    const extra = Number.isFinite(chrome) ? Math.max(0, chrome) : 0;
+    return Math.min(DOCK_MAX_MIN, Math.max(DOCK_FALLBACK_MIN, Math.ceil(measured + extra)));
+  }
+
+  function clampPinnedDockWidth(preferred, splitWidth, soloMode, measured, chrome) {
+    const floor = clampDockMinWidth(measured, chrome);
+    const wanted = Number.isFinite(preferred) ? Math.round(preferred) : DOCK_DEFAULT_WIDTH;
+    const reserved = soloMode ? 340 : 340 + 308; // main chat, and optional native aux
+    const budget = Number.isFinite(splitWidth) ? Math.max(0, Math.floor(splitWidth) - reserved) : 0;
+    return Math.min(budget, DOCK_MAX_WIDTH, Math.max(floor, wanted));
+  }
+
+  // Trust the host-owned slot identity/URL, never the message or a hostname
+  // merely containing the plugin name. Loopback ports must match on both URLs.
+  function dockWidthTargetOrigin(iframeUrl, slotUrl, sidecarId) {
+    if (sidecarId !== 'agy-claude-studio/studio') return null;
+    function studioOrigin(raw) {
+      const u = new URL(raw);
+      if (u.username || u.password) return null;
+      if (u.protocol === 'plugin:' && !u.port && /^agy-claude-studio--studio(?:-[0-9]+)?$/.test(u.hostname)) {
+        // Chromium may register plugin: as a standard scheme. Only its exact
+        // serialized origin can reply; an opaque "null" sender never matches.
+        return 'plugin://' + u.hostname;
+      }
+      if (/^https?:$/.test(u.protocol) && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) &&
+          (u.pathname === '/' || /^\/agy-claude-studio--studio(?:\/|$)/.test(u.pathname))) return u.origin;
+      return null;
+    }
+    try {
+      const expected = studioOrigin(slotUrl);
+      if (!expected || studioOrigin(iframeUrl) !== expected) return null;
+      // On a slugless loopback mount both independently supplied paths must be root.
+      if ((new URL(slotUrl).pathname === '/') !== (new URL(iframeUrl).pathname === '/') &&
+          /^https?:/.test(expected)) return null;
+      return expected;
+    } catch { return null; }
+  }
+
   // User-generated content & identifiers in Swarm Board sidecar:
   // protected from prose translation while still allowing nested buttons/controls.
   const SWARM_CONTENT_SELECTORS = Object.freeze([
@@ -148,6 +195,7 @@
     }
 
     let currentLang = normalize(initialConfig?.language, 'zh-CN');
+    let depth = initialConfig?.translationDepth === 'keep-terms' ? 'keep-terms' : 'full';
 
     function applyLang(lang) {
       currentLang = normalize(lang, 'zh-CN');
@@ -155,7 +203,7 @@
         doc.documentElement.setAttribute('data-ag-cs-lang', currentLang);
       }
       if (domTranslator && doc) {
-        domTranslator.setLanguage(currentLang, doc);
+        domTranslator.setLanguage(currentLang, doc, false, depth);
       }
     }
 
@@ -175,8 +223,11 @@
               domTranslator.setExtraOptOut(collectOptOut(next), doc);
             }
           }
-          if (Object.prototype.hasOwnProperty.call(next, 'language')) {
-            applyLang(next.language);
+          if (Object.prototype.hasOwnProperty.call(next, 'translationDepth')) {
+            depth = next.translationDepth === 'keep-terms' ? 'keep-terms' : 'full';
+          }
+          if ('language' in next || 'translationDepth' in next) {
+            applyLang(next.language ?? currentLang);
           }
         }
       },
@@ -211,6 +262,8 @@
   }
 
   return {
+    DOCK_FALLBACK_MIN, DOCK_MAX_MIN, DOCK_DEFAULT_WIDTH, DOCK_MAX_WIDTH,
+    clampDockMinWidth, clampPinnedDockWidth, dockWidthTargetOrigin,
     SWARM_URL_PREFIX,
     SWARM_CONTENT_SELECTORS,
     SWARM_NAME_SELECTORS,

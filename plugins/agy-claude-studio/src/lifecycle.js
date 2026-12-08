@@ -299,11 +299,50 @@ function createIdleHostTracker({ maxIdleFailures = 3, keepAlive = false } = {}) 
   };
 }
 
-function normalizeLsHealthzUrl(lsAddress) {
+function resolveLsOrigin(lsAddress) {
   const raw = String(lsAddress || '').trim();
   if (!raw || raw === 'test.invalid') return null;
-  const base = /^https?:\/\//i.test(raw) ? raw.replace(/\/+$/, '') : `http://${raw.replace(/\/+$/, '')}`;
-  return `${base}/healthz`;
+  try {
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : 'http://' + raw);
+    if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeLsHealthzUrl(lsAddress) {
+  const origin = resolveLsOrigin(lsAddress);
+  return origin ? origin + '/healthz' : null;
+}
+
+// This probe tests process liveness, not host identity or application readiness.
+// Never expose this behavior as a transport for requests with data or credentials.
+async function probeHostLiveness(healthzUrl, timeoutMs) {
+  const url = new URL(healthzUrl);
+  const signal = AbortSignal.timeout(timeoutMs);
+  if (url.protocol === 'https:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+      && !url.username && !url.password && url.pathname === '/healthz' && !url.search && !url.hash) {
+    return new Promise((resolve, reject) => {
+      let localPeer = false;
+      // A fresh direct connection, no redirects, and normal certificate validation.
+      const req = require('node:https').get(url, { agent: false, rejectUnauthorized: true, signal }, (res) => {
+        res.destroy();
+        resolve();
+      });
+      req.once('socket', (socket) => socket.once('connect', () => {
+        localPeer = ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(socket.remoteAddress);
+      }));
+      req.once('error', (err) => {
+        // The local TLS listener answered, but the handshake was rejected BEFORE
+        // HTTP data was sent. This alone suffices to keep the watchdog alive.
+        if (localPeer && ['DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN'].includes(err.code)) resolve();
+        else reject(err);
+      });
+    });
+  }
+  const res = await fetch(url, { signal, redirect: 'manual' });
+  await res.body?.cancel();
 }
 
 function startHostWatchdog({
@@ -383,7 +422,7 @@ function startHostWatchdog({
     if (!healthzUrl || polling) return;
     polling = true;
     try {
-      await fetch(healthzUrl, { signal: AbortSignal.timeout(1500) });
+      await probeHostLiveness(healthzUrl, 1500);
       lsFailures = 0;
     } catch {
       lsFailures += 1;
@@ -2081,7 +2120,9 @@ module.exports = {
   isWatcherProcessAlive,
   createSafeLogger,
   createIdleHostTracker,
+  resolveLsOrigin,
   normalizeLsHealthzUrl,
+  probeHostLiveness,
   startHostWatchdog,
   readWatcherLockInfo,
   readWatcherPid,

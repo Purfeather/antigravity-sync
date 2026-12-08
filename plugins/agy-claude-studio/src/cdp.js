@@ -7,7 +7,7 @@ const { execFileSync, spawn } = require('child_process');
 
 const STYLE_ID = 'ag-claude-studio-css';
 const LEGACY_STYLE_ID = 'ag-claude-style-css';
-const PLUGIN_VERSION = '2.4.2';
+const PLUGIN_VERSION = '2.5.1';
 const SETTING_BINDING = '__agClaudeStudioSetting';
 const STARTUP_GRACE_SECONDS = 90;
 const IS_MAC = process.platform === 'darwin';
@@ -119,6 +119,7 @@ const LEGACY_CONFIG_FILE = path.join(ROOT_DIR, 'config.json');
 const CONFIG_FILE =
   CONFIG_FILE_ENV ||
   (PLUGIN_DATA_DIR ? path.join(PLUGIN_DATA_DIR, 'config.json') : LEGACY_CONFIG_FILE);
+const USAGE_CACHE_FILE = path.join(STATE_DIR, 'usage-cache.json');
 
 function atomicWriteFileSync(filePath, content) {
   const dir = path.dirname(filePath);
@@ -140,6 +141,7 @@ const CURRENT_CONFIG_SCHEMA_VERSION = 3;
 const DEFAULT_CONFIG = {
   configSchemaVersion: CURRENT_CONFIG_SCHEMA_VERSION,
   language: 'zh-CN',
+  translationDepth: 'full',
   palette: 'claude',
   glassEffect: true,
   sidebarGlassOpacity: 100,
@@ -154,11 +156,13 @@ const DEFAULT_CONFIG = {
   usageStatsEnabled: true,
   inlineStats: true,
   ringMode: 'quota',
+  quotaRingStyle: 'claude',
   nativeContextRing: 'auto',
   turnBadges: true,
   hudTopBar: true,
   hudTopBarMode: 'remaining',
   hudTopBarQuota: true,
+  hudTopBarQuotaLabel: 'window',
   hudBottomBar: false,
   hudRimProgress: false,
   effortSliderStyle: 'chatgpt',
@@ -166,6 +170,9 @@ const DEFAULT_CONFIG = {
   smoothCaret: true,
   sidebarRestyle: true,
   sidebarCompact: true,
+  sidebarPolish: false,
+  sidebarEmptyCollapse: false,
+  sidebarExtensionsSection: false,
   placeholderStyle: 'studio',
   compactEnhance: true,
   compactPreset: 'clean',
@@ -174,6 +181,11 @@ const DEFAULT_CONFIG = {
   orchestratorSwitch: true,
   pluginPageTranslate: true,
   fileLinkContextMenu: true,
+  imageContextMenu: true,
+  pluginCardContextMenu: true,
+  fileTreeContextMenu: true,
+  compactChatLayout: false,
+  windowUnreadBadge: false,
   conversationFork: true,
   thoughtTranslate: true,
   thoughtAutoTranslate: false,
@@ -192,6 +204,7 @@ const DEFAULT_CONFIG = {
 // Shared declarative schema consumed by inject.js and installer build manifests.
 const CONFIG_VALIDATORS = {
   language: ['zh-CN', 'zh-TW', 'yue', 'en', 'ja'],
+  translationDepth: ['full', 'keep-terms'],
   palette: ['obsidian', 'obsidian-dark', 'claude', 'claude-dark', 'host'],
   glassEffect: 'boolean',
   homeLayout: ['studio', 'classic', 'off'],
@@ -205,11 +218,13 @@ const CONFIG_VALIDATORS = {
   usageStatsEnabled: 'boolean',
   inlineStats: 'boolean',
   ringMode: ['quota', 'quota-used', 'context', 'context-used', 'off'],
+  quotaRingStyle: ['claude', 'apple'],
   nativeContextRing: ['hide', 'auto'],
   turnBadges: 'boolean',
   hudTopBar: 'boolean',
   hudTopBarMode: ['remaining', 'used'],
   hudTopBarQuota: 'boolean',
+  hudTopBarQuotaLabel: ['window', 'reset'],
   hudBottomBar: 'boolean',
   hudRimProgress: 'boolean',
   effortSliderStyle: ['claude', 'chatgpt', 'off'],
@@ -217,13 +232,21 @@ const CONFIG_VALIDATORS = {
   smoothCaret: 'boolean',
   sidebarRestyle: 'boolean',
   sidebarCompact: 'boolean',
+  sidebarPolish: 'boolean',
+  sidebarEmptyCollapse: 'boolean',
+  sidebarExtensionsSection: 'boolean',
   placeholderStyle: ['studio', 'host'],
   compactEnhance: 'boolean',
-  compactPreset: ['empty', 'clean', 'dev', 'continue', 'custom'],
+  compactPreset: ['empty', 'clean', 'dev', 'continue', 'handoff', 'custom'],
   periodicSelector: 'boolean',
   orchestratorSwitch: 'boolean',
   pluginPageTranslate: 'boolean',
   fileLinkContextMenu: 'boolean',
+  imageContextMenu: 'boolean',
+  pluginCardContextMenu: 'boolean',
+  fileTreeContextMenu: 'boolean',
+  compactChatLayout: 'boolean',
+  windowUnreadBadge: 'boolean',
   conversationFork: 'boolean',
   thoughtTranslate: 'boolean',
   thoughtAutoTranslate: 'boolean',
@@ -370,6 +393,8 @@ function sanitizeConfig(raw) {
       }
     }
   }
+  // Locked off while sidebar extensions remains a Labs demo.
+  out.sidebarExtensionsSection = false;
   if (!Number.isInteger(out.pollIntervalMs) || out.pollIntervalMs < 250 || out.pollIntervalMs > 60000) {
     out.pollIntervalMs = DEFAULT_CONFIG.pollIntervalMs;
   }
@@ -660,40 +685,43 @@ function updateConfigSetting(key, value, configPath = CONFIG_FILE) {
 
 const LOOPBACK_NO_PROXY_ENTRIES = ['localhost', '127.0.0.1', '::1', '[::1]'];
 
-// Append missing loopback hosts to NO_PROXY / no_proxy without clobbering user entries.
+// Clients differ on which spelling wins. Publish the same ordered union to both;
+// a lone wildcard must stay a lone wildcard for Node's built-in env proxy agent.
 function ensureLoopbackNoProxy(env = process.env) {
-  for (const key of ['NO_PROXY', 'no_proxy']) {
-    const current = String(env[key] || '');
-    const have = new Set(current.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
-    const missing = LOOPBACK_NO_PROXY_ENTRIES.filter((h) => !have.has(h));
-    if (missing.length === 0) continue;
-    const base = current.replace(/[\s,]+$/, '');
-    env[key] = base ? base + ',' + missing.join(',') : missing.join(',');
+  const entries = new Map();
+  for (const raw of [env.NO_PROXY, env.no_proxy, ...LOOPBACK_NO_PROXY_ENTRIES]) {
+    for (const token of String(raw || '').split(/[,\s]+/)) {
+      if (token && !entries.has(token.toLowerCase())) entries.set(token.toLowerCase(), token);
+    }
   }
+  const all = [env.NO_PROXY, env.no_proxy].some(value => String(value || '').trim() === '*');
+  const value = all ? '*' : [...entries.values()].join(',');
+  env.NO_PROXY = env.no_proxy = value;
   return env;
 }
 
 // Long-running background processes must not pin the plugin directory as their cwd
 // (a locked cwd blocks in-place upgrades on Windows). Call from entrypoints only.
 function prepareBackgroundProcess({ stateDir = STATE_DIR, env = process.env, chdir = process.chdir.bind(process), createDir = true, fallbackDir = os.tmpdir() } = {}) {
-  let changedDir = false;
-  try {
-    const resolvedRoot = path.resolve(ROOT_DIR);
-    let targetDir = '';
-    if (stateDir && path.resolve(stateDir) !== resolvedRoot) {
-      if (createDir) fs.mkdirSync(stateDir, { recursive: true });
-      if (fs.existsSync(stateDir)) targetDir = stateDir;
-    }
-    if (!targetDir && fallbackDir && path.resolve(fallbackDir) !== resolvedRoot && fs.existsSync(fallbackDir)) {
-      targetDir = fallbackDir;
-    }
-    if (targetDir) {
-      chdir(targetDir);
-      changedDir = true;
-    }
-  } catch {}
   ensureLoopbackNoProxy(env);
-  return { changedDir };
+  const outsideInstall = (dir) => {
+    const rel = path.relative(ROOT_DIR, dir);
+    return path.isAbsolute(rel) || rel === '..' || rel.startsWith('..' + path.sep);
+  };
+  for (const [dir, create] of [[stateDir, createDir], [fallbackDir, false]]) {
+    if (!dir) continue;
+    try {
+      const target = path.resolve(dir);
+      if (!outsideInstall(target)) continue;
+      if (create) fs.mkdirSync(target, { recursive: true });
+      if (!outsideInstall(fs.realpathSync.native(target))) continue;
+      chdir(target);
+      return { changedDir: true };
+    } catch {
+      // Missing/read-only state dir or denied chdir: try the independent temp dir.
+    }
+  }
+  return { changedDir: false };
 }
 
 function resolvePortCandidates() {
@@ -806,40 +834,561 @@ function isInjectableTarget(t) {
   return isAntigravityPageTarget(t);
 }
 
-async function listPages(port) {
+async function listPages(port, { redirect = 'follow' } = {}) {
   const res = await fetch(`http://127.0.0.1:${port}/json/list`, {
     signal: AbortSignal.timeout(2000),
+    redirect,
   });
   const targets = await res.json();
   return targets.filter(isInjectableTarget);
 }
 
-// Limit the OS bridge to a conversation or IDE workbench, not every local preview.
-function isFileActionDocument(page, url) {
+// Limit the OS bridge to a conversation, plugins page, usage-eligible route, or IDE workbench.
+function isBindingDocument(page, url, fileAction) {
   if (!isAntigravityPageTarget({ ...page, url })) return false;
-  const initial = new URL(page.url), live = new URL(url);
+  let initial, live;
+  try { initial = new URL(page.url); live = new URL(url); } catch { return false; }
   if (initial.protocol !== live.protocol || initial.host !== live.host) return false;
-  return isLoopbackHttpUrl(url) ? /^\/c\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(live.pathname)
-    : /\/workbench(?:\.desktop)?(?:\.main)?\.html$/i.test(live.pathname);
+  if (!fileAction) return true;
+  if (!isLoopbackHttpUrl(url)) return /\/workbench(?:\.desktop)?(?:\.main)?\.html$/i.test(live.pathname);
+  if (fileAction === 'plugin') {
+    return /^\/(?:customizations(?:\/[a-z0-9_-]+)?|plugins(?:\/[a-z0-9_-]+)?)\/?$/i.test(live.pathname);
+  }
+  if (fileAction === 'usage') {
+    return /^\/(?:$|c\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$|customizations(?:\/[a-z0-9_-]+)?\/?$|plugins(?:\/[a-z0-9_-]+)?\/?$)/i.test(live.pathname);
+  }
+  return /^\/c\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(live.pathname);
 }
 
 // Runtime supplies the world/frame mapping; never take either ID from the binding payload.
 function trackBindingSource(session, page) {
   const worlds = new Map();
+  const revisions = new WeakMap();
+  const invalidate = frameId => {
+    for (const world of worlds.values()) if (world.auxData.frameId === frameId) {
+      revisions.set(world, (revisions.get(world) || 0) + 1);
+    }
+  };
+  session.on('Page.frameNavigated', ({ frame }) => invalidate(frame.id));
+  session.on('Page.navigatedWithinDocument', ({ frameId }) => invalidate(frameId));
+  session.on('Page.frameDetached', ({ frameId }) => invalidate(frameId));
   session.on('Runtime.executionContextCreated', ({ context }) => {
     worlds.delete(context.id);
     if (context.auxData?.isDefault === true && context.auxData.frameId) worlds.set(context.id, context);
   });
   session.on('Runtime.executionContextDestroyed', ({ executionContextId }) => worlds.delete(executionContextId));
   session.on('Runtime.executionContextsCleared', () => worlds.clear());
-  return async (id, fileAction = true) => {
+  const documentFor = async (id, fileAction = true) => {
     const world = worlds.get(id);
-    if (!world || page.type !== 'page' || !isAntigravityPageTarget(page)) return false;
+    if (!world || page.type !== 'page' || !isAntigravityPageTarget(page)) return null;
     const tree = await session.send('Page.getFrameTree').catch(() => null);
     const frame = tree?.frameTree?.frame;
     return !session.closed && worlds.get(id) === world && frame?.id === world.auxData.frameId &&
-      !frame.parentId && (fileAction ? isFileActionDocument(page, frame.url) : isAntigravityPageTarget({ ...page, url: frame.url }));
+      !frame.parentId && isBindingDocument(page, frame.url, fileAction)
+      ? frame : null;
   };
+  const allowed = async (id, fileAction = true) => Boolean(await documentFor(id, fileAction));
+  allowed.documentFor = documentFor;
+  allowed.revision = id => revisions.get(worlds.get(id)) || 0;
+  // CDP's numeric IDs can be reused after navigation. Keep outbound replies
+  // pinned to the original globally unique context, or do not deliver them.
+  allowed.contextToken = id => {
+    const token = worlds.get(id)?.uniqueId;
+    return typeof token === 'string' && token ? token : null;
+  };
+  return allowed;
+}
+
+// Capture identity before yielding; CDP can reuse numeric IDs and SPA routes can
+// change within one world. Missing identity is not sufficient authorization.
+async function captureBindingDocument(session, trustedSource, id, strict = true) {
+  const token = trustedSource.contextToken?.(id);
+  const revision = trustedSource.revision?.(id);
+  const sameWorld = () => !session.closed && trustedSource.contextToken?.(id) === token &&
+    trustedSource.revision?.(id) === revision;
+  if (!token || !sameWorld()) return null;
+  const frame = await trustedSource.documentFor(id, strict);
+  if (!frame?.id || !frame.loaderId || !sameWorld()) return null;
+  const { id: frameId, loaderId } = frame;
+  const href = f => f.url + (f.urlFragment || '');
+  const url = href(frame);
+  const current = async () => {
+    if (!sameWorld()) return false;
+    const live = await trustedSource.documentFor(id, strict);
+    return sameWorld() && live?.id === frameId && live.loaderId === loaderId && href(live) === url;
+  };
+  // A same-document route may change while the CDP command is in transit.
+  const onRoute = expr => 'location.href === ' + JSON.stringify(url) + ' && ' + expr;
+  const evaluate = async expr => {
+    if (!await current()) return null;
+    return session.send('Runtime.evaluate', {
+      uniqueContextId: token, expression: onRoute(expr), returnByValue: true,
+    }).catch(() => null);
+  };
+  return { url, current, sameWorld, evaluate };
+}
+
+async function readOriginWorkspaceUris(origin, conversationId) {
+  let projectId = '';
+  try {
+    const raw = new URL(origin.url).searchParams.get('project') || '';
+    if (/^[a-zA-Z0-9_-]{1,80}$/.test(raw)) projectId = raw;
+  } catch {}
+  if (!conversationId && !projectId) return [];
+  const expr = `(() => {
+    const cid = ${JSON.stringify(conversationId || '')};
+    const pid = ${JSON.stringify(projectId)};
+    const root = document.getElementById('root') || document.body?.firstElementChild;
+    const fk = root && Object.keys(root).find(k => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$'));
+    if (!fk) return [];
+    const seen = new Set();
+    const q = [root[fk]];
+    let store = null;
+    for (let steps = 0; q.length && !store && steps < 4000; steps++) {
+      const f = q.shift();
+      if (!f || seen.has(f)) continue;
+      seen.add(f);
+      const p = f.memoizedProps;
+      const s = p && (p.store || p.value?.store);
+      if (s && typeof s.getState === 'function') { store = s; break; }
+      if (f.child) q.push(f.child);
+      if (f.sibling) q.push(f.sibling);
+    }
+    const st = store?.getState?.();
+    if (!st || typeof st !== 'object') return [];
+    const uris = new Set();
+    const add = u => { if (typeof u === 'string' && u.length <= 4096 && /^file:\\/\\//i.test(u)) uris.add(u); };
+    const addWorkspaces = entry => {
+      if (!entry || typeof entry !== 'object') return;
+      for (const list of [entry.workspaces, entry.trajectoryMetadata?.workspaces]) {
+        if (!Array.isArray(list)) continue;
+        for (const ws of list) add(ws?.workspaceFolderAbsoluteUri);
+      }
+    };
+    if (cid) {
+      for (const v of Object.values(st)) {
+        if (!v || typeof v !== 'object') continue;
+        if (v.trajectorySummaries?.[cid]) addWorkspaces(v.trajectorySummaries[cid]);
+        if (v.summaries?.[cid]) addWorkspaces(v.summaries[cid]);
+        if (v.queries && typeof v.queries === 'object') {
+          for (const qv of Object.values(v.queries)) {
+            if (qv?.data?.trajectorySummaries?.[cid]) addWorkspaces(qv.data.trajectorySummaries[cid]);
+          }
+        }
+      }
+      const ncw = st.newConvoWorkspace?.workspaceUrisByCascadeId?.[cid];
+      if (Array.isArray(ncw)) for (const u of ncw) add(u);
+      else add(ncw);
+    }
+    if (pid && Array.isArray(st.sidebarProjects?.projects)) {
+      for (const proj of st.sidebarProjects.projects) {
+        if (proj?.id === pid && Array.isArray(proj.folderUris)) {
+          for (const u of proj.folderUris) add(u);
+        }
+      }
+    }
+    return Array.from(uris).slice(0, 64);
+  })()`;
+  const res = await origin.evaluate(expr);
+  const val = res?.result?.value;
+  return Array.isArray(val) ? val.filter(u => typeof u === 'string').slice(0, 64) : [];
+}
+
+// Both Node watchers use one gate. Recheck the exact initiating document after async
+// workspace lookup, and return the response ONLY to its original execution context.
+async function handleFileMenuBinding({ msg, session, executionContextId, trustedSource, enabled, action }) {
+  const { requestId, mode } = msg || {};
+  if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(requestId) ||
+      typeof mode !== 'string' || mode.length > 20 || !enabled()) return;
+  const strictMode = msg?.source === 'plugin' ? 'plugin' : true;
+  const origin = await captureBindingDocument(session, trustedSource, executionContextId, strictMode);
+  if (!origin || !origin.sameWorld() || !enabled()) return;
+  const stillCurrent = async () => enabled() && await origin.current() && enabled();
+  // A renderer payload cannot authorize an artifact directory by supplying someone else's conversation ID.
+  const conversationId = /^\/c\/([a-f0-9-]{36})\/?$/i.exec(new URL(origin.url).pathname)?.[1] || '';
+  const fallbackWorkspaceUris = () => readOriginWorkspaceUris(origin, conversationId);
+  let result;
+  try {
+    const perform = action || (await import('../sidecars/studio/server/file-menu.mjs')).performFileMenuAction;
+    result = await perform(msg, {
+      stillCurrent,
+      conversationId,
+      fallbackWorkspaceUris,
+      allowExternalChatActions: msg?.source === 'chat',
+    });
+  } catch { result = { ok: false, reason: 'unavailable' }; }
+  if (!await stillCurrent()) return;
+  const reply = { requestId, mode, ok: result.ok === true };
+  if (result.reason) reply.reason = result.reason;
+  if (mode === 'list-tools' && reply.ok) reply.tools = result.tools;
+  await origin.evaluate('window.__agClaudeStudio?.onFileLinkActionResult?.(' + JSON.stringify(reply) + ')');
+}
+
+const USAGE_CACHE_MAX_DELETED = 2000;
+const USAGE_CACHE_MAX_TOTAL = 10000;
+const USAGE_CACHE_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const usageCacheWriteChains = new Map();
+
+function isSafeCacheKey(key, maxLen = 128) {
+  return typeof key === 'string' && key.length > 0 && key.length <= maxLen && !USAGE_CACHE_FORBIDDEN_KEYS.has(key);
+}
+
+function nonNegNum(val) {
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function sanitizeUsageCacheRecord(raw, fallbackId = '') {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!raw.days || typeof raw.days !== 'object' || Array.isArray(raw.days)) return null;
+  const days = Object.create(null);
+  let dayCount = 0;
+  for (const [dk, dayRaw] of Object.entries(raw.days)) {
+    if (dayCount >= 2000) break;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dk) || !dayRaw || typeof dayRaw !== 'object' || Array.isArray(dayRaw)) continue;
+    const hours = new Array(24).fill(0);
+    if (Array.isArray(dayRaw.hours)) {
+      for (let h = 0; h < 24; h += 1) hours[h] = Math.floor(nonNegNum(dayRaw.hours[h]));
+    }
+    const models = Object.create(null);
+    if (dayRaw.models && typeof dayRaw.models === 'object' && !Array.isArray(dayRaw.models)) {
+      let modelCount = 0;
+      for (const [mId, mRaw] of Object.entries(dayRaw.models)) {
+        if (modelCount >= 100) break;
+        if (!isSafeCacheKey(mId, 160) || !mRaw || typeof mRaw !== 'object' || Array.isArray(mRaw)) continue;
+        models[mId] = {
+          input: nonNegNum(mRaw.input),
+          output: nonNegNum(mRaw.output),
+          cacheRead: nonNegNum(mRaw.cacheRead),
+          cacheWrite: nonNegNum(mRaw.cacheWrite),
+          total: nonNegNum(mRaw.total),
+          calls: Math.floor(nonNegNum(mRaw.calls)),
+        };
+        modelCount += 1;
+      }
+    }
+    days[dk] = {
+      calls: Math.floor(nonNegNum(dayRaw.calls)),
+      input: nonNegNum(dayRaw.input),
+      output: nonNegNum(dayRaw.output),
+      cacheRead: nonNegNum(dayRaw.cacheRead),
+      cacheWrite: nonNegNum(dayRaw.cacheWrite),
+      total: nonNegNum(dayRaw.total),
+      hours,
+      models,
+    };
+    dayCount += 1;
+  }
+  const cascadeId = typeof raw.cascadeId === 'string' && raw.cascadeId.length <= 128 ? raw.cascadeId : fallbackId;
+  const out = {
+    cascadeId,
+    stepCount: Math.floor(nonNegNum(raw.stepCount)),
+    summaryStepCount: Math.floor(nonNegNum(raw.summaryStepCount)),
+    lastModifiedSec: Math.floor(nonNegNum(raw.lastModifiedSec)),
+    subagent: Boolean(raw.subagent),
+    calls: Math.floor(nonNegNum(raw.calls)),
+    days,
+  };
+  if (typeof raw.homeVersion === 'string' && raw.homeVersion.length <= 200) out.homeVersion = raw.homeVersion;
+  if (raw.deleted === true) out.deleted = true;
+  if (raw.orphanLocal === true) out.orphanLocal = true;
+  if (raw.cloud === true) out.cloud = true;
+  return out;
+}
+
+function readUsageCacheEnvelopeStrict(filePath = USAGE_CACHE_FILE) {
+  const conversations = Object.create(null);
+  const tombstones = Object.create(null);
+  let rawText;
+  try {
+    rawText = fs.readFileSync(filePath, 'utf8');
+  } catch (err) {
+    if (err?.code === 'ENOENT') return { conversations, tombstones };
+    throw err;
+  }
+  const parsed = parseJsonText(rawText);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('invalid_usage_cache_payload');
+  }
+  const source = parsed.conversations && typeof parsed.conversations === 'object' && !Array.isArray(parsed.conversations)
+    ? parsed.conversations
+    : parsed;
+  for (const [id, raw] of Object.entries(source)) {
+    if (!isSafeCacheKey(id)) continue;
+    const clean = sanitizeUsageCacheRecord(raw, id);
+    if (clean) conversations[id] = clean;
+  }
+  if (parsed.tombstones && typeof parsed.tombstones === 'object' && !Array.isArray(parsed.tombstones)) {
+    for (const [id, ts] of Object.entries(parsed.tombstones)) {
+      if (!isSafeCacheKey(id)) continue;
+      const n = Math.floor(nonNegNum(ts));
+      if (n > 0) tombstones[id] = n;
+    }
+  }
+  return { conversations, tombstones };
+}
+
+function readUsageCache(filePath = USAGE_CACHE_FILE) {
+  try {
+    return readUsageCacheEnvelopeStrict(filePath).conversations;
+  } catch {
+    return Object.create(null);
+  }
+}
+
+function writeFileStrictAtomicSync(filePath, content) {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    fs.writeFileSync(tmpPath, content, 'utf8');
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        fs.renameSync(tmpPath, filePath);
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (err?.code !== 'EPERM' && err?.code !== 'EBUSY') break;
+      }
+    }
+    throw lastErr || new Error('atomic_rename_failed');
+  } catch (err) {
+    try { fs.unlinkSync(tmpPath); } catch {}
+    throw err;
+  }
+}
+
+function isIncomingUsageFresh(existing, incoming) {
+  if (!existing) return true;
+  const exMod = Number(existing.lastModifiedSec || 0);
+  const inMod = Number(incoming.lastModifiedSec || 0);
+  if (inMod > exMod) return true;
+  if (inMod < exMod) return false;
+  const exCalls = Number(existing.calls || 0);
+  const inCalls = Number(incoming.calls || 0);
+  return inCalls >= exCalls;
+}
+
+function isCloudUsageRecord(rec) {
+  return Boolean(rec && (rec.cloud === true || (typeof rec.homeVersion === 'string' && rec.homeVersion.endsWith('|true'))));
+}
+
+function mergeAndSaveUsageCacheSync(patch, filePath = USAGE_CACHE_FILE) {
+  const { conversations: merged, tombstones } = readUsageCacheEnvelopeStrict(filePath);
+  const removedSet = new Set();
+  if (Array.isArray(patch?.removed)) {
+    for (const rawEntry of patch.removed) {
+      const isObj = rawEntry && typeof rawEntry === 'object' && !Array.isArray(rawEntry);
+      const id = isObj ? rawEntry.id : rawEntry;
+      if (!isSafeCacheKey(id)) continue;
+      const obsMod = isObj && Number.isFinite(Number(rawEntry.lastModifiedSec)) ? Number(rawEntry.lastModifiedSec) : NaN;
+      const obsCalls = isObj && Number.isFinite(Number(rawEntry.calls)) ? Number(rawEntry.calls) : NaN;
+      // Only remove pruned deleted or zero-call records whose disk revision is not newer than observed.
+      if (!Object.hasOwn(merged, id)) {
+        removedSet.add(id);
+        continue;
+      }
+      const existing = merged[id];
+      if (isCloudUsageRecord(existing)) continue;
+      if (existing.deleted !== true && Number(existing.calls || 0) > 0) continue;
+      const exMod = Number(existing.lastModifiedSec || 0);
+      const exCalls = Number(existing.calls || 0);
+      if (!Number.isFinite(obsMod) && exMod > 0) continue;
+      if (Number.isFinite(obsMod) && (exMod > obsMod || (exMod === obsMod && Number.isFinite(obsCalls) && exCalls > obsCalls))) continue;
+      tombstones[id] = Math.max(Number(tombstones[id] || 0), exMod, 1);
+      removedSet.add(id);
+      delete merged[id];
+    }
+  }
+  const upsertSet = new Set();
+  if (patch?.upsert && typeof patch.upsert === 'object' && !Array.isArray(patch.upsert)) {
+    for (const [id, raw] of Object.entries(patch.upsert)) {
+      if (!isSafeCacheKey(id) || removedSet.has(id)) continue;
+      const clean = sanitizeUsageCacheRecord(raw, id);
+      if (!clean) continue;
+      // Reject stale upserts that would resurrect a pruned/removed record.
+      if (!Object.hasOwn(merged, id) && Object.hasOwn(tombstones, id) && Number(clean.lastModifiedSec || 0) <= Number(tombstones[id] || 0)) {
+        continue;
+      }
+      const existing = Object.hasOwn(merged, id) ? merged[id] : null;
+      if (existing && !isIncomingUsageFresh(existing, clean)) continue;
+      if (isCloudUsageRecord(existing)) {
+        clean.cloud = true;
+      }
+      delete tombstones[id];
+      merged[id] = clean;
+      upsertSet.add(id);
+    }
+  }
+  if (patch?.deletedFlags && typeof patch.deletedFlags === 'object' && !Array.isArray(patch.deletedFlags)) {
+    for (const [id, rawFlag] of Object.entries(patch.deletedFlags)) {
+      if (!isSafeCacheKey(id) || removedSet.has(id) || upsertSet.has(id)) continue;
+      if (!Object.hasOwn(merged, id)) continue;
+      const isObj = rawFlag && typeof rawFlag === 'object' && !Array.isArray(rawFlag);
+      const flag = isObj ? rawFlag.deleted : rawFlag;
+      if (typeof flag !== 'boolean') continue;
+      if (flag === true) {
+        if (isCloudUsageRecord(merged[id])) continue;
+        // Require observed revision so a stale or unversioned window cannot mark an active record deleted and trigger tombstone pruning.
+        const obsMod = isObj && Number.isFinite(Number(rawFlag.lastModifiedSec)) ? Number(rawFlag.lastModifiedSec) : NaN;
+        const obsCalls = isObj && Number.isFinite(Number(rawFlag.calls)) ? Number(rawFlag.calls) : NaN;
+        if (!Number.isFinite(obsMod)) continue;
+        const exMod = Number(merged[id].lastModifiedSec || 0);
+        const exCalls = Number(merged[id].calls || 0);
+        if (exMod > obsMod || (exMod === obsMod && Number.isFinite(obsCalls) && exCalls > obsCalls)) continue;
+      }
+      const next = { ...merged[id] };
+      if (flag === true) next.deleted = true;
+      else delete next.deleted;
+      merged[id] = next;
+    }
+  }
+  const deleted = [];
+  for (const [id, rec] of Object.entries(merged)) {
+    if (rec.deleted) deleted.push([id, Number(rec.lastModifiedSec || 0)]);
+  }
+  if (deleted.length > USAGE_CACHE_MAX_DELETED) {
+    deleted.sort((a, b) => a[1] - b[1]);
+    for (let i = 0; i < deleted.length - USAGE_CACHE_MAX_DELETED; i += 1) {
+      const [id, mod] = deleted[i];
+      tombstones[id] = Math.max(Number(tombstones[id] || 0), mod, 1);
+      delete merged[id];
+    }
+  }
+  const allEntries = Object.entries(merged);
+  if (allEntries.length > USAGE_CACHE_MAX_TOTAL) {
+    allEntries.sort((a, b) => {
+      const delDiff = (b[1].deleted ? 1 : 0) - (a[1].deleted ? 1 : 0);
+      if (delDiff !== 0) return delDiff;
+      return Number(a[1].lastModifiedSec || 0) - Number(b[1].lastModifiedSec || 0);
+    });
+    for (let i = 0; i < allEntries.length - USAGE_CACHE_MAX_TOTAL; i += 1) {
+      const [id, rec] = allEntries[i];
+      tombstones[id] = Math.max(Number(tombstones[id] || 0), Number(rec.lastModifiedSec || 0), 1);
+      delete merged[id];
+    }
+  }
+  const tombEntries = Object.entries(tombstones);
+  if (tombEntries.length > USAGE_CACHE_MAX_DELETED) {
+    tombEntries.sort((a, b) => Number(a[1] || 0) - Number(b[1] || 0));
+    for (let i = 0; i < tombEntries.length - USAGE_CACHE_MAX_DELETED; i += 1) {
+      delete tombstones[tombEntries[i][0]];
+    }
+  }
+  const payload = JSON.stringify({
+    schemaVersion: 1,
+    updatedAt: Date.now(),
+    conversations: merged,
+    tombstones,
+  });
+  writeFileStrictAtomicSync(filePath, payload);
+  return { ok: true, count: Object.keys(merged).length };
+}
+
+function mergeAndSaveUsageCache(patch, filePath = USAGE_CACHE_FILE) {
+  const key = path.resolve(filePath);
+  const prev = usageCacheWriteChains.get(key) || Promise.resolve();
+  const next = prev.catch(() => {}).then(() => mergeAndSaveUsageCacheSync(patch, filePath));
+  usageCacheWriteChains.set(key, next);
+  const cleanup = () => {
+    if (usageCacheWriteChains.get(key) === next) usageCacheWriteChains.delete(key);
+  };
+  next.then(cleanup, cleanup);
+  return next;
+}
+
+function resolveHostConversationsDir({ env = process.env, homeDir = os.homedir() } = {}) {
+  const appData = expandedPath(env?.ANTIGRAVITY_APP_DATA_DIR);
+  if (appData) return path.join(path.resolve(appData), 'conversations');
+  return path.join(homeDir, '.gemini', 'antigravity', 'conversations');
+}
+
+// Read-only directory metadata scan: ONLY inspects filenames (UUID) and fs.stat mtime/size.
+// NEVER opens or reads any SQLite .db or .pb conversation file contents.
+function listLocalConversationFilesWithStatus(conversationsDir = resolveHostConversationsDir()) {
+  const byId = new Map();
+  let hadStatError = false;
+  try {
+    if (!conversationsDir) return { ok: true, complete: true, files: [] };
+    let entries;
+    try {
+      entries = fs.readdirSync(conversationsDir, { withFileTypes: true });
+    } catch (err) {
+      if (err?.code === 'ENOENT') return { ok: true, complete: true, files: [] };
+      return { ok: false, complete: false, files: [] };
+    }
+    for (const ent of entries) {
+      if (!ent || ent.isDirectory() || ent.isSymbolicLink()) continue;
+      const m = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(db|pb)$/i.exec(ent.name);
+      if (!m) continue;
+      const id = m[1].toLowerCase();
+      const ext = m[2].toLowerCase();
+      let st;
+      try {
+        st = fs.statSync(path.join(conversationsDir, ent.name));
+      } catch {
+        hadStatError = true;
+        continue;
+      }
+      if (!st.isFile()) continue;
+      const mtimeSec = Math.floor(Number(st.mtimeMs || 0) / 1000);
+      const size = Math.floor(Number(st.size || 0));
+      const existing = byId.get(id);
+      if (!existing || (ext === 'db' && existing.ext !== 'db') || mtimeSec > existing.mtimeSec) {
+        byId.set(id, { id, mtimeSec, size, ext });
+      }
+    }
+  } catch {
+    return { ok: false, complete: false, files: [] };
+  }
+  const truncated = byId.size > 5000;
+  const files = Array.from(byId.values())
+    .sort((a, b) => b.mtimeSec - a.mtimeSec)
+    .slice(0, 5000)
+    .map(({ id, mtimeSec, size }) => ({ id, mtimeSec, size }));
+  return { ok: true, complete: !hadStatError && !truncated, files };
+}
+
+function listLocalConversationFiles(conversationsDir = resolveHostConversationsDir()) {
+  return listLocalConversationFilesWithStatus(conversationsDir).files;
+}
+
+async function handleUsageCacheBinding({
+  msg, session, executionContextId, trustedSource, enabled,
+  config = () => readConfig(),
+  usageCacheFile = USAGE_CACHE_FILE,
+  conversationsDir = resolveHostConversationsDir(),
+}) {
+  const action = msg?.action;
+  const requestId = msg?.requestId;
+  const homeEnabled = () => Boolean(enabled() && config()?.homeLayout === 'studio');
+  if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(requestId) || !homeEnabled()) return;
+  const origin = await captureBindingDocument(session, trustedSource, executionContextId, 'usage');
+  if (!origin || !origin.sameWorld() || !homeEnabled()) return;
+  let reply;
+  try {
+    if (action === 'usageCacheLoad') {
+      const { conversations: records } = readUsageCacheEnvelopeStrict(usageCacheFile);
+      reply = { requestId, action: 'load', ok: true, records };
+    } else if (action === 'usageCacheSave') {
+      const res = await mergeAndSaveUsageCache({
+        upsert: msg.upsert,
+        deletedFlags: msg.deletedFlags,
+        removed: msg.removed,
+      }, usageCacheFile);
+      reply = { requestId, action: 'save', ok: Boolean(res?.ok), count: Number(res?.count || 0) };
+    } else if (action === 'listLocalConversations') {
+      const listed = listLocalConversationFilesWithStatus(conversationsDir);
+      reply = { requestId, action: 'listLocal', ok: listed.ok, complete: listed.complete, files: listed.files };
+    } else {
+      return;
+    }
+  } catch {
+    reply = { requestId, action, ok: false };
+  }
+  if (!origin.sameWorld() || !homeEnabled()) return;
+  await origin.evaluate('window.__agClaudeStudio?.onUsageCacheResult?.(' + JSON.stringify(reply) + ')').catch(() => {});
 }
 
 class CdpSession {
@@ -948,6 +1497,7 @@ const STYLE_PARTS = [
   'styles/shell-and-home.css',
   'styles/composer.css',
   'styles/mascot-and-conversation.css',
+  'styles/left-sidebar.css',
   'styles/settings.css',
   'styles/token-hud.css',
   'styles/effort-and-caret.css',
@@ -986,6 +1536,7 @@ const RUNTIME_PARTS = [
   'runtime/periodic-selector.js',
   'runtime/caret-and-footer.js',
   'runtime/dock.js',
+  'runtime/left-sidebar.js',
   'runtime/composer-layout.js',
   'runtime/page-translation.js',
   'runtime/thought-translation.js',
@@ -1092,8 +1643,18 @@ function readPinnedPluginIcons(pinnedSidecarIds, opts = {}) {
 
 const FRAME_EARLY_SKIP_GUARD_JS = `const _agSkip=(()=>{const l=globalThis.location,p=(l?.protocol||'').toLowerCase();if(!p)return 0;if(/^(about|blob|data|chrome(-extension)?|devtools|vscode-webview|agy-favicon):$/.test(p))return 1;let u,sf=0;if(l.href)try{u=new URL(l.href)}catch{}const pn=l.pathname||u?.pathname||'';try{const w=globalThis.window;sf=!!w?.top&&w.top!=w}catch{sf=1}if(p=='plugin:')return!/^swarm--/i.test(l.hostname||l.host||u?.hostname||'')&&!/^plugin:\\/\\/swarm--/i.test(l.href||'');if(/^(vscode-)?file:$/.test(p))return sf||/\\.pdf$/i.test(pn);if(/^https?:$/.test(p)){if(!sf)return 0;const hs=(l.hostname||u?.hostname||'').toLowerCase();return!/^(127\\.0\\.0\\.1|localhost|::1|\\[::1\\])$/.test(hs)||!(/(^\\?|&)extension(View|Variant)(=|&|$)/i.test(u?.search||l.search||'')||/\\/c\\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(\\/|$)/i.test(pn))}return 0})();`;
 
+// Only renderer switches and precomputed display overrides may cross the CDP boundary.
+// In particular, never serialize credentials, endpoints, or prompts from ai-translate.json.
+const RENDERER_OVERRIDE_FIELDS = new Set(['i18nOptOutSelectors', 'periodicOverride', 'pinnedPluginIcons', 'i18nPackOverride', 'i18nPackHash']);
+
+function rendererConfig(customConfig) {
+  return Object.fromEntries(Object.entries(customConfig || readConfig()).filter(
+    ([key]) => Object.hasOwn(DEFAULT_CONFIG, key) || RENDERER_OVERRIDE_FIELDS.has(key)
+  ));
+}
+
 function buildInjectExpression(customConfig) {
-  const config = customConfig || readConfig();
+  const config = rendererConfig(customConfig);
   const css = readCss();
   const bundle = readRuntimeBundle();
   const codeHash = computeHash(bundle);
@@ -1247,7 +1808,7 @@ function buildInjectExpression(customConfig) {
 }
 
 function buildConfigScriptExpression(customConfig, expectedCodeHash) {
-  const config = customConfig || readConfig();
+  const config = rendererConfig(customConfig);
   const expectedHash = expectedCodeHash || '';
   const extraOptOut = resolveExtraI18nOptOutSelectors(config);
   const periodicOverride = readPeriodicOverride();
@@ -2212,7 +2773,7 @@ function resolveLocalFileUri(rawInput, platform = process.platform) {
   return value.slice(1).replace(/\//g, '\\');
 }
 
-function prepareLocalFileAction({ mode, target, platform = process.platform, fsApi = fs } = {}) {
+function prepareLocalFileAction({ mode, target, platform = process.platform, fsApi = fs, childEnv = process.env } = {}) {
   let resolved = resolveLocalFileUri(target, platform);
   if (!resolved || (mode !== 'open' && mode !== 'reveal')) return { ok: false, reason: 'invalid-path', mode };
   if (platform === 'win32') {
@@ -2220,7 +2781,7 @@ function prepareLocalFileAction({ mode, target, platform = process.platform, fsA
     // helper checks drive type and each component before querying the target.
     const command = 'try { Add-Type -LiteralPath $env:AGY_FILE_HELPER -ErrorAction Stop; if ([AgyClaudeStudio.WindowsFileAction]::Run($env:AGY_FILE_URI,$env:AGY_FILE_MODE)) { exit 0 } } catch {}; exit 1';
     const bin = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    return { ok: true, mode, bin, args: ['-NoProfile', '-NonInteractive', '-STA', '-Command', command], options: { windowsHide: true, stdio: 'ignore', env: { ...process.env, AGY_FILE_HELPER: path.join(ROOT_DIR, 'scripts', 'WindowsFileAction.cs'), AGY_FILE_URI: target, AGY_FILE_MODE: mode } } };
+    return { ok: true, mode, bin, args: ['-NoProfile', '-NonInteractive', '-STA', '-Command', command], options: { windowsHide: true, stdio: 'ignore', env: { ...childEnv, AGY_FILE_HELPER: path.join(ROOT_DIR, 'scripts', 'WindowsFileAction.cs'), AGY_FILE_URI: target, AGY_FILE_MODE: mode } } };
   }
   let stat;
   try {
@@ -2235,7 +2796,7 @@ function prepareLocalFileAction({ mode, target, platform = process.platform, fsA
   // Explicit Finder for directories: an unlisted package can never launch itself.
   const args = mac ? (mode === 'reveal' ? ['-R', resolved] : dir ? ['-a', 'Finder', resolved] : [resolved])
     : [mode === 'reveal' ? path.posix.dirname(resolved) : resolved];
-  return { ok: true, mode, bin: mac ? '/usr/bin/open' : 'xdg-open', args, options: { detached: true, stdio: 'ignore' } };
+  return { ok: true, mode, bin: mac ? '/usr/bin/open' : '/usr/bin/xdg-open', args, options: { detached: true, stdio: 'ignore', env: childEnv } };
 }
 
 const WINDOWS_FILE_ACTION_MAIN_CS = [
@@ -2246,6 +2807,7 @@ const WINDOWS_FILE_ACTION_MAIN_CS = [
   '    private static int Main() {',
   '      string uri = Environment.GetEnvironmentVariable("AGY_FILE_URI");',
   '      string mode = Environment.GetEnvironmentVariable("AGY_FILE_MODE");',
+  '      if (mode == "validate") return WindowsFileAction.ValidateCode(uri, "reveal");',
   '      return WindowsFileAction.Run(uri, mode) ? 0 : 1;',
   '    }',
   '  }',
@@ -2395,6 +2957,45 @@ function buildWindowsExplorerRevealCommand(rawInput, { fsApi = fs, env = process
   };
 }
 
+function validateWindowsLocalFileUriAsync(target, {
+  platform = process.platform,
+  childEnv = process.env,
+  spawnFn = spawn,
+  cacheDir,
+} = {}) {
+  if (platform !== 'win32') return Promise.resolve({ ok: true });
+  const prepared = prepareLocalFileAction({ mode: 'reveal', target, platform: 'win32', childEnv });
+  if (!prepared.ok) return Promise.resolve({ ok: false, reason: 'invalid-path' });
+  const env = { ...prepared.options.env, AGY_FILE_MODE: 'validate' };
+  const runCode = (bin, args, opts) => new Promise((resolve) => {
+    let child;
+    try { child = spawnFn(bin, args, opts); }
+    catch { resolve({ ok: false, reason: 'invalid-path' }); return; }
+    let settled = false;
+    const finish = (res) => { if (!settled) { settled = true; clearTimeout(timer); resolve(res); } };
+    const timer = setTimeout(() => { try { child.unref(); } catch {} finish({ ok: false, reason: 'invalid-path' }); }, 8000);
+    child.once('error', () => finish({ ok: false, reason: 'invalid-path' }));
+    child.once('exit', (code) => {
+      if (code === 0) finish({ ok: true });
+      else if (code === 2) finish({ ok: false, reason: 'not-found' });
+      else finish({ ok: false, reason: 'invalid-path' });
+    });
+  });
+  const psFallback = () => {
+    const command = 'try { Add-Type -LiteralPath $env:AGY_FILE_HELPER -ErrorAction Stop; exit [AgyClaudeStudio.WindowsFileAction]::ValidateCode($env:AGY_FILE_URI,\'reveal\') } catch {}; exit 1';
+    return runCode(prepared.bin, ['-NoProfile', '-NonInteractive', '-Command', command], {
+      windowsHide: true, stdio: 'ignore', env,
+    });
+  };
+  if (spawnFn !== spawn) return psFallback();
+  return ensureWindowsFileActionExeAsync(cacheDir).then((cachedExe) => {
+    if (cachedExe && fs.existsSync(cachedExe)) {
+      return runCode(cachedExe, [], { windowsHide: true, stdio: 'ignore', env });
+    }
+    return psFallback();
+  });
+}
+
 function openLocalFileActionAsync(options = {}) {
   const prepared = prepareLocalFileAction(options);
   if (!prepared.ok) return Promise.resolve(prepared);
@@ -2418,49 +3019,67 @@ function openLocalFileActionAsync(options = {}) {
     return launch(prepared.bin, prepared.args, prepared.options);
   }
 
-  // Fast, native Windows reveal via explorer.exe /select,"<path>" (no DWM flicker, no helper compile).
-  // Paths containing ',' fall through to the cached native SHOpenFolderAndSelectItems helper below.
+  // Fast, native Windows reveal via explorer.exe /select,"<path>" (no DWM flicker).
+  // Enforce the native local-drive & ReparsePoint policy BEFORE any filesystem walk or Explorer spawn.
   if (prepared.mode === 'reveal') {
-    const explorerCmd = buildWindowsExplorerRevealCommand(options.target, { fsApi: options.fsApi || fs });
-    if (explorerCmd) {
-      return new Promise((resolve) => {
-        let child;
-        try {
-          child = spawnFn(explorerCmd.bin, explorerCmd.args, explorerCmd.options);
-        } catch {
-          resolve(null);
-          return;
-        }
-        let settled = false;
-        const finish = (res) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          resolve(res);
-        };
-        const timer = setTimeout(() => {
-          try { child.unref(); } catch {}
-          finish({ ok: true, mode: 'reveal' });
-        }, 1500);
-        child.once('error', () => finish(null));
-        child.once('spawn', () => {
-          try { child.unref(); } catch {}
-          finish({ ok: true, mode: 'reveal' });
-        });
-      }).then((res) => {
-        if (res && res.ok) return res;
-        return ensureWindowsFileActionExeAsync(options.cacheDir).then((cachedExe) => {
-          if (cachedExe && fs.existsSync(cachedExe)) {
-            return launch(cachedExe, [], {
-              windowsHide: true,
-              stdio: 'ignore',
-              env: prepared.options.env,
-            });
+    const validateFn = options.validateWindowsPath || ((uri, env) => validateWindowsLocalFileUriAsync(uri, {
+      platform: 'win32', childEnv: env, cacheDir: options.cacheDir,
+    }));
+    return Promise.resolve(validateFn(options.target, options.childEnv || process.env)).then((winCheck) => {
+      if (!winCheck?.ok) {
+        return { ok: false, mode: 'reveal', reason: winCheck?.reason || 'invalid-path' };
+      }
+      const explorerCmd = buildWindowsExplorerRevealCommand(options.target, { fsApi: options.fsApi || fs });
+      if (explorerCmd) {
+        return new Promise((resolve) => {
+          let child;
+          try {
+            child = spawnFn(explorerCmd.bin, explorerCmd.args, { ...explorerCmd.options, env: options.childEnv || process.env });
+          } catch {
+            resolve(null);
+            return;
           }
-          return launch(prepared.bin, prepared.args, prepared.options);
+          let settled = false;
+          const finish = (res) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(res);
+          };
+          const timer = setTimeout(() => {
+            try { child.unref(); } catch {}
+            finish({ ok: true, mode: 'reveal' });
+          }, 1500);
+          child.once('error', () => finish(null));
+          child.once('spawn', () => {
+            try { child.unref(); } catch {}
+            finish({ ok: true, mode: 'reveal' });
+          });
+        }).then((res) => {
+          if (res && res.ok) return res;
+          return ensureWindowsFileActionExeAsync(options.cacheDir).then((cachedExe) => {
+            if (cachedExe && fs.existsSync(cachedExe)) {
+              return launch(cachedExe, [], {
+                windowsHide: true,
+                stdio: 'ignore',
+                env: prepared.options.env,
+              });
+            }
+            return launch(prepared.bin, prepared.args, prepared.options);
+          });
         });
+      }
+      return ensureWindowsFileActionExeAsync(options.cacheDir).then((cachedExe) => {
+        if (cachedExe && fs.existsSync(cachedExe)) {
+          return launch(cachedExe, [], {
+            windowsHide: true,
+            stdio: 'ignore',
+            env: prepared.options.env,
+          });
+        }
+        return launch(prepared.bin, prepared.args, prepared.options);
       });
-    }
+    });
   }
 
   return ensureWindowsFileActionExeAsync(options.cacheDir).then((cachedExe) => {
@@ -2491,6 +3110,7 @@ module.exports = {
   LOCK_FILE,
   LEGACY_CONFIG_FILE,
   CONFIG_FILE,
+  USAGE_CACHE_FILE,
   CURRENT_CONFIG_SCHEMA_VERSION,
   DEFAULT_CONFIG,
   CONFIG_VALIDATORS,
@@ -2520,6 +3140,14 @@ module.exports = {
   SWARM_SIDECAR_URL_PREFIX,
   isAntigravityPageTarget,
   trackBindingSource,
+  captureBindingDocument,
+  handleFileMenuBinding,
+  sanitizeUsageCacheRecord,
+  readUsageCache,
+  mergeAndSaveUsageCache,
+  resolveHostConversationsDir,
+  listLocalConversationFiles,
+  handleUsageCacheBinding,
   isInjectableTarget,
   listPages,
   detectAntigravityProcess,
@@ -2547,6 +3175,7 @@ module.exports = {
   SAFE_OPEN_FILE_EXTS,
   resolveLocalFileUri,
   prepareLocalFileAction,
+  validateWindowsLocalFileUriAsync,
   buildWindowsExplorerRevealCommand,
   openLocalFileActionAsync,
   ensureWindowsFileActionExeAsync,

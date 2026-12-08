@@ -218,6 +218,9 @@
       document.getElementById('btn-reinject').textContent = t.btnReinject;
       document.getElementById('btn-remove').textContent = t.btnRemove;
       document.getElementById('btn-reset').textContent = t.btnReset;
+      document.getElementById('reset-description').textContent = t.resetDescription;
+      document.getElementById('btn-reset-cancel').textContent = t.resetCancel;
+      document.getElementById('btn-reset-confirm').textContent = t.resetConfirm;
       document.getElementById('btn-refresh').textContent = t.btnRefresh;
       document.getElementById('btn-relaunch').textContent = t.btnRelaunch;
       document.getElementById('cdp-banner-title').textContent = t.cdpTitle;

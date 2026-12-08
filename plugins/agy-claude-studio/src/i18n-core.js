@@ -118,6 +118,95 @@
   const hasOwn = Object.prototype.hasOwnProperty;
   const CJK_LATIN = /([\u3400-\u9fff])([A-Za-z])|([A-Za-z])([\u3400-\u9fff])/g;
 
+  // This is a source-label overlay, not a second language pack. Exact labels and
+  // $T rule captures keep their host spelling/case; never search/replace in prose.
+  const TECHNICAL_TERMS = Object.freeze((
+    'CLI|DevTools|MCP|Hook|Hooks|Diff|Token|Tokens|High|Medium|Low|Branch|Branches|Commit|Commits|Worktree|' +
+    'Worktrees|Sidecar|Skill|Skills|Plugin|Plugins|Prompt|Prompts|Agent|Agents|Model|Models|Workspace|' +
+    'Workspaces|Git|GitHub|Repository|Repositories|Pull request|Pull requests|Merge|Rebase|Checkout|' +
+    'Fork|Remote|Terminal|Terminals|Shell|Debug|Breakpoint|Logs|Cache|Runtime|SDK|API|JSON|YAML|' +
+    'Markdown|Docker|Sandbox|Build|Workflow|Workflows|Task|Tasks|Command|Commands|Extensions|Context|' +
+    'Context window|Amend|Push|Untracked|Repo|Tools|Tool|Server|Subagent|Subagents|Artifact|Artifacts|Host|' +
+    'Output|Orchestrator|Graph|Threads|Permissions|Execution|Telemetry|Trigger|Checkpoint|Queue|Metadata|' +
+    'Handler|Credentials|Coordinator|Issues|Changes|Review|Source|Sources|Connectors|' +
+    'Connections|Environment|Environments|Readme|Rule|Rules|Automation|Automations|Customizations|Bundles|' +
+    'Planning|Quota|Chat|Compacting|Frames|Status|Developer|Version|Uncommitted'
+  ).split('|'));
+  const termByLower = new Map(TECHNICAL_TERMS.map(term => [term.toLowerCase(), term]));
+  const isTechnicalTerm = text => typeof text === 'string' && termByLower.has(text.toLowerCase());
+
+  // O(1) bucket lookups do not imply O(1) matching: unknown regex syntax
+  // must always be tried. Only index necessary conditions, never guesses.
+  function hasTopLevelAlternative(source) {
+    if (!source.includes('|')) return false;
+    let depth = 0;
+    let inClass = false;
+    for (let i = 0; i < source.length; i++) {
+      const c = source[i];
+      if (c === '\\') i++;
+      else if (inClass) { if (c === ']') inClass = false; }
+      else if (c === '[') inClass = true;
+      else if (c === '(') depth++;
+      else if (c === ')') depth--;
+      else if (c === '|' && depth === 0) return true;
+    }
+    return false;
+  }
+
+  function ruleBucket(re) {
+    const s = re.source;
+    // Sticky success/failure changes lastIndex. Multiline anchors are not
+    // string anchors; Unicode folding may match non-ASCII (e.g. Kelvin sign).
+    if (re.sticky || re.multiline || re.flags.includes('v') || (re.ignoreCase && re.unicode) ||
+        hasTopLevelAlternative(s)) return '*';
+    const first = /^\^([A-Za-z0-9_]+)(?:\$$|[ ,:;!/-](?![?*{]))/.exec(s);
+    if (first) return 'f:' + first[1].toLowerCase();
+    if (/^\^\(\\d\+\)(?![?*{])|^\^\\d(?![?*{])/.test(s)) return '#';
+    const last = / ([A-Za-z0-9_]+)\$$/.exec(s);
+    return last ? 'l:' + last[1].toLowerCase() : '*';
+  }
+
+  function firstWord(text) { return /^[A-Za-z0-9_]+/.exec(text)?.[0].toLowerCase(); }
+  function lastWord(text) { return /(?:^|[^A-Za-z0-9_])([A-Za-z0-9_]+)$/.exec(text)?.[1].toLowerCase(); }
+  function sentenceBucket(text) {
+    if (/^[0-9]/.test(text)) return '#';
+    const first = firstWord(text);
+    if (first) return 'f:' + first;
+    const last = lastWord(text);
+    return last ? 'l:' + last : '*';
+  }
+
+  function buildRuleIndex(rules) {
+    const byKey = new Map();
+    rules.forEach((rule, order) => {
+      const key = ruleBucket(rule.re);
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(order);
+    });
+    return {
+      *candidates(text) {
+        const lists = [byKey.get('*')];
+        if (/^[0-9]/.test(text)) lists.push(byKey.get('#'));
+        const first = firstWord(text), last = lastWord(text);
+        if (first) lists.push(byKey.get('f:' + first));
+        if (last) lists.push(byKey.get('l:' + last));
+        // Stable merge of at most four disjoint ordered buckets. An earlier
+        // fallback can win, and a failed $D/$T can fall through to any bucket.
+        const at = [0, 0, 0, 0];
+        for (;;) {
+          let best = Infinity, which = -1;
+          for (let i = 0; i < lists.length; i++) {
+            const n = lists[i]?.[at[i]];
+            if (n < best) { best = n; which = i; }
+          }
+          if (which < 0) return;
+          at[which]++;
+          yield rules[best];
+        }
+      },
+    };
+  }
+
   // Universal third-party opt-out protocol (HTML standard + community attributes) + built-in protected roots.
   const OPT_OUT_PROTOCOL = Object.freeze([
     '[translate="no"]',
@@ -250,11 +339,11 @@
     let observer = null;
     let activeDoc = null;
     let activeLang = 'en';
+    let activeDepth = 'full';
     let bundle = null;
     let ciDict = null;
-    let compiledRules = [];
-    let compiledTimeRules = [];
-    let allZone2Rules = [];
+    let timeIndex = null;
+    let zone2Index = null;
     const REGEX_CACHE_LIMIT = 2048;
     let regexCache = new Map();
     function setRegexCache(key, val) {
@@ -273,9 +362,7 @@
     function clearBundleState() {
       bundle = null;
       ciDict = null;
-      compiledRules = [];
-      compiledTimeRules = [];
-      allZone2Rules = [];
+      timeIndex = zone2Index = null;
       regexCache.clear();
       sentenceMap = new Map();
       fragmentSet = new Set();
@@ -298,26 +385,33 @@
       }
       const baseRules = nextBundle.rules || [];
       const extra = resolveExtraRules ? resolveExtraRules(nextBundle.lang) || [] : [];
-      compiledRules = [];
+      const compiledRules = [];
       for (const item of baseRules.concat(extra)) {
         if (!Array.isArray(item) || item.length < 3) continue;
         try {
           compiledRules.push({ re: new RegExp(item[0], item[1]), to: item[2] });
         } catch {}
       }
-      compiledTimeRules = [];
+      const compiledTimeRules = [];
       for (const item of nextBundle.timeRules || []) {
         if (!Array.isArray(item) || item.length < 3) continue;
         try {
           compiledTimeRules.push({ re: new RegExp(item[0], item[1]), to: item[2] });
         } catch {}
       }
-      allZone2Rules = compiledRules.concat(compiledTimeRules);
-      sentenceMap = new Map((nextBundle.sentences || []).map(([text, parts]) => [text, parts]));
+      timeIndex = buildRuleIndex(compiledTimeRules);
+      zone2Index = buildRuleIndex(compiledRules.concat(compiledTimeRules));
+      sentenceMap = new Map();
+      for (const [text, parts] of nextBundle.sentences || []) {
+        const key = sentenceBucket(text);
+        if (!sentenceMap.has(key)) sentenceMap.set(key, new Map());
+        sentenceMap.get(key).set(text, parts);
+      }
       fragmentSet = new Set((nextBundle.sentences || []).flatMap(([, parts]) => Object.keys(parts)));
     }
 
     function lookupRaw(text) {
+      if (activeDepth === 'keep-terms' && isTechnicalTerm(text)) return text;
       if (!bundle || !bundle.dict) return null;
       if (hasOwn.call(bundle.dict, text)) return bundle.dict[text];
       if (ciDict && text.indexOf(' ') >= 0) {
@@ -327,15 +421,31 @@
       return null;
     }
 
+    // Also handle dictionary entries such as "Delete Skill" that take
+    // precedence over compositional rules. Only these short UI actions may
+    // substitute the pack's own unambiguous glossary spelling (no prose).
+    function keepActionTerm(source, translated) {
+      if (activeDepth !== 'keep-terms' || typeof translated !== 'string') return translated;
+      const m = /^(?:Add|Archive|Close|Copy|Create|Delete|Edit|Manage|New|Open|Remove|Rename|Select) ([a-z]+(?: [a-z]+)?)$/i.exec(source);
+      const key = m && termByLower.get(m[1].toLowerCase());
+      if (!key) return translated;
+      const gloss = bundle?.dict?.[key];
+      if (typeof gloss !== 'string' || !gloss || gloss === m[1]) return translated;
+      const i = translated.indexOf(gloss);
+      if (i < 0 || i !== translated.lastIndexOf(gloss)) return translated;
+      const out = translated.slice(0, i) + m[1] + translated.slice(i + gloss.length);
+      return bundle?.cjkLatinSpacing === false ? out : out.replace(CJK_LATIN, (_, a, b, c, d) => a ? a + ' ' + b : c + ' ' + d);
+    }
+
     function lookup(text, el) {
       const v = lookupRaw(text);
       if (v == null) return null;
-      if (typeof v === 'string') return v;
+      if (typeof v === 'string') return keepActionTerm(text, v);
       if (typeof v !== 'object') return null;
       for (const sel in v) {
-        if (sel !== '*' && closestSel(el, sel)) return v[sel];
+        if (sel !== '*' && closestSel(el, sel)) return keepActionTerm(text, v[sel]);
       }
-      return v['*'] ?? null;
+      return keepActionTerm(text, v['*'] ?? null);
     }
 
     function applyRule(rule, m, el) {
@@ -382,7 +492,8 @@
     function fromSentence(text, el) {
       if (!fragmentSet.has(text)) return null;
       for (let e = el, i = 0; e && i < 3; e = e.parentElement, i++) {
-        const parts = sentenceMap.get(originalText(e));
+        const source = originalText(e);
+        const parts = sentenceMap.get(sentenceBucket(source))?.get(source);
         if (parts && hasOwn.call(parts, text)) return parts[text];
       }
       return null;
@@ -391,6 +502,7 @@
     function convert(text, zone, el) {
       if (!bundle || !text || !zone) return null;
       if (zone === 2) {
+        if (activeDepth === 'keep-terms' && isTechnicalTerm(text)) return text;
         const s = el && fromSentence(text, el);
         if (s != null) return s;
         const d = lookup(text, el);
@@ -400,10 +512,9 @@
       if (regexCache.has(cacheKey)) {
         return regexCache.get(cacheKey);
       }
-      const list = zone === 2 ? allZone2Rules : compiledTimeRules;
+      const index = zone === 2 ? zone2Index : timeIndex;
       let sawContextDep = false;
-      for (let i = 0; i < list.length; i += 1) {
-        const rule = list[i];
+      for (const rule of index.candidates(text)) {
         const m = text.match(rule.re);
         if (m) {
           const applied = applyRule(rule, m, el);
@@ -491,11 +602,12 @@
       const out = convert(trimmed, zone, el);
       if (out == null || out === trimmed) return false;
       const nextFirst = combined.replace(trimmed, () => out);
-      texts.set(children[0].node, { o: children[0].val, t: nextFirst });
-      children[0].node.nodeValue = nextFirst;
-      for (let i = 1; i < children.length; i += 1) {
-        texts.set(children[i].node, { o: children[i].val, t: '' });
-        children[i].node.nodeValue = '';
+      for (let i = 0; i < children.length; i += 1) {
+        const { node, val } = children[i];
+        const next = i === 0 ? nextFirst : '';
+        if (val === next) continue;
+        texts.set(node, { o: val, t: next });
+        node.nodeValue = next;
       }
       return true;
     }
@@ -543,6 +655,8 @@
           return walkControlsIn(root);
         }
         doAttrs(root);
+        // React frequently inserts a single text leaf; no descendant walker or layout read needed.
+        if (root.childNodes?.length === 1 && root.childNodes[0].nodeType === 3) return doText(root.childNodes[0]);
         doSplitTextElement(root);
       }
       const doc = activeDoc || root.ownerDocument || root;
@@ -647,7 +761,8 @@
       activeLang = 'en';
     }
 
-    function setLanguage(lang, doc, forceReload = false) {
+    function setLanguage(lang, doc, forceReload = false, translationDepth = activeDepth) {
+      const depth = translationDepth === 'keep-terms' ? 'keep-terms' : 'full';
       const targetDoc = doc || activeDoc || (typeof document !== 'undefined' ? document : null);
       activeDoc = targetDoc;
       const norm = normalizeLanguage(lang);
@@ -656,13 +771,14 @@
         origHtmlLang = html.getAttribute('lang');
         htmlLangCaptured = true;
       }
-      if (!forceReload && norm === activeLang && (norm === 'en' || (bundle && observer))) {
+      if (!forceReload && depth === activeDepth && norm === activeLang && (norm === 'en' || (bundle && observer))) {
         return norm;
       }
 
       revertDom();
       clearBundleState();
       activeLang = norm;
+      activeDepth = depth;
 
       if (norm === 'en') {
         restoreHtmlLang(targetDoc);
@@ -796,6 +912,11 @@
       return cleaned;
     }
 
+    function excluded(el, selector) {
+      try { return typeof el?.closest !== 'function' || Boolean(el.closest(selector)); }
+      catch { return true; }
+    }
+
     function destroy() {
       revert(activeDoc);
       activeDoc = null;
@@ -805,6 +926,8 @@
       get locale() {
         return activeLang;
       },
+      get translationDepth() { return activeDepth; },
+      isTranslationOptOut: el => excluded(el, optOutSel),
       setLanguage,
       setExtraOptOut,
       revertNode,
@@ -820,6 +943,9 @@
   return {
     LANG_OPTIONS,
     OPT_OUT_PROTOCOL,
+    TECHNICAL_TERMS,
+    isTechnicalTerm,
+    buildRuleIndex,
     normalizeLanguage,
     intlLocale,
     htmlLangAttr,

@@ -1,13 +1,31 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-initial-palette="host">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Claude Studio</title>
-  <script src="/preload.js"></script>
+  <meta name="color-scheme" content="dark light" />
+  <script id="studio-first-paint">
+    (() => {
+      const root = document.documentElement;
+      const palette = root.getAttribute('data-initial-palette');
+      let theme;
+      if (palette !== 'host') {
+        root.setAttribute('data-palette', palette);
+        theme = palette.endsWith('-dark') ? 'dark' : 'light';
+      } else {
+        // Per-window hint only; never persist conversation IDs, content or host CSS.
+        try { theme = sessionStorage.getItem('agCsStudioHostScheme'); } catch {}
+        if (theme === 'dark' || theme === 'light') root.setAttribute('data-initial-host-theme', theme);
+        else theme = window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      }
+      root.setAttribute('data-theme', theme);
+    })();
+  </script>
   <style>
     /* __STUDIO_STYLES__ */
   </style>
+  <script src="/preload.js"></script>
 </head>
 <body>
   <div class="studio-shell">
@@ -91,7 +109,7 @@
         </div>
         <div class="cd-ctx-hero">
           <span class="cd-ctx-pct" id="cd-ctx-pct">—</span>
-          <span class="cd-ctx-ratio" id="cd-ctx-ratio">—</span>
+          <span class="cd-ctx-ratio" id="cd-ctx-ratio">…</span>
         </div>
         <div class="cd-ctx-bar" id="cd-ctx-bar"></div>
         <div class="cd-ctx-rows" id="cd-ctx-rows"></div>
@@ -101,7 +119,7 @@
               <span class="cd-chev" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
               <span id="cd-mcp-label">MCP 工具</span>
             </span>
-            <span class="cd-expand-count" id="cd-mcp-count">0</span>
+            <span class="cd-expand-count" id="cd-mcp-count">…</span>
           </button>
           <div class="cd-expand-list" id="cd-mcp-list" hidden></div>
 
@@ -110,7 +128,7 @@
               <span class="cd-chev" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
               <span id="cd-skills-label">技能与规则</span>
             </span>
-            <span class="cd-expand-count" id="cd-skills-count">0</span>
+            <span class="cd-expand-count" id="cd-skills-count">…</span>
           </button>
           <div class="cd-expand-list" id="cd-skills-list" hidden></div>
         </div>
@@ -122,7 +140,7 @@
             <span id="cd-conn-label">连接器</span>
             <span class="cd-chev" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
           </span>
-          <span class="cd-expand-count" id="cd-conn-count">0</span>
+          <span class="cd-expand-count" id="cd-conn-count">…</span>
         </button>
         <div class="cd-expand-list" id="cd-conn-list" hidden></div>
       </div>
@@ -131,7 +149,7 @@
         <div class="cd-section-head">
           <span class="cd-heading" id="live-tasks-title">运行状态</span>
           <div class="cd-live-head-right">
-            <span class="cd-live-status-text" id="live-tasks-badge">空闲</span>
+            <span class="cd-live-status-text" id="live-tasks-badge">…</span>
             <button type="button" class="cd-icon-btn" id="btn-live-tasks-refresh" title="刷新">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
             </button>
@@ -304,6 +322,17 @@
 
         <div class="row">
           <div class="row-label">
+            <div class="row-name" id="notify-suppress-children-name"></div>
+            <div class="row-desc" id="notify-suppress-children-desc"></div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="notify-suppress-children" aria-labelledby="notify-suppress-children-name" aria-describedby="notify-suppress-children-desc" />
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="row">
+          <div class="row-label">
             <div class="row-name" id="notify-on-error-name"></div>
             <div class="row-desc" id="notify-on-error-desc"></div>
           </div>
@@ -422,7 +451,12 @@
     </div>
 
     <div class="footer-actions">
-      <button class="ghost-reset" id="btn-reset"></button>
+      <button type="button" class="ghost-reset" id="btn-reset" aria-controls="reset-prompt" aria-expanded="false">恢复默认设置</button>
+      <div id="reset-prompt" role="group" aria-labelledby="reset-description" hidden>
+        <p id="reset-description"></p>
+        <button type="button" class="ghost-reset" id="btn-reset-cancel"></button>
+        <button type="button" class="update-pill-btn" id="btn-reset-confirm"></button>
+      </div>
     </div>
       </div>
     </div>
@@ -430,6 +464,35 @@
 
   <div class="toast" id="toast"></div>
   </div>
+
+  <!-- Never clone the live panels: their titles, counts, paths and output are unbounded. -->
+  <template id="dock-width-skeleton">
+    <div class="dock-width-skeleton" inert aria-hidden="true">
+      <div class="header-top">
+        <div class="brand"><span class="brand-badge"></span><span class="brand-title" data-metric="brand"></span></div>
+        <div class="header-right">
+          <button type="button" class="upgrade-pill" data-metric="upgrade"></button>
+          <span class="status-pill"><span class="dot"></span><span data-metric="status"></span></span>
+        </div>
+      </div>
+      <div class="tab-bar">
+        <button type="button" class="tab-btn" data-metric="chat"></button>
+        <button type="button" class="tab-btn" data-metric="tools"></button>
+        <button type="button" class="tab-btn" data-metric="settings"></button>
+      </div>
+      <div class="cd-live-top">
+        <div class="cd-live-left"><span class="live-dot-pulse"></span><span class="cd-live-title" data-metric="activity"></span></div>
+        <div class="cd-live-right"><button type="button" class="cd-sub-toggle"><span data-metric="subs"></span><span class="cd-chev"></span></button><span class="cd-live-elapsed">88m 88s</span></div>
+      </div>
+      <div class="settings-split">
+        <div class="settings-rail"></div>
+        <div class="settings-stage">
+          <div class="row"><span class="row-name" data-metric="language"></span><select tabindex="-1"><option></option></select></div>
+          <div class="row"><span class="row-name" data-metric="compact"></span><span class="switch"></span></div>
+        </div>
+      </div>
+    </div>
+  </template>
 
   <script>
     /* __STUDIO_SCRIPTS__ */

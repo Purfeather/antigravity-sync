@@ -2,14 +2,15 @@
 /* ── Persistent 3-Column Claude Studio Dock ────────────────────────────────── */
 /* Aux-pane maximize / overlaid state is synced onto data-ag-cs-dock-aux-max="1" by JS
    (syncPinnedStudioDock / applyPinnedDockStateToDom) so [data-testid="aux-pane-split"]
-   never uses :has() across the fileView/PDF subtree. */
+   never uses :has() across the fileView/PDF subtree. The aux caps preserve the
+   same 340px chat budget as clampPinnedDockWidth, even after a native aux drag. */
 [data-testid="aux-pane-split"][data-ag-cs-dock-open="1"]:not([data-ag-cs-dock-solo="1"]):not([data-ag-cs-dock-aux-max="1"]):not([data-split-transition="maximizing"]):not([data-split-transition="restoring"]) > :last-child:not(.ag-cs-pinned-dock) {
-  max-width: calc(var(--ag-cs-split-w, var(--split-root-size, 100%)) - 300px - var(--ag-cs-dock-w, 310px) - 1px) !important;
-  max-width: min(calc(100% - 300px - var(--ag-cs-dock-w, 310px) - 1px), calc(var(--ag-cs-split-w, var(--split-root-size, 100%)) - 300px - var(--ag-cs-dock-w, 310px) - 1px)) !important;
+  max-width: calc(var(--ag-cs-split-w, var(--split-root-size, 100%)) - 340px - var(--ag-cs-dock-w, 310px) - 1px) !important;
+  max-width: min(calc(100% - 340px - var(--ag-cs-dock-w, 310px) - 1px), calc(var(--ag-cs-split-w, var(--split-root-size, 100%)) - 340px - var(--ag-cs-dock-w, 310px) - 1px)) !important;
 }
 
 [data-testid="aux-pane-split"][data-ag-cs-dock-open="1"]:not([data-ag-cs-dock-solo="1"]):not([data-ag-cs-dock-aux-max="1"]):not([data-split-transition="maximizing"]):not([data-split-transition="restoring"]) > :last-child:not(.ag-cs-pinned-dock) > [data-split-sized] {
-  max-width: calc(var(--ag-cs-split-w, var(--split-root-size, 100vw)) - 300px - var(--ag-cs-dock-w, 310px) - 1px) !important;
+  max-width: calc(var(--ag-cs-split-w, var(--split-root-size, 100vw)) - 340px - var(--ag-cs-dock-w, 310px) - 1px) !important;
 }
 
 [data-testid="aux-pane-split"][data-ag-cs-dock-aux-max="1"] > .ag-cs-pinned-dock,
@@ -268,7 +269,7 @@ html[data-ag-cs-style] [role="menuitem"][data-ag-cs-has-pin="1"] {
   order: 99;
   flex: 0 0 var(--ag-cs-dock-w, 310px);
   width: var(--ag-cs-dock-w, 310px);
-  min-width: 240px;
+  min-width: 0; /* The budgeted flex basis already includes the measured floor. */
   max-width: 480px;
   height: 100%;
   display: flex;

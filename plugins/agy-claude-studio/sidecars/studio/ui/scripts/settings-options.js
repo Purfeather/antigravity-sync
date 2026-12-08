@@ -23,9 +23,11 @@
       'effortAccent',
       'compactPreset',
       'ringMode',
+      'quotaRingStyle',
       'nativeContextRing',
       'hudTopBarMode',
       'hudTopBarQuota',
+      'hudTopBarQuotaLabel',
       'thoughtAutoExpand',
     ]);
 
@@ -37,18 +39,23 @@
       if (key === 'pluginPageTranslate') return cfg?.language === 'en';
       if (HUD_CHILD_KEYS.has(key) && !isUsageStatsOn(cfg)) return true;
       if (key === 'ringMode') return cfg?.inlineStats === false;
+      if (key === 'quotaRingStyle') {
+        const effRing = cfg?.ringMode || 'quota';
+        return cfg?.inlineStats === false
+          || (effRing !== 'quota' && effRing !== 'quota-used');
+      }
       if (key === 'nativeContextRing') {
         return cfg?.inlineStats === false
-          || cfg?.ringMode === 'off'
-          || cfg?.ringMode === 'context'
-          || cfg?.ringMode === 'context-used';
+          || cfg?.ringMode === 'off';
       }
       if (key === 'hudTopBarMode' || key === 'hudTopBarQuota') return cfg?.hudTopBar !== true;
+      if (key === 'hudTopBarQuotaLabel') return cfg?.hudTopBar !== true || cfg?.hudTopBarQuota === false;
       if (key === 'thoughtAutoExpand') return cfg?.thoughtTranslate === false || !cfg?.thoughtAutoTranslate;
       return false;
     }
 
     function isRowDimmed(key, cfg) {
+      if (key === 'sidebarExtensionsSection') return true;
       if (key === 'sidebarGlassOpacity' && cfg?.glassEffect === false) return true;
       if (key === 'placeholderStyle' && cfg?.composerRestyle === false) return true;
       if (key === 'homeRipple' && cfg?.homeLayout === 'off') return true;
@@ -58,13 +65,17 @@
       if (HUD_CHILD_KEYS.has(key) && !isUsageStatsOn(cfg)) return true;
       if (key === 'ringMode' && cfg.inlineStats === false) return true;
       if (
+        key === 'quotaRingStyle' &&
+        (cfg.inlineStats === false ||
+          ((cfg.ringMode || 'quota') !== 'quota' && (cfg.ringMode || 'quota') !== 'quota-used'))
+      ) return true;
+      if (
         key === 'nativeContextRing' &&
         (cfg.inlineStats === false ||
-          cfg.ringMode === 'off' ||
-          cfg.ringMode === 'context' ||
-          cfg.ringMode === 'context-used')
+          cfg.ringMode === 'off')
       ) return true;
       if ((key === 'hudTopBarMode' || key === 'hudTopBarQuota') && cfg.hudTopBar !== true) return true;
+      if (key === 'hudTopBarQuotaLabel') return cfg?.hudTopBar !== true || cfg?.hudTopBarQuota === false;
       if (key === 'thoughtAutoExpand' && (cfg.thoughtTranslate === false || !cfg.thoughtAutoTranslate)) return true;
       return false;
     }
@@ -93,6 +104,8 @@
           cfg.glassEffect !== false,
           Boolean(cfg.composerRestyle),
           Boolean(cfg.sidebarRestyle),
+          cfg.sidebarPolish === true,
+          cfg.sidebarEmptyCollapse === true,
           Boolean(cfg.composerRestyle) && cfg.placeholderStyle !== 'host',
           cfg.logoInk !== 'host',
           Boolean(cfg.periodicSelector),
@@ -117,7 +130,9 @@
           cfg.workedForSummary !== false,
           cfg.orchestratorSwitch !== false,
           cfg.toolbarPluginPin !== false,
-          cfg.fileLinkContextMenu !== false,
+          isAnyContextMenuOn(cfg),
+          cfg.compactChatLayout === true,
+          cfg.windowUnreadBadge === true,
           cfg.conversationFork !== false,
           cfg.quotaAutoRetry !== false,
           cfg.compactEnhance !== false,
@@ -150,6 +165,7 @@
 
     let lastFormRenderKey = '';
     let compactDraftDirty = false;
+    let compactDraftValue = null;
     let sidebarGlassDragging = false;
     let sidebarGlassDraftOpacity = null;
     let i18nPacksExpanded = false;

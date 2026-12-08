@@ -329,32 +329,33 @@ function classifyLiveStepActivity(steps) {
 function normalizeChildSubagent(conv, trajSummary) {
   const meta = trajSummary?.trajectoryMetadata || {};
   const spec = meta.subagentSpec || {};
+  const annotatedTitle = String(conv?.annotations?.title || trajSummary?.annotations?.title || '').trim();
   const scriptName = String(meta.agentScript?.name || '').trim();
   const typeName = String(spec.typeName || '').toLowerCase();
   const rawRole = String(spec.role || '').trim();
-  const isSwarm = typeName === 'worker' || /^swarm\s+worker/i.test(rawRole) || /^@/.test(String(conv?.annotations?.title || ''));
+  const isSwarm = typeName === 'worker' || /^swarm\s+worker/i.test(rawRole) || annotatedTitle.startsWith('@');
 
   let title = '';
   if (isSwarm) {
-    const swarmName = scriptName || rawRole.replace(/^Swarm Worker\s*\((.+)\)$/i, '$1').trim() || String(conv?.annotations?.title || '').trim();
+    const swarmName = scriptName || rawRole.replace(/^Swarm Worker\s*\((.+)\)$/i, '$1').trim() || annotatedTitle;
     title = swarmName ? (swarmName.startsWith('@') ? swarmName : `@${swarmName}`) : 'Swarm Worker';
   } else {
     title =
       rawRole ||
-      String(conv?.annotations?.title || '').trim() ||
+      annotatedTitle ||
       String(trajSummary?.summary || '').trim() ||
       scriptName ||
       'Subagent';
   }
 
-  const runState = String(conv?.state?.runState || '').toUpperCase();
+  const runState = mergeRunState(String(conv?.state?.runState || '').toUpperCase(), trajSummary);
   const sumStatus = String(trajSummary?.status || '').toUpperCase();
   const term = String(trajSummary?.latestExecutorTerminationReason || '').toUpperCase();
 
   let state = 'done';
-  if (runState === 'RUN_STATE_RUNNING' || sumStatus.includes('RUNNING')) {
+  if (runState === 'RUN_STATE_RUNNING') {
     state = 'running';
-  } else if (runState === 'RUN_STATE_CANCELLING' || sumStatus.includes('CANCELLING')) {
+  } else if (runState === 'RUN_STATE_CANCELLING') {
     state = 'cancelling';
   } else if (term.includes('CANCELED') || term.includes('TERMINAL_CUSTOM_HOOK') || sumStatus.includes('CANCELLED')) {
     state = 'stopped';
@@ -367,16 +368,14 @@ function normalizeChildSubagent(conv, trajSummary) {
     title,
     kind: isSwarm ? 'swarm' : 'subagent',
     state,
-    runState: runState || 'RUN_STATE_IDLE',
+    runState,
     stepCount: Number(trajSummary?.stepCount || 0),
     createdAt: String(conv?.metadata?.createTime || meta.createdAt || trajSummary?.createdTime || ''),
   };
 }
 
 function isSummaryStatusRunning(status) {
-  if (status === 2) return true;
-  const s = String(status || '').toUpperCase();
-  return s.includes('RUNNING') || s.includes('CANCELLING');
+  return isRunning(normalizeSummaryRunState(status));
 }
 
 function normalizeSummaryRunState(status) {
@@ -384,6 +383,53 @@ function normalizeSummaryRunState(status) {
   if (s.includes('CANCELLING')) return 'RUN_STATE_CANCELLING';
   if (status === 2 || s.includes('RUNNING')) return 'RUN_STATE_RUNNING';
   return 'RUN_STATE_IDLE';
+}
+
+function isRunning(runState) {
+  return runState === 'RUN_STATE_RUNNING' || runState === 'RUN_STATE_CANCELLING';
+}
+
+function mergeRunState(runState, summary) {
+  const summaryState = normalizeSummaryRunState(summary?.status);
+  if (runState === 'RUN_STATE_CANCELLING' || summaryState === 'RUN_STATE_CANCELLING') return 'RUN_STATE_CANCELLING';
+  if (runState === 'RUN_STATE_RUNNING' || summaryState === 'RUN_STATE_RUNNING' ||
+      summary?.hasRunningSubagents || summary?.hasActiveChildren || summary?.notFullyIdle) return 'RUN_STATE_RUNNING';
+  return runState || 'RUN_STATE_IDLE';
+}
+
+function normalizeConvo(id, conv, summary) {
+  const createTime = conv?.metadata?.createTime || summary?.createdTime || summary?.trajectoryMetadata?.createdAt || null;
+  return {
+    id,
+    title: String(conv?.annotations?.title || conv?.state?.summary || summary?.annotations?.title ||
+      summary?.summary || 'Untitled Conversation').trim(),
+    runState: mergeRunState(conv?.state?.runState, summary),
+    updateTime: conv?.state?.updateTime || summary?.lastModifiedTime || createTime,
+    createTime,
+    pinned: Boolean(conv?.annotations?.pinned ?? summary?.annotations?.pinned),
+    isSideQuestion: false,
+    parentConversationId: '',
+    parentTitle: '',
+    subagentCount: 0,
+    activeSubagentCount: 0,
+    subagents: [],
+    stepCount: Number(summary?.stepCount || 0),
+    activity: null,
+  };
+}
+
+function indexSideQuestions(summaries) {
+  const sideQuestions = new Map();
+  for (const [parentId, sum] of Object.entries(summaries)) {
+    const ids = Array.isArray(sum?.annotations?.sideQuestionCascadeIds) ? sum.annotations.sideQuestionCascadeIds : [];
+    const titles = sum?.annotations?.sideQuestionTitles || {};
+    const parentTitle = String(sum?.annotations?.title || sum?.summary || '').trim();
+    for (const rawId of [...ids, ...Object.keys(titles)]) {
+      const id = String(rawId || '').trim();
+      if (id && !sideQuestions.has(id)) sideQuestions.set(id, { parentId, parentTitle, title: titles[id] });
+    }
+  }
+  return sideQuestions;
 }
 
 function parseTimestampMs(raw) {
@@ -395,7 +441,7 @@ function parseTimestampMs(raw) {
   }
   if (typeof raw === 'object' && raw.seconds != null) {
     const sec = Number(raw.seconds);
-    return Number.isFinite(sec) ? sec * 1000 : 0;
+    return Number.isFinite(sec) ? sec * 1000 + (Number(raw.nanos) || 0) / 1e6 : 0;
   }
   return 0;
 }
@@ -498,6 +544,21 @@ function mergeSideQuestionItems(cdpItems, activeConvoId, summaries) {
 
 // Retain only the small display value, never the (potentially large) tail steps.
 const readActivity = createHostReadCache(32);
+// Model streaming updates (waiting_ttft -> thinking -> responding) mutate a single
+// PLANNER_RESPONSE step in-place while GetAllCascadeTrajectories keeps stepCount,
+// status, and lastModifiedTime frozen. Never pin waiting_ttft/blank-thinking in
+// the 30s static detail cache, and bound active streaming text cache to 1.5s.
+const STREAMING_ACTIVITY_TTL_MS = 1500;
+
+function resolveLiveActivityTtlMs(policyTtlMs, activity) {
+  if (!activity || policyTtlMs <= 0) return 0;
+  if (activity.kind === 'waiting_ttft') return 0;
+  if (activity.kind === 'thinking' && !activity.detail) return 0;
+  if (activity.kind === 'thinking' || activity.kind === 'responding') {
+    return Math.min(policyTtlMs, STREAMING_ACTIVITY_TTL_MS);
+  }
+  return policyTtlMs;
+}
 
 async function getLiveTasksApi({
   env = process.env,
@@ -505,156 +566,122 @@ async function getLiveTasksApi({
   allowCdpFallback = true,
   conversationId = '',
   unbound = false,
+  fresh = false,
 } = {}) {
   env = snapshotHostEnv(env);
   const reqConvoId = String(conversationId || '').trim();
   const isUnbound = Boolean(unbound);
+  const isFresh = Boolean(fresh);
   const sideQPromise =
     allowCdpFallback && !isUnbound
-      ? queryHostSideQuestions(reqConvoId).catch(() => ({ ok: false, conversationId: reqConvoId, items: [] }))
+      ? queryHostSideQuestions(reqConvoId, { forceRefresh: isFresh }).catch(() => ({ ok: false, conversationId: reqConvoId, items: [] }))
       : Promise.resolve({ ok: false, conversationId: '', items: [] });
-  const sumPromise = callLanguageServer('GetAllCascadeTrajectories', {}, { env, fetchFn, timeoutMs: 2500 }).catch(() => ({
+  const sumPromise = callLanguageServer('GetAllCascadeTrajectories', {}, { env, fetchFn, timeoutMs: 2500, fresh: isFresh }).catch(() => ({
     ok: false,
   }));
 
-  const listRes = await callConversationService(
-    'ListConversations',
-    { pageSize: 30, includeArchived: false },
-    { env, fetchFn }
-  );
-  if (!listRes.ok) {
-    if (allowCdpFallback) {
-      const [fallback, sideQ, sumRes] = await Promise.all([getLiveTasksCdpFallback(), sideQPromise, sumPromise]);
-      const summaries =
-        sumRes?.ok && sumRes.data?.trajectorySummaries && typeof sumRes.data.trajectorySummaries === 'object'
-          ? sumRes.data.trajectorySummaries
-          : {};
-      const sideQMatchesReq = !isUnbound && (!reqConvoId || !sideQ?.conversationId || sideQ.conversationId === reqConvoId);
-      const activeConvoId = isUnbound ? '' : reqConvoId || sideQ?.conversationId || '';
-      return {
-        ...fallback,
-        sideQuestionConvoId: activeConvoId,
-        sideQuestions: isUnbound ? [] : mergeSideQuestionItems(sideQMatchesReq ? sideQ?.items : [], activeConvoId, summaries),
-      };
-    }
+  const [listRes, sumRes] = await Promise.all([
+    callConversationService(
+      'ListConversations',
+      { pageSize: 30, includeArchived: false },
+      { env, fetchFn, fresh: isFresh, respectFailureCooldown: true }
+    ),
+    sumPromise,
+  ]);
+  const index = sumRes.ok ? sumRes.data?.trajectorySummaries : null;
+  const hasSummaries = index && typeof index === 'object' && !Array.isArray(index);
+  const summaries = hasSummaries ? index : {};
+  const fallback = !listRes.ok && !hasSummaries;
+  const [sideQ, cdpTasks] = await Promise.all([
+    sideQPromise,
+    fallback && allowCdpFallback ? getLiveTasksCdpFallback() : null,
+  ]);
+  const sideQMatchesReq = !reqConvoId || !sideQ?.conversationId || sideQ.conversationId === reqConvoId;
+  // Global activity does not identify the conversation being viewed.
+  const activeConvoId = isUnbound ? '' : reqConvoId || sideQ?.conversationId || '';
+  const sideQuestions = isUnbound
+    ? []
+    : mergeSideQuestionItems(sideQMatchesReq ? sideQ?.items : [], activeConvoId, summaries);
+  if (fallback) {
     return {
-      ok: true,
-      available: false,
-      source: 'none',
-      reason: listRes.reason || 'unavailable',
-      running: [],
-      recent: [],
-      sideQuestionConvoId: reqConvoId || '',
-      sideQuestions: [],
-      checkedAt: new Date().toISOString(),
+      ...(cdpTasks || {
+        ok: true,
+        available: false,
+        source: 'none',
+        reason: listRes.reason || 'unavailable',
+        running: [],
+        recent: [],
+        checkedAt: new Date().toISOString(),
+      }),
+      sideQuestionConvoId: activeConvoId,
+      sideQuestions,
     };
   }
 
-  const convos = Array.isArray(listRes.data?.conversations) ? listRes.data.conversations : [];
-  const normalizeConvo = (c) => ({
-    id: String(c?.id || ''),
-    title: String(c?.annotations?.title || c?.state?.summary || 'Untitled Conversation').trim(),
-    runState: String(c?.state?.runState || 'RUN_STATE_IDLE'),
-    updateTime: c?.state?.updateTime || c?.metadata?.createTime || null,
-    createTime: c?.metadata?.createTime || null,
-    pinned: Boolean(c?.annotations?.pinned),
-    isSideQuestion: false,
-    parentConversationId: '',
-    parentTitle: '',
-    subagentCount: 0,
-    activeSubagentCount: 0,
-    subagents: [],
-    stepCount: 0,
-    activity: null,
-  });
+  const sideQuestionIndex = indexSideQuestions(summaries);
+  const isSideQuestion = (id) => sideQuestionIndex.has(id) || Boolean(summaries[id]?.isSideQuestion);
+  const isMainConvo = (id) => {
+    const meta = summaries[id]?.trajectoryMetadata;
+    return id && !isSideQuestion(id) && !meta?.subagentSpec && !meta?.parentConversationId;
+  };
 
-  const normalized = convos.map(normalizeConvo);
-  const running = normalized.filter(
-    (c) => c.runState === 'RUN_STATE_RUNNING' || c.runState === 'RUN_STATE_CANCELLING'
-  );
-  const idleNormalized = normalized.filter(
-    (c) => c.runState !== 'RUN_STATE_RUNNING' && c.runState !== 'RUN_STATE_CANCELLING'
-  );
-
-  const [sumRes, sideQ] = await Promise.all([sumPromise, sideQPromise]);
-  const summaries =
-    sumRes?.ok && sumRes.data?.trajectorySummaries && typeof sumRes.data.trajectorySummaries === 'object'
-      ? sumRes.data.trajectorySummaries
-      : {};
-
-  // Ensure the active conversation is prioritized in recent (and recovered from summaries if outside ListConversations pageSize)
-  let recent = idleNormalized.slice(0, 3);
-  if (!isUnbound && reqConvoId && !running.some((c) => c.id === reqConvoId)) {
-    let activeIdle = idleNormalized.find((c) => c.id === reqConvoId) || null;
-    if (!activeIdle) {
-      const reqSum = summaries[reqConvoId];
-      if (reqSum && typeof reqSum === 'object') {
-        const sumItem = {
-          id: reqConvoId,
-          title: String(reqSum?.annotations?.title || reqSum?.summary || 'Untitled Conversation').trim(),
-          runState: normalizeSummaryRunState(reqSum.status),
-          updateTime: reqSum?.lastModifiedTime || reqSum?.createdTime || null,
-          createTime: reqSum?.createdTime || null,
-          pinned: false,
-          isSideQuestion: false,
-          parentConversationId: '',
-          parentTitle: '',
-          subagentCount: 0,
-          activeSubagentCount: 0,
-          subagents: [],
-          stepCount: Number(reqSum?.stepCount || 0),
-          activity: null,
-        };
-        if (isSummaryStatusRunning(reqSum.status)) {
-          running.unshift(sumItem);
-        } else {
-          activeIdle = sumItem;
-        }
-      }
-    }
-    if (activeIdle) {
-      recent = [activeIdle, ...idleNormalized.filter((c) => c.id !== reqConvoId)].slice(0, 3);
+  const summaryChildren = new Map();
+  const activeSummaryParents = new Set();
+  for (const [id, sum] of Object.entries(summaries)) {
+    if (!sum || typeof sum !== 'object' || isSideQuestion(id)) continue;
+    const parentId = sum.trajectoryMetadata?.parentConversationId;
+    if (parentId) {
+      if (!summaryChildren.has(parentId)) summaryChildren.set(parentId, []);
+      summaryChildren.get(parentId).push({ id });
+      if (isSummaryStatusRunning(sum.status)) activeSummaryParents.add(parentId);
     }
   }
 
-  // Discover any active/running side-question (ephemeral /btw) sessions so they are counted in Live Tasks too
-  const runningIds = new Set(running.map((c) => c.id));
-  const seenRunningSq = new Set();
-  for (const [parentId, parentSum] of Object.entries(summaries)) {
-    const sqIds = Array.isArray(parentSum?.annotations?.sideQuestionCascadeIds)
-      ? parentSum.annotations.sideQuestionCascadeIds
-      : [];
-    const sqTitles =
-      parentSum?.annotations?.sideQuestionTitles && typeof parentSum.annotations.sideQuestionTitles === 'object'
-        ? parentSum.annotations.sideQuestionTitles
-        : {};
-    const allSqIds = new Set([...sqIds, ...Object.keys(sqTitles)]);
-    const parentTitle = String(parentSum?.annotations?.title || parentSum?.summary || '').trim();
-    for (const rawSqId of allSqIds) {
-      const sqId = String(rawSqId || '').trim();
-      if (!sqId || runningIds.has(sqId) || seenRunningSq.has(sqId)) continue;
-      const sqSum = summaries[sqId];
-      if (!sqSum || !isSummaryStatusRunning(sqSum.status)) continue;
-      seenRunningSq.add(sqId);
-      runningIds.add(sqId);
-      running.push({
-        id: sqId,
-        title: String(sqTitles[sqId] || sqSum?.annotations?.title || sqSum?.summary || 'Side Question').trim(),
-        runState: normalizeSummaryRunState(sqSum.status),
-        updateTime: sqSum?.lastModifiedTime || sqSum?.createdTime || null,
-        createTime: sqSum?.createdTime || null,
-        pinned: false,
-        isSideQuestion: true,
-        parentConversationId: parentId,
-        parentTitle,
-        tabId: `side_question__${sqId}`,
-        subagentCount: 0,
-        activeSubagentCount: 0,
-        subagents: [],
-        stepCount: Number(sqSum?.stepCount || 0),
-        activity: null,
-      });
+  const convos = Array.isArray(listRes.data?.conversations) ? listRes.data.conversations : [];
+  const mainConvos = new Map();
+  const selfRunningIds = new Set();
+  const promoteIfChildActive = (id, item) => {
+    if (activeSummaryParents.has(id) && !isRunning(item.runState)) {
+      item.runState = 'RUN_STATE_RUNNING';
     }
+    return item;
+  };
+  for (const conv of convos) {
+    const id = String(conv?.id || '');
+    if (!isMainConvo(id)) continue;
+    const item = normalizeConvo(id, conv, summaries[id]);
+    if (isRunning(String(conv?.state?.runState || '').toUpperCase()) || isSummaryStatusRunning(summaries[id]?.status)) {
+      selfRunningIds.add(id);
+    }
+    mainConvos.set(id, promoteIfChildActive(id, item));
+  }
+  for (const [id, sum] of Object.entries(summaries)) {
+    if (!sum || typeof sum !== 'object' || isSideQuestion(id)) continue;
+    if (!isMainConvo(id) || mainConvos.has(id)) continue;
+    const item = promoteIfChildActive(id, normalizeConvo(id, null, sum));
+    if (isSummaryStatusRunning(sum.status)) selfRunningIds.add(id);
+    if (!listRes.ok || isRunning(item.runState) || (!isUnbound && id === reqConvoId)) mainConvos.set(id, item);
+  }
+
+  const mainItems = [...mainConvos.values()];
+  if (!listRes.ok) mainItems.sort((a, b) => parseTimestampMs(b.updateTime) - parseTimestampMs(a.updateTime));
+  const running = mainItems.filter((c) => isRunning(c.runState));
+  const idle = mainItems.filter((c) => !isRunning(c.runState));
+  const activeIdle = !isUnbound && idle.find((c) => c.id === reqConvoId);
+  const recent = (activeIdle ? [activeIdle, ...idle.filter((c) => c !== activeIdle)] : idle).slice(0, 3);
+
+  // Keep active /btw tasks in the running list with their parent and tab metadata.
+  for (const [id, { parentId, parentTitle, title }] of sideQuestionIndex) {
+    const sum = summaries[id];
+    if (!isSummaryStatusRunning(sum?.status)) continue;
+    running.push({
+      ...normalizeConvo(id, null, sum),
+      title: String(title || sum?.annotations?.title || sum?.summary || 'Side Question').trim(),
+      isSideQuestion: true,
+      parentConversationId: parentId,
+      parentTitle,
+      tabId: `side_question__${id}`,
+    });
   }
 
   if (!isUnbound && reqConvoId && running.length > 1) {
@@ -666,59 +693,80 @@ async function getLiveTasksApi({
   if (targetsToEnrich.length > 0) {
     await Promise.all(
       targetsToEnrich.map(async (item) => {
-        const isRunningItem = item.runState === 'RUN_STATE_RUNNING' || item.runState === 'RUN_STATE_CANCELLING';
-        const subPromise = item.isSideQuestion
-          ? Promise.resolve({ ok: false })
+        const subPromise = item.isSideQuestion || !listRes.ok
+          ? null
           : callConversationService(
               'ListConversations',
               { pageSize: 30, parentConversationId: item.id, includeArchived: false },
               { env, fetchFn, timeoutMs: 2500 }
             );
-        const stepCount = Number(summaries?.[item.id]?.stepCount || item.stepCount || 0);
-        item.stepCount = stepCount;
-        const req = { cascadeId: item.id, stepOffset: Math.max(0, stepCount - 16) };
-        const activityPromise = isRunningItem && stepCount > 0
-          ? readActivity({ env, fetchFn }, req, { ...summaryCachePolicy(summaries[item.id]), usable: Boolean }, async () => {
-              const res = await callLanguageServer('GetCascadeTrajectorySteps', req, { env, fetchFn, timeoutMs: 2500 });
-              return res.ok && Array.isArray(res.data?.steps) && res.data.steps.some(Boolean)
-                ? classifyLiveStepActivity(res.data.steps) : null;
-            })
+        const req = { cascadeId: item.id, stepOffset: Math.max(0, item.stepCount - 16) };
+        const parentOnlyActiveViaChildren = !item.isSideQuestion && isRunning(item.runState) &&
+          !selfRunningIds.has(item.id) &&
+          (activeSummaryParents.has(item.id) || Boolean(summaries[item.id]?.hasRunningSubagents || summaries[item.id]?.hasActiveChildren));
+        const activityPolicy = summaryCachePolicy(summaries[item.id]);
+        const activityPromise = isRunning(item.runState) && item.stepCount > 0
+          ? readActivity(
+              { env, fetchFn },
+              req,
+              {
+                version: activityPolicy.version,
+                ttlMs: (result) => resolveLiveActivityTtlMs(activityPolicy.ttlMs, result),
+                usable: Boolean,
+                fresh: isFresh,
+              },
+              async () => {
+                const res = await callLanguageServer('GetCascadeTrajectorySteps', req, { env, fetchFn, timeoutMs: 2500 });
+                return res.ok && Array.isArray(res.data?.steps) && res.data.steps.some(Boolean)
+                  ? classifyLiveStepActivity(res.data.steps) : null;
+              }
+            )
           : null;
 
         const [subRes, activity] = await Promise.all([subPromise, activityPromise]);
-        if (subRes.ok && Array.isArray(subRes.data?.conversations)) {
-          const subs = subRes.data.conversations;
+        if (!item.isSideQuestion) {
+          const listed = subRes?.ok && Array.isArray(subRes.data?.conversations)
+            ? subRes.data.conversations.filter((s) => s?.id && !isSideQuestion(s.id))
+            : [];
+          const subs = listed.length ? listed : summaryChildren.get(item.id) || [];
           const mapped = subs
             .map((s) => normalizeChildSubagent(s, summaries?.[s?.id]))
-            .sort((a, b) => (Date.parse(a.createdAt || 0) || 0) - (Date.parse(b.createdAt || 0) || 0));
+            .sort((a, b) => parseTimestampMs(a.createdAt) - parseTimestampMs(b.createdAt));
           item.subagents = mapped;
           item.subagentCount = mapped.length;
           item.activeSubagentCount = mapped.filter(
             (s) => s.state === 'running' || s.state === 'cancelling'
           ).length;
         }
-        item.activity = activity;
+        const isSyntheticBetweenStep = !activity || (!activity.toolName &&
+          (activity.kind === 'waiting_ttft' || (activity.kind === 'thinking' && !activity.detail)));
+        if (parentOnlyActiveViaChildren && item.activeSubagentCount > 0 && isSyntheticBetweenStep) {
+          const activeKids = item.subagents.filter((s) => s.state === 'running' || s.state === 'cancelling');
+          item.activity = {
+            kind: 'subagent',
+            detail: activeKids.map((s) => s.title).filter(Boolean).slice(0, 2).join(', ').slice(0, 72),
+            toolName: 'subagent',
+            status: 'CORTEX_STEP_STATUS_RUNNING',
+            waiting: false,
+            startedAt: activeKids[0]?.createdAt || null,
+            batch: activeKids.length >= 2 ? { done: Math.max(0, item.subagentCount - activeKids.length), total: item.subagentCount } : null,
+          };
+        } else {
+          item.activity = activity;
+        }
       })
     );
   }
 
-  const sideQMatchesReq = !isUnbound && (!reqConvoId || !sideQ?.conversationId || sideQ.conversationId === reqConvoId);
-  const activeConvoId = isUnbound
-    ? ''
-    : reqConvoId || sideQ?.conversationId || running.find((r) => !r.isSideQuestion)?.id || recent[0]?.id || '';
-  const mergedSideQuestions = isUnbound
-    ? []
-    : mergeSideQuestionItems(sideQMatchesReq ? sideQ?.items : [], activeConvoId, summaries);
-
   return {
     ok: true,
     available: true,
-    source: 'conversation_service',
+    source: listRes.ok ? 'conversation_service' : 'language_server',
     running,
     recent,
     sideQuestionConvoId: activeConvoId,
-    sideQuestions: mergedSideQuestions,
-    totalCount: normalized.length,
+    sideQuestions,
+    totalCount: mainItems.length,
     checkedAt: new Date().toISOString(),
   };
 }

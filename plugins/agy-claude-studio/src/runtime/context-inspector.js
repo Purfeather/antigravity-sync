@@ -5,7 +5,7 @@
   const {
     usageCore, setTimeout, clearTimeout, getLang, uiText, fmtBucketReset, cloudOnlyCascadeIds, MAX_HOME_FULL_STEPS,
     ensureHooks, findCascadeAgentStateProvider, watchAgentStateProvider,
-    resolveTrajectoryPayload, resolveCascadeId, usageRecords, saveUsageCache,
+    resolveTrajectoryPayload, resolveCascadeId, recordActiveUsage,
     MAX_ACTIVE_TRAJ_CACHE, MAX_SUBAGENT_TRAJ_CACHE, activeTrajCache, subagentTrajCache,
     pruneMapCache, knownModelMaxCtx, expandedHudGroups, normalizeModelCtxKey,
     getKnownMaxContextForCard, createEmptyConvoData, closeContextPopover, formatCompactK,
@@ -19,8 +19,8 @@
     return `${(pct * length / 100).toFixed(2)} ${length.toFixed(2)}`;
   }
 
-  function quotaCircle(center, radius, pct, color, cls, bucket) {
-    const circle = `cx="${center}" cy="${center}" r="${radius}" fill="none" stroke-width="2.2"`;
+  function quotaCircle(center, radius, pct, color, cls, bucket, strokeWidth = 2.2) {
+    const circle = `cx="${center}" cy="${center}" r="${radius}" fill="none" stroke-width="${strokeWidth}"`;
     const ink = bucket ? ` data-quota-level="${bucket.level}" data-ring-window="${bucket.window}"` : '';
     return `<circle ${circle} stroke="var(--ag-cs-heat-empty)"/><circle ${circle} class="${cls}"${ink} stroke="${color}" stroke-opacity="${pct > 0 ? 1 : 0}" stroke-dasharray="${ringDasharray(radius, pct)}" stroke-linecap="round"/>`;
   }
@@ -30,15 +30,27 @@
   }
 
   function dualRingSvg({ outer, inner }, metric = 'remainingPct') {
-    return `<svg viewBox="0 0 22 22" width="22" height="22" aria-hidden="true">${quotaCircle(11, '8.6', outer[metric], outer.color, 'ag-cs-ring-fill ag-cs-ring-outer', outer)}${quotaCircle(11, '5.0', inner[metric], inner.color, 'ag-cs-ring-inner', inner)}</svg>`;
+    if (runtime.cfg?.quotaRingStyle === 'apple') {
+      return `<svg viewBox="0 0 22 22" width="22" height="22" aria-hidden="true">${quotaCircle(11, '8.6', outer[metric], outer.color, 'ag-cs-ring-fill ag-cs-ring-outer', outer, 2.2)}${quotaCircle(11, '5.0', inner[metric], inner.color, 'ag-cs-ring-inner', inner, 2.2)}</svg>`;
+    }
+    // 18px canvas; the 1.5px strokes leave 1.25px of open space between tracks.
+    return `<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">${quotaCircle(9, '7.25', outer[metric], outer.color, 'ag-cs-ring-fill ag-cs-ring-outer', outer, 1.5)}${quotaCircle(9, '4.5', inner[metric], inner.color, 'ag-cs-ring-inner', inner, 1.5)}</svg>`;
   }
 
   function quotaTag(bucket, ui) {
     return bucket.window === '5h' ? ui.quota5hTag : bucket.window === 'weekly' ? ui.quota7dTag : ui.quotaFallbackWindowLabel;
   }
 
-  function compactQuotaHtml(buckets, ui) {
-    return buckets.map((b) => `<span data-quota-level="${b.level}">${escapeHtml(quotaTag(b, ui))} ${Math.round(b.remainingPct)}%</span>`).join(' · ');
+  function quotaBucketLabelHtml(bucket, ui, labelMode) {
+    const pct = Math.round(bucket.remainingPct) + '%';
+    if (labelMode === 'reset' && bucket.resetCompact) {
+      return `${pct} <em class="ag-cs-quota-reset">${escapeHtml(bucket.resetCompact)}</em>`;
+    }
+    return `${escapeHtml(quotaTag(bucket, ui))} ${pct}`;
+  }
+
+  function compactQuotaHtml(buckets, ui, labelMode = 'window') {
+    return buckets.map(b => `<span data-quota-level="${b.level}">${quotaBucketLabelHtml(b, ui, labelMode)}</span>`).join(' · ');
   }
 
   function quotaAccent(remaining, window) {
@@ -338,7 +350,6 @@
           : runtime.quotaCacheSource === 'manual'
           ? ui.quotaSourceManual || 'Refreshed'
           : '';
-      const activeFeedback = runtime.quotaFeedback && Date.now() < runtime.quotaFeedback.until ? runtime.quotaFeedback : null;
       tabBodyHtml = `
         <div class="ag-cs-ctx-sec-head">
           <div class="ag-cs-ctx-sec-title">${escapeHtml(ui.quotaPoolsTitle || 'Model Quota Pools Remaining')}</div>
@@ -347,7 +358,6 @@
             <button type="button" class="ag-cs-ctx-act-btn ag-cs-ctx-quota-refresh-btn${cd.inCooldown ? ' is-cooldown' : ''}" data-ctx-act="refresh-quota" title="${escapeHtml(refreshQuotaTitle)}">${escapeHtml(refreshQuotaLabel)}</button>
           </div>
         </div>
-        ${activeFeedback ? `<div class="ag-cs-ctx-quota-hint" data-kind="${escapeHtml(activeFeedback.kind || 'info')}">${escapeHtml(activeFeedback.text)}</div>` : ''}
         ${
           groups.length === 0
             ? `<div class="ag-cs-ctx-empty-sm">${escapeHtml(isQuotaRefreshing ? ui.quotaLoading || 'Loading model quota status…' : ui.quotaPassiveEmpty || 'No local quota cache yet — click refresh to fetch manually')}</div>`
@@ -395,21 +405,24 @@
 
     const tabTurnsLabel = typeof ui.tabTurnsN === 'function' ? ui.tabTurnsN(turnCount) : `Turns (${turnCount})`;
     const tabToolsLabel = typeof ui.tabToolsN === 'function' ? ui.tabToolsN(toolCount) : `Tools (${toolCount})`;
+    const activeFeedback = runtime.quotaFeedback && Date.now() < runtime.quotaFeedback.until ? runtime.quotaFeedback : null;
     const prevBodyScrollTop = pop.querySelector('.ag-cs-ctx-body')?.scrollTop || 0;
 
     pop.innerHTML = `
       <div class="ag-cs-ctx-top-bar">
-        <div class="ag-cs-ctx-title-wrap">
-          <span class="ag-cs-ctx-title">${escapeHtml(ui.popoverTitle || 'Context & Token HUD')}</span>
-          <span class="ag-cs-ctx-model-badge">${escapeHtml(modelName)}</span>
-          ${statusBadgeHtml}
+        <div class="ag-cs-ctx-top-row">
+          <div class="ag-cs-ctx-title-wrap">
+            <span class="ag-cs-ctx-title">${escapeHtml(ui.popoverTitle || 'Context & Token HUD')}</span>
+            ${statusBadgeHtml}
+          </div>
+          <div class="ag-cs-ctx-actions">
+            <button type="button" class="ag-cs-ctx-act-btn" data-ctx-act="compact" title="${escapeHtml(ui.compactBtnTitle || 'Fill /compact into composer')}">/compact</button>
+            <button type="button" class="ag-cs-ctx-act-btn" data-ctx-act="copy" title="${escapeHtml(ui.copyBtnTitle || 'Copy telemetry report')}">${escapeHtml(ui.copyBtnLabel || 'Copy')}</button>
+            <button type="button" class="ag-cs-ctx-act-btn" data-ctx-act="refresh" title="${escapeHtml(ui.refreshBtnTitle || 'Refresh telemetry')}">↻</button>
+            <button type="button" class="ag-cs-ctx-act-btn is-close" data-ctx-act="close" title="${escapeHtml(ui.closeBtnTitle || 'Close')}">×</button>
+          </div>
         </div>
-        <div class="ag-cs-ctx-actions">
-          <button type="button" class="ag-cs-ctx-act-btn" data-ctx-act="compact" title="${escapeHtml(ui.compactBtnTitle || 'Fill /compact into composer')}">/compact</button>
-          <button type="button" class="ag-cs-ctx-act-btn" data-ctx-act="copy" title="${escapeHtml(ui.copyBtnTitle || 'Copy telemetry report')}">${escapeHtml(ui.copyBtnLabel || 'Copy')}</button>
-          <button type="button" class="ag-cs-ctx-act-btn" data-ctx-act="refresh" title="${escapeHtml(ui.refreshBtnTitle || 'Refresh telemetry')}">↻</button>
-          <button type="button" class="ag-cs-ctx-act-btn is-close" data-ctx-act="close" title="${escapeHtml(ui.closeBtnTitle || 'Close')}">×</button>
-        </div>
+        <span class="ag-cs-ctx-model-badge">${escapeHtml(modelName)}</span>
       </div>
       <div class="ag-cs-ctx-hero">
         <div class="ag-cs-ctx-hero-line">
@@ -434,6 +447,7 @@
         <button type="button" role="tab" class="ag-cs-ctx-tab${runtime.activeHudTab === 'quotas' ? ' is-active' : ''}" data-ctx-tab="quotas">${escapeHtml(ui.tabQuotas || 'Quotas')}</button>
       </div>
       <div class="ag-cs-ctx-body">
+        ${activeFeedback ? `<div class="ag-cs-ctx-quota-hint" role="status" data-kind="${escapeHtml(activeFeedback.kind || 'info')}">${escapeHtml(activeFeedback.text)}</div>` : ''}
         ${tabBodyHtml}
       </div>
     `;
@@ -525,13 +539,15 @@
                   btn.setAttribute('title', resetUi.refreshBtnTitle || 'Refresh telemetry');
                 }, 2200);
               }
-            } else if (qRes.status === 'unavailable' || qRes.status === 'empty') {
+            } else if (qRes.status === 'after-turn' || qRes.status === 'enable-indicator' || qRes.status === 'panel-open') {
+              const hint = qRes.status === 'after-turn' ? curUi.quotaRefreshAfterTurn :
+                qRes.status === 'enable-indicator' ? curUi.quotaRefreshEnableIndicator : curUi.quotaRefreshPanelOpen;
+              setQuotaFeedback(hint, 'info');
+            } else if (qRes.status === 'unavailable') {
               setQuotaFeedback(
                 curUi.quotaRefreshUnavailable || 'Manual refresh is temporarily unavailable; showing local cache',
                 'info'
               );
-            } else if (qRes.status === 'error') {
-              setQuotaFeedback(curUi.actionFailedLabel || '✕ Failed', 'info');
             } else if (qRes.status === 'refreshed') {
               clearQuotaFeedback();
               scheduleSync();
@@ -542,7 +558,7 @@
           };
 
           if (act === 'refresh-quota') {
-            const qProm = refreshQuotaManually();
+            const qProm = refreshQuotaManually(card, data, cascadeId);
             if (runtime.quotaFetchPromise && runtime.openPopover === pop && pop.isConnected) {
               renderContextPopoverContent(pop, data, cascadeId);
               if (runtime.openPopoverAnchor) positionPopoverAboveAnchor(pop, runtime.openPopoverAnchor);
@@ -558,7 +574,7 @@
             });
           } else {
             const convoProm = cascadeId ? fetchActiveConvo(cascadeId, true) : Promise.resolve(null);
-            const quotaProm = refreshQuotaManually();
+            const quotaProm = refreshQuotaManually(card, data, cascadeId);
             Promise.all([convoProm, quotaProm]).then(([fresh, qRes]) => {
               if (runtime.destroyed || qRes?.status === 'aborted') return;
               applyQuotaManualOutcome(qRes);
@@ -662,20 +678,22 @@
   let lastUserSubmitAt = 0;
 
   function getDomConvoSignal(cascadeId) {
-    let cv = null;
-    if (cascadeId) {
-      const views = document.querySelectorAll('[data-testid="conversation-view"]');
-      for (const v of views) {
-        if (v.getAttribute('data-cascade-id') === cascadeId) {
-          cv = v;
-          break;
-        }
-      }
-      if (!cv && views.length > 0) cv = views[0];
-    } else {
-      cv = document.querySelector('[data-testid="conversation-view"]');
-    }
-    const resps = cv ? cv.querySelectorAll('[data-testid="agent-response"]') : [];
+    const hiddenSelector = '[hidden], [aria-hidden="true"]';
+    const secondarySelector = '[data-testid="subagent-tab-conversation"], [data-testid="side-panel-v2"]';
+    const nodeCascadeId = (node) => {
+      const id = node.closest?.('[data-cascade-id]')?.getAttribute('data-cascade-id');
+      return runtime.normalizeCascadeId?.(id) || id || '';
+    };
+    const inConvoScope = (node) => {
+      if (node.closest?.(hiddenSelector)) return false;
+      if (!cascadeId) return true;
+      if (node.closest?.(secondarySelector)) return false;
+      const id = nodeCascadeId(node);
+      return !id || id === cascadeId;
+    };
+    const views = Array.from(document.querySelectorAll('[data-testid="conversation-view"]')).filter(inConvoScope);
+    const cv = (cascadeId && views.find((v) => nodeCascadeId(v) === cascadeId)) || views[0];
+    const resps = cv ? Array.from(cv.querySelectorAll('[data-testid="agent-response"]')).filter(inConvoScope) : [];
     let fiberStepsLen = 0;
     let fiberRunning = false;
     if (resps.length > 0) {
@@ -696,32 +714,31 @@
     if (!domRunning) {
       const panels = document.querySelectorAll('[data-testid="running-items-panel"]');
       for (const p of panels) {
-        if (String(p.className || '').includes('grid-rows-[1fr]')) {
+        if (inConvoScope(p) && String(p.className || '').includes('grid-rows-[1fr]')) {
           domRunning = true;
           break;
         }
       }
     }
     if (!domRunning) {
-      const inputBoxes = document.querySelectorAll('[data-testid="agent-input-box"]');
-      for (const ib of inputBoxes) {
-        if (ib.querySelector('[data-testid="stop-button"], [data-testid="cancel-button"]')) {
-          domRunning = true;
-          break;
-        }
-        for (const btn of ib.querySelectorAll('button')) {
-          const aria = String(btn.getAttribute('aria-label') || '');
-          const tid = String(btn.getAttribute('data-testid') || '');
-          if (/stop|cancel|停止|取消/i.test(aria) || /stop|cancel/i.test(tid)) {
-            domRunning = true;
-            break;
-          }
-        }
-        if (domRunning) break;
-      }
+      const inputBoxes = Array.from(document.querySelectorAll('[data-testid="agent-input-box"]')).filter(inConvoScope);
+      const exactBoxes = cascadeId ? inputBoxes.filter((box) => nodeCascadeId(box) === cascadeId) : [];
+      const stopSelector = [
+        'button[data-testid="input-cancel-button"]:not(:disabled)',
+        'button[data-testid="stop-button"]:not(:disabled)',
+        'button[data-testid="cancel-button"]:not(:disabled)',
+      ].join(', ');
+      const hasLayout = !/\bjsdom\b/i.test(document.defaultView?.navigator?.userAgent || '');
+      domRunning = (exactBoxes.length ? exactBoxes : inputBoxes).some((box) =>
+        Array.from(box.querySelectorAll('button')).some((btn) =>
+          inConvoScope(btn) && !btn.disabled && !btn.matches?.(':disabled') &&
+          (!hasLayout || btn.offsetParent !== null) && btn.checkVisibility?.({ visibilityProperty: true }) !== false &&
+          (btn.matches?.(stopSelector) || /stop|cancel|停止|取消/i.test(btn.getAttribute('aria-label') || ''))
+        )
+      );
     }
     return {
-      // Running-items panels and stop buttons may describe a child or another pane.
+      // Panels and stop buttons are aggregate signals. Only parent steps contribute to parentDomSig.
       parentDomSig: `${resps.length}:${fiberStepsLen}:${fiberRunning ? 1 : 0}`,
       domSig: `${resps.length}:${fiberStepsLen}:${domRunning ? 1 : 0}`,
       domRunning,
@@ -962,13 +979,13 @@
           const mKey = normalizeModelCtxKey(analyzed.lastModel);
           if (mKey) knownModelMaxCtx.set(mKey, analyzed.maxContextTokens);
         }
-        if (res && analyzed && analyzed.calls > 0 && typeof usageCore.analyzeTrajectoryForUsage === 'function') {
+        if (
+          runtime.cfg?.homeLayout === 'studio' &&
+          res && analyzed && analyzed.calls > 0 && typeof usageCore.analyzeTrajectoryForUsage === 'function'
+        ) {
           try {
             const rec = usageCore.analyzeTrajectoryForUsage(res, sum, cascadeId);
-            if (rec) {
-              usageRecords.set(cascadeId, rec);
-              if (isCloud || cloudOnlyCascadeIds.has(cascadeId)) saveUsageCache();
-            }
+            recordActiveUsage(cascadeId, rec, sumEntry ? sum : undefined);
           } catch {}
         }
 
@@ -1031,7 +1048,7 @@
   }
 
   return {
-    ringDasharray, singleRingSvg, dualRingSvg, quotaTag, compactQuotaHtml,
+    ringDasharray, singleRingSvg, dualRingSvg, quotaTag, quotaBucketLabelHtml, compactQuotaHtml,
     renderContextPopoverContent, positionPopoverAboveAnchor, openContextPopover,
     getDomConvoSignal, fetchActiveConvo,
     get lastUserSubmitAt() { return lastUserSubmitAt; },

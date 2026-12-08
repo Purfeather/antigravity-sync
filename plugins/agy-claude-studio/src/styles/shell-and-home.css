@@ -85,14 +85,14 @@ html[data-ag-cs-style]:not([data-ag-cs-palette="host"]) [data-testid="title-menu
 }
 
 /* ── 3. Interactive Home ASCII Matrix Ripple Field ──────────────────────── */
-html[data-ag-cs-style]:is(:not([data-ag-cs-palette="host"]), [data-ag-cs-home="studio"], [data-ag-cs-home="classic"], [data-ag-cs-home-ripple="on"]) .agy-home {
+html[data-ag-cs-style]:is(:not([data-ag-cs-palette="host"]), [data-ag-cs-home="studio"], [data-ag-cs-home="classic"], [data-ag-cs-home-ripple="on"]) :is(.agy-home, .agy-sheet[data-ag-cs-in-home="1"]) {
   position: relative !important;
   isolation: isolate !important;
   background: transparent !important;
 }
 
-html[data-ag-cs-style]:is(:not([data-ag-cs-palette="host"]), [data-ag-cs-home="studio"], [data-ag-cs-home="classic"], [data-ag-cs-home-ripple="on"]) .agy-home::before,
-html[data-ag-cs-style]:is(:not([data-ag-cs-palette="host"]), [data-ag-cs-home="studio"], [data-ag-cs-home="classic"], [data-ag-cs-home-ripple="on"]) .agy-home::after {
+html[data-ag-cs-style]:is(:not([data-ag-cs-palette="host"]), [data-ag-cs-home="studio"], [data-ag-cs-home="classic"], [data-ag-cs-home-ripple="on"]) :is(.agy-home, .agy-sheet[data-ag-cs-in-home="1"])::before,
+html[data-ag-cs-style]:is(:not([data-ag-cs-palette="host"]), [data-ag-cs-home="studio"], [data-ag-cs-home="classic"], [data-ag-cs-home-ripple="on"]) :is(.agy-home, .agy-sheet[data-ag-cs-in-home="1"])::after {
   background: none !important;
 }
 
@@ -112,7 +112,7 @@ html[data-ag-cs-style] .ag-cs-ripple-canvas {
   pointer-events: none;
 }
 
-html[data-ag-cs-style][data-ag-cs-home-ripple="on"] .agy-home > :not(.ag-cs-ripple-host) {
+html[data-ag-cs-style][data-ag-cs-home-ripple="on"] :is(.agy-home, .agy-sheet[data-ag-cs-in-home="1"]) > :not(.ag-cs-ripple-host) {
   position: relative;
   z-index: 1;
 }
@@ -145,7 +145,7 @@ html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home > div:not(.ag-cs-ripp
 }
 
 /* Greeting row: [Antigravity A-arch Logo] What's up next, {name}? */
-html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home [data-testid="home-greeting"] {
+html[data-ag-cs-style][data-ag-cs-home="studio"] :is(.agy-home, .agy-sheet[data-ag-cs-in-home="1"]) [data-testid="home-greeting"] {
   width: 100% !important;
   max-width: var(--ag-cs-col-max) !important;
   flex-direction: row !important;
@@ -156,7 +156,7 @@ html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home [data-testid="home-gr
   padding: 4px 0 0 0 !important;
 }
 
-html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home [data-testid="home-greeting"] .home-greeting-mark {
+html[data-ag-cs-style][data-ag-cs-home="studio"] :is(.agy-home, .agy-sheet[data-ag-cs-in-home="1"]) [data-testid="home-greeting"] .home-greeting-mark {
   display: block !important;
   width: 22px !important;
   height: 22px !important;
@@ -170,7 +170,7 @@ html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home [data-testid="home-gr
 }
 
 html[data-ag-cs-style][data-ag-cs-logo-ink="accent"] [data-testid="app-icon-new-conversation-button"],
-html[data-ag-cs-style][data-ag-cs-home="studio"][data-ag-cs-logo-ink="accent"] .agy-home [data-testid="home-greeting"] .home-greeting-mark {
+html[data-ag-cs-style][data-ag-cs-home="studio"][data-ag-cs-logo-ink="accent"] :is(.agy-home, .agy-sheet[data-ag-cs-in-home="1"]) [data-testid="home-greeting"] .home-greeting-mark {
   color: var(--ag-cs-accent) !important;
 }
 html[data-ag-cs-style][data-ag-cs-logo-ink="accent"] [data-testid="app-icon-new-conversation-button"]:hover {
@@ -178,7 +178,7 @@ html[data-ag-cs-style][data-ag-cs-logo-ink="accent"] [data-testid="app-icon-new-
 }
 
 html[data-ag-cs-style][data-ag-cs-logo-ink="foreground"] [data-testid="app-icon-new-conversation-button"],
-html[data-ag-cs-style][data-ag-cs-home="studio"][data-ag-cs-logo-ink="foreground"] .agy-home [data-testid="home-greeting"] .home-greeting-mark {
+html[data-ag-cs-style][data-ag-cs-home="studio"][data-ag-cs-logo-ink="foreground"] :is(.agy-home, .agy-sheet[data-ag-cs-in-home="1"]) [data-testid="home-greeting"] .home-greeting-mark {
   color: var(--foreground) !important;
 }
 html[data-ag-cs-style]:is([data-ag-cs-logo-ink="accent"], [data-ag-cs-logo-ink="foreground"]) [data-testid="app-icon-new-conversation-button"] svg path {
@@ -186,7 +186,7 @@ html[data-ag-cs-style]:is([data-ag-cs-logo-ink="accent"], [data-ag-cs-logo-ink="
   transition: fill 150ms ease, color 150ms ease !important;
 }
 
-html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home [data-testid="home-greeting"] .home-greeting-title {
+html[data-ag-cs-style][data-ag-cs-home="studio"] :is(.agy-home, .agy-sheet[data-ag-cs-in-home="1"]) [data-testid="home-greeting"] .home-greeting-title {
   margin-top: 0 !important;
   font-family: var(--font-sans, system-ui, sans-serif) !important;
   font-size: 20px !important;
@@ -198,7 +198,7 @@ html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home [data-testid="home-gr
 }
 
 /* Classic home mode: crisp visible logo & clean greeting */
-html[data-ag-cs-style][data-ag-cs-home="classic"] .agy-home [data-testid="home-greeting"] .home-greeting-mark {
+html[data-ag-cs-style][data-ag-cs-home="classic"] :is(.agy-home, .agy-sheet[data-ag-cs-in-home="1"]) [data-testid="home-greeting"] .home-greeting-mark {
   width: 44px !important;
   height: 44px !important;
   opacity: 0.92 !important;
@@ -241,9 +241,10 @@ html[data-ag-cs-style][data-ag-cs-home="classic"] .agy-home [data-testid="home-g
 
 .ag-cs-home-panel-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
 }
 
 .ag-cs-home-tabs,
@@ -255,6 +256,7 @@ html[data-ag-cs-style][data-ag-cs-home="classic"] .agy-home [data-testid="home-g
 
 .ag-cs-home-tab,
 .ag-cs-home-range,
+.ag-cs-home-history-sync,
 .ag-cs-home-models-more {
   appearance: none;
   margin: 0;
@@ -269,15 +271,28 @@ html[data-ag-cs-style][data-ag-cs-home="classic"] .agy-home [data-testid="home-g
 }
 
 .ag-cs-home-tab,
-.ag-cs-home-range {
+.ag-cs-home-range,
+.ag-cs-home-history-sync {
   padding: 2px 8px;
   border-radius: 5px;
 }
 
 .ag-cs-home-tab:hover:not([data-active]),
-.ag-cs-home-range:hover:not([data-active]) {
+.ag-cs-home-range:hover:not([data-active]),
+.ag-cs-home-history-sync:hover:not(:disabled) {
   background: var(--ag-cs-hover-wash);
   color: var(--foreground);
+}
+
+.ag-cs-home-history-sync {
+  margin-left: auto;
+  background: var(--ag-cs-tile-bg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ag-cs-home-history-sync:disabled {
+  cursor: default;
 }
 
 .ag-cs-home-tab[data-active],

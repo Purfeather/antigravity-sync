@@ -28,11 +28,18 @@
 }
 
 .ag-cs-ctx-top-bar {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+.ag-cs-ctx-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
 }
 .ag-cs-ctx-title-wrap {
   display: flex;
@@ -47,16 +54,12 @@
   color: var(--foreground);
 }
 .ag-cs-ctx-model-badge {
+  min-width: 0;
+  padding-inline: 1px;
   font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--ag-cs-pill-bg);
-  border: 1px solid var(--ag-cs-border-1);
+  line-height: 1.4;
   color: var(--secondary-foreground);
-  max-width: 145px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .ag-cs-ctx-live-pill {
   font-size: 10.5px;
@@ -69,8 +72,9 @@
 .ag-cs-ctx-actions {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
-  flex-shrink: 0;
+  max-width: 100%;
 }
 .ag-cs-ctx-act-btn {
   height: 22px;
@@ -135,7 +139,8 @@
   font-size: 11px;
 }
 .ag-cs-ctx-quota-pill {
-  font-weight: 600;
+  font-weight: 500;
+  color: var(--secondary-foreground);
 }
 .ag-cs-ctx-warn-banner {
   display: flex;
@@ -660,17 +665,29 @@
   gap: 4px;
   min-width: 0;
   max-width: 100%;
-  padding: 0 6px 0 2px;
-  border: 1px solid var(--ag-cs-border-1);
-  border-radius: 999px;
-  background: var(--ag-cs-pill-bg);
+  padding: 0 5px 0 1px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   color: var(--secondary-foreground);
   font: inherit;
   cursor: pointer;
 }
+.ag-cs-hud-quota-pill > * {
+  pointer-events: none;
+}
 .ag-cs-hud-quota-pill > span {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.ag-cs-hud-quota-pill .ag-cs-quota-reset {
+  font-style: normal;
+  opacity: 0.78;
+  font-weight: 400;
+}
+.ag-cs-hud-quota-pill:hover {
+  background: var(--ag-cs-hover-wash);
+  border-color: var(--ag-cs-border-1);
 }
 .ag-cs-hud-quota-pill:focus-visible {
   outline: 2px solid #257de0;

@@ -1,0 +1,800 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+function runExe(exePath, args, timeoutMs = 20000, extraEnv = null) {
+  return new Promise((resolve, reject) => {
+    const env = extraEnv ? { ...process.env, ...extraEnv } : process.env;
+    const child = spawn(exePath, args, { stdio: 'ignore', windowsHide: true, env });
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      reject(new Error(`Timeout running ${path.basename(exePath)} ${args.join(' ')}`));
+    }, timeoutMs);
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(`${path.basename(exePath)} exited with code ${code}`));
+    });
+  });
+}
+
+function findCsc() {
+  const winDir = process.env.WINDIR || 'C:\\Windows';
+  const candidates = [
+    path.join(winDir, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
+    path.join(winDir, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  throw new Error('csc.exe (.NET Framework 4.x) not found');
+}
+
+function readLnkMetadata(lnkPath) {
+  const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = [
+    '$sh = New-Object -ComObject WScript.Shell',
+    '$s = $sh.CreateShortcut($env:AGY_LNK_PATH)',
+    '@{ targetPath = $s.TargetPath; arguments = $s.Arguments; workingDirectory = $s.WorkingDirectory; iconLocation = $s.IconLocation } | ConvertTo-Json -Compress',
+  ].join('\n');
+  const out = execFileSync(
+    powershell,
+    ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+    {
+      encoding: 'utf8',
+      windowsHide: true,
+      env: { ...process.env, AGY_LNK_PATH: lnkPath },
+    }
+  );
+  return JSON.parse(out.trim());
+}
+
+function listCsFiles(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...listCsFiles(full));
+    } else if (entry.isFile() && entry.name.endsWith('.cs')) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+import { createManifest, getArtifactNames, normalizeVersion } from '../scripts/build-common.mjs';
+import {
+  VALIDATORS,
+  collectPluginPayloadFiles,
+  buildPluginZip,
+  buildInstaller,
+} from '../scripts/build-installer.mjs';
+
+const require = createRequire(import.meta.url);
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+const cdp = require(path.join(ROOT_DIR, 'src', 'cdp.js'));
+
+function createMockCdpServer() {
+  const sockets = new Set();
+  let lastRemovedExpr = null;
+
+  function encodeWsTextFrame(str) {
+    const payload = Buffer.from(str, 'utf8');
+    const len = payload.length;
+    let header;
+    if (len < 126) {
+      header = Buffer.alloc(2);
+      header[0] = 0x81;
+      header[1] = len;
+    } else if (len < 65536) {
+      header = Buffer.alloc(4);
+      header[0] = 0x81;
+      header[1] = 126;
+      header.writeUInt16BE(len, 2);
+    } else {
+      header = Buffer.alloc(10);
+      header[0] = 0x81;
+      header[1] = 127;
+      header.writeBigUInt64BE(BigInt(len), 2);
+    }
+    return Buffer.concat([header, payload]);
+  }
+
+  function sendWsMessage(socket, obj) {
+    if (!socket.destroyed) {
+      socket.write(encodeWsTextFrame(JSON.stringify(obj)));
+    }
+  }
+
+  function handleCdpCommand(socket, msg) {
+    let result = {};
+    if (msg.method === 'Runtime.evaluate') {
+      lastRemovedExpr = msg.params.expression;
+      result = { result: { type: 'object', value: { removed: 3 } } };
+    }
+    sendWsMessage(socket, { id: msg.id, result });
+  }
+
+  const server = http.createServer((req, res) => {
+    if (req.url === '/json/list') {
+      const addr = server.address();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify([
+          {
+            id: 'PAGE_1',
+            type: 'page',
+            title: 'Antigravity',
+            url: 'https://127.0.0.1:9999/',
+            webSocketDebuggerUrl: `ws://127.0.0.1:${addr.port}/devtools/page/PAGE_1`,
+          },
+          {
+            id: 'DEVTOOLS_1',
+            type: 'page',
+            title: 'DevTools',
+            url: 'devtools://devtools/bundled/inspector.html',
+            webSocketDebuggerUrl: `ws://127.0.0.1:${addr.port}/devtools/page/DEVTOOLS_1`,
+          },
+        ])
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  server.on('upgrade', (req, socket) => {
+    const key = req.headers['sec-websocket-key'];
+    const accept = crypto
+      .createHash('sha1')
+      .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+      .digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+        'Upgrade: websocket\r\n' +
+        'Connection: Upgrade\r\n' +
+        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+    );
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => sockets.delete(socket));
+
+    let buf = Buffer.alloc(0);
+    let fragChunks = [];
+    socket.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (buf.length >= 2) {
+        const b0 = buf[0];
+        const b1 = buf[1];
+        const fin = (b0 & 0x80) !== 0;
+        const opcode = b0 & 0x0f;
+        const masked = (b1 & 0x80) !== 0;
+        let payloadLen = b1 & 0x7f;
+        let offset = 2;
+        if (payloadLen === 126) {
+          if (buf.length < 4) return;
+          payloadLen = buf.readUInt16BE(2);
+          offset = 4;
+        } else if (payloadLen === 127) {
+          if (buf.length < 10) return;
+          payloadLen = Number(buf.readBigUInt64BE(2));
+          offset = 10;
+        }
+        const maskLen = masked ? 4 : 0;
+        if (buf.length < offset + maskLen + payloadLen) return;
+        let payload = buf.subarray(offset + maskLen, offset + maskLen + payloadLen);
+        if (masked) {
+          const mask = buf.subarray(offset, offset + 4);
+          const unmasked = Buffer.allocUnsafe(payloadLen);
+          for (let i = 0; i < payloadLen; i++) {
+            unmasked[i] = payload[i] ^ mask[i & 3];
+          }
+          payload = unmasked;
+        }
+        buf = buf.subarray(offset + maskLen + payloadLen);
+
+        if (opcode === 0x8) {
+          socket.end();
+          return;
+        }
+        if (opcode === 0x9) {
+          const pong = Buffer.alloc(2 + payload.length);
+          pong[0] = 0x8a;
+          pong[1] = payload.length;
+          payload.copy(pong, 2);
+          socket.write(pong);
+          continue;
+        }
+        if (opcode === 0x1 || opcode === 0x0) {
+          fragChunks.push(payload);
+          if (fin) {
+            const fullText = Buffer.concat(fragChunks).toString('utf8');
+            fragChunks = [];
+            try {
+              const msg = JSON.parse(fullText);
+              handleCdpCommand(socket, msg);
+            } catch {}
+          }
+        }
+      }
+    });
+  });
+
+  return {
+    async start() {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      return server.address().port;
+    },
+    getLastRemovedExpr() {
+      return lastRemovedExpr;
+    },
+    async close() {
+      for (const s of sockets) s.destroy();
+      if (!server.listening) return;
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+async function waitFor(fn, timeoutMs = 6000, intervalMs = 100) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const val = await fn();
+    if (val) return val;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  throw new Error('Timed out waiting for condition');
+}
+
+test('installer manifest validators match inject.js and cdp.js defaults', () => {
+  const manifestKeys = Object.keys(VALIDATORS).sort();
+  assert.deepEqual(manifestKeys, Object.keys(cdp.CONFIG_VALIDATORS).sort());
+  for (const k of manifestKeys) {
+    assert.ok(k in cdp.DEFAULT_CONFIG, `DEFAULT_CONFIG includes ${k}`);
+    const rule = cdp.CONFIG_VALIDATORS[k];
+    if (rule === 'boolean') {
+      assert.equal(cdp.validateConfigSetting(k, true), true);
+      assert.equal(cdp.validateConfigSetting(k, 'invalid'), false);
+    } else if (Array.isArray(rule)) {
+      assert.equal(cdp.validateConfigSetting(k, rule[0]), true);
+      assert.equal(cdp.validateConfigSetting(k, '__invalid_opt__'), false);
+    }
+  }
+  assert.equal(cdp.validateConfigSetting('pollIntervalMs', 3000), true);
+  assert.equal(cdp.validateConfigSetting('pollIntervalMs', 50), false);
+  assert.equal(cdp.validateConfigSetting('__unknown_key__', true), false);
+});
+
+test('unified artifact naming, native plugin payload, and version parity stay consistent', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  assert.equal(cdp.PLUGIN_VERSION, pkg.version);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'plugin.json'), 'utf8')).version, pkg.version);
+
+  assert.equal(normalizeVersion('v2.1.0'), '2.1.0');
+  assert.equal(normalizeVersion('2.1.0'), '2.1.0');
+
+  assert.deepEqual(getArtifactNames('v2.1.0'), {
+    version: '2.1.0',
+    windowsInstaller: 'Claude-Studio-v2.1.0-Windows-x64.exe',
+    pluginZip: 'Claude-Studio-v2.1.0-plugin.zip',
+  });
+  assert.equal(createManifest('v2.1.0').version, '2.1.0');
+  assert.deepEqual(getArtifactNames('v2.3.2-beta.1'), {
+    version: '2.3.2-beta.1',
+    windowsInstaller: 'Claude-Studio-v2.3.2-beta.1-Windows-x64.exe',
+    pluginZip: 'Claude-Studio-v2.3.2-beta.1-plugin.zip',
+  });
+  assert.equal(createManifest('v2.3.2-beta.1').version, '2.3.2-beta.1');
+
+  // A different build version must reach the embedded ZIP's root manifest, not the locale manifest.
+  const buildVersion = '8.7.6-beta.5';
+  const payload = collectPluginPayloadFiles(buildVersion);
+  const manifests = payload.entries.filter((entry) => entry.name === 'manifest.json');
+  assert.equal(manifests.length, 1);
+  assert.equal(JSON.parse(manifests[0].data.toString('utf8')).version, buildVersion);
+  const names = new Set(payload.entries.map((e) => e.name));
+  assert.ok(names.has('plugin.json'));
+  assert.ok(names.has('src/ai-translate-core.js'));
+  assert.ok(names.has('mcp_config.json'));
+  assert.ok(names.has('hooks.json'));
+  assert.ok(names.has('sidecars/studio/main.mjs'));
+  assert.ok(names.has('sidecars/studio/index.html'));
+  assert.ok(names.has('sidecars/studio/ui/index.template.html'));
+  for (const rel of ['sidecars/studio/index.html', 'sidecars/studio/ui/index.template.html']) {
+    const entry = payload.entries.find((e) => e.name === rel);
+    assert.ok(entry && entry.data.length > 0, `Expected non-empty payload entry for ${rel}`);
+  }
+  assert.ok(names.has('skills/studio-doctor/SKILL.md'));
+  assert.ok(names.has('skills/studio-setup/SKILL.md'));
+  assert.ok(names.has('skills/studio-notify/SKILL.md'));
+  assert.ok(names.has('skills/studio-translation-protect/SKILL.md'));
+  assert.ok(names.has('scripts/notify-stop.mjs'));
+  assert.ok(names.has('scripts/fetch-agy-changelog.mjs'));
+  assert.ok(names.has('src/cdp.js'));
+  assert.ok(names.has('src/ui-runtime.js'));
+  assert.ok(names.has('src/style.css'));
+  for (const part of [...cdp.RUNTIME_PARTS, ...cdp.STYLE_PARTS]) assert.ok(names.has('src/' + part), part);
+  assert.deepEqual(createManifest(pkg.version).styleParts, cdp.STYLE_PARTS);
+  assert.ok(names.has('src/i18n-sync.js'));
+  assert.equal(names.has('launch.bat'), false, 'Retired flat launch scripts must not be bundled');
+  assert.ok(names.has('locales/manifest.json'));
+  assert.ok(names.has('locales/zh-CN.json'));
+  assert.equal(names.has('locales/zh-TW.json'), false, 'On-demand zh-TW pack must not be bundled into plugin release');
+  assert.equal(names.has('locales/yue.json'), false, 'On-demand yue pack must not be bundled into plugin release');
+  assert.equal(names.has('locales/ja.json'), false, 'On-demand ja pack must not be bundled into plugin release');
+  assert.ok(names.has('assets/agy-gemini-clawd.ico'));
+  assert.equal(names.has('assets/agy-gemini-clawd.png'), false, 'Large source PNG must not be bundled into plugin release');
+  assert.equal(payload.icon.source, path.join(ROOT_DIR, 'assets', 'agy-gemini-clawd.ico'));
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'companion')), false, 'Obsolete companion/ directory must not exist');
+  assert.equal(names.has('agy-claude-studio-watcher.exe'), false, 'Native plugin payload must not bundle standalone watcher exe');
+});
+
+test('Windows C# sources define native plugin installer contract and stay strictly C# 5 compatible', () => {
+  const csClient = fs.readFileSync(path.join(ROOT_DIR, 'installer', 'common', 'CdpClient.cs'), 'utf8');
+  const csSetup = fs.readFileSync(path.join(ROOT_DIR, 'installer', 'setup', 'Program.cs'), 'utf8');
+
+  assert.match(csClient, /public\s+const\s+int\s+DefaultStartupGraceSeconds\s*=\s*90\s*;/);
+  assert.match(csClient, /EnsureAntigravityWithCdpAsync/);
+  assert.match(csClient, /ActivateAntigravityWindow/);
+  assert.ok(csClient.includes('FindAntigravityFromUninstallRegistry'), 'CdpClient.cs must probe Windows Uninstall registry');
+  assert.ok(csClient.includes('FindAntigravityFromShortcuts'), 'CdpClient.cs must probe Start Menu / Desktop shortcuts');
+  assert.ok(csClient.includes('"--managed"'), 'CdpClient.cs must treat --managed equivalently to --watch');
+  assert.ok(csClient.includes('BuildConfigScriptExpression'));
+  assert.ok(csClient.includes('ReadBundleAndCssHashes'));
+  assert.ok(csClient.includes('__agCsOverrideConfig'));
+  assert.ok(csClient.includes('plugin://swarm--'), 'CdpClient.cs must include Swarm sidecar iframe targets');
+  assert.ok(csClient.includes("location.protocol === 'plugin:'"), 'CdpClient.cs must skip CSS injection in plugin: sidecars');
+  assert.ok(createManifest('v2.1.0').parts.includes('sidecar-core.js'), 'Installer manifest must bundle sidecar-core.js');
+  assert.equal(csClient.includes('System.Windows.Forms'), false, 'CdpClient.cs must not reference System.Windows.Forms');
+
+  // The E2E bypasses the real GUI and uninstall registry under its test system root.
+  // Check that both use the same value exercised through --status.
+  assert.match(csSetup, /PluginManifest\.ReadVersion\(MiniJson\.ParseObject\(/);
+  // Legacy cleanup is destructive. Neutral display metadata is OK for --status,
+  // but install must reject an unreadable embedded manifest before the first write.
+  assert.match(csSetup, /EmbeddedVersion\s*=\s*PayloadVersion\s*\?\?\s*PluginManifest\.UnknownVersion/);
+  assert.match(csSetup, /OperationResult RunInstall\([^)]*\)\s*\{(?:\s|\/\/[^\n]*\n)*if \(PayloadVersion == null\)\s*throw new InvalidDataException/);
+  assert.match(csClient, /m\.Version\s*=\s*ReadVersion\(raw\)/);
+  assert.match(csSetup, /verLbl\.Text\s*=\s*"v"\s*\+\s*InstallerCore\.EmbeddedVersion/);
+  assert.match(csSetup, /SetValue\("DisplayVersion",\s*EmbeddedVersion\b/);
+  assert.match(csSetup, /TargetPath[\s\S]*?antigravityExe/);
+  assert.ok(csSetup.includes('--remote-debugging-port=0'), 'Direct shortcut must launch Antigravity with --remote-debugging-port=0');
+  assert.ok(csSetup.includes('agy-gemini-clawd.ico'), 'Installer must use Gemini x Clawd icon for shortcuts');
+  assert.ok(csSetup.includes('AGY_CS_TEST_SYSTEM_ROOT'));
+  assert.ok(csSetup.includes('AGYClaudeStudioStop_'));
+  assert.ok(csSetup.includes('AGYClaudeStyleStop_'));
+  assert.ok(csSetup.includes('WatcherPidStatus.Owned'));
+  assert.equal(csSetup.includes('-EncodedCommand'), false);
+  assert.ok(csSetup.includes('new ProcessStartInfo("cmd.exe"'));
+  assert.ok(csSetup.includes('SetHostPluginEnabled'));
+
+  const csFiles = listCsFiles(path.join(ROOT_DIR, 'installer'));
+  csFiles.push(path.join(ROOT_DIR, 'scripts', 'WindowsFileAction.cs'));
+  for (const file of csFiles) {
+    const src = fs.readFileSync(file, 'utf8');
+    const rel = path.relative(ROOT_DIR, file);
+    assert.equal(src.includes('$"'), false, `${rel} must not use C# 6 interpolated strings ($")`);
+    assert.equal(src.includes('?.'), false, `${rel} must not use C# 6 null-conditional (?.)`);
+    assert.equal(src.includes('?['), false, `${rel} must not use C# 6 null-conditional (?[)`);
+    assert.equal(/\bnameof\s*\(/.test(src), false, `${rel} must not use C# 6 nameof(...)`);
+    assert.equal(/\busing\s+var\b/.test(src), false, `${rel} must not use C# 8 using var`);
+  }
+});
+
+test(
+  'Windows 1-click native plugin installer cleans legacy 2.1/2.2 installs, migrates config, creates Gemini-icon shortcut, enables plugin, and cleanly uninstalls',
+  { skip: process.platform !== 'win32' ? 'Windows-only native plugin installer E2E test' : false },
+  async () => {
+    const workDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cs-native-exe-e2e-')));
+    const testSysRoot = path.join(workDir, 'sysroot');
+    const installerExe = path.join(workDir, 'installer.exe');
+    const pluginZip = path.join(workDir, 'plugin.zip');
+
+    const userProfile = path.join(testSysRoot, 'UserProfile');
+    const localAppData = path.join(testSysRoot, 'LocalAppData');
+    const startupDir = path.join(testSysRoot, 'Startup');
+    const startMenuDir = path.join(testSysRoot, 'StartMenu');
+    const desktopDir = path.join(testSysRoot, 'Desktop');
+
+    const pluginDir = path.join(userProfile, '.gemini', 'config', 'plugins', 'agy-claude-studio');
+    const pluginDataDir = path.join(userProfile, '.gemini', 'antigravity', 'plugin_data', 'agy-claude-studio');
+    const hostConfigPath = path.join(userProfile, '.gemini', 'config', 'config.json');
+    const uninstallerExe = path.join(localAppData, 'agy-claude-studio-setup', 'agy-claude-studio-installer.exe');
+
+    const mockAgDir = path.join(workDir, 'CustomAntigravity');
+    const mockAgExe = path.join(mockAgDir, 'Antigravity.exe');
+    fs.mkdirSync(mockAgDir, { recursive: true });
+    fs.writeFileSync(mockAgExe, 'MZ-mock-antigravity', 'utf8');
+
+    // Seed legacy 2.1.0 / 2.2.0 / 2.2.1 standalone artifacts + independent upstream plugin + user personal files that MUST survive!
+    const legacyStyleDir = path.join(localAppData, 'agy-claude-style');
+    const legacyStudioDir = path.join(localAppData, 'agy-claude-studio');
+    const upstreamStylePluginDir = path.join(userProfile, '.gemini', 'config', 'plugins', 'agy-claude-style');
+    const upstreamStyleMarker = path.join(upstreamStylePluginDir, 'upstream-keep.txt');
+    fs.mkdirSync(legacyStyleDir, { recursive: true });
+    fs.mkdirSync(legacyStudioDir, { recursive: true });
+    fs.mkdirSync(upstreamStylePluginDir, { recursive: true });
+    fs.mkdirSync(startupDir, { recursive: true });
+    fs.mkdirSync(startMenuDir, { recursive: true });
+    fs.mkdirSync(desktopDir, { recursive: true });
+    fs.mkdirSync(pluginDataDir, { recursive: true });
+    fs.mkdirSync(path.join(pluginDir, 'scripts', 'ops'), { recursive: true });
+    fs.mkdirSync(path.dirname(hostConfigPath), { recursive: true });
+
+    fs.writeFileSync(path.join(legacyStyleDir, 'config.json'), JSON.stringify({ palette: 'host', language: 'en' }), 'utf8');
+    fs.writeFileSync(path.join(legacyStudioDir, 'config.json'), JSON.stringify({ palette: 'obsidian', language: 'zh-CN' }), 'utf8');
+    fs.writeFileSync(
+      path.join(upstreamStylePluginDir, 'plugin.json'),
+      JSON.stringify({
+        name: 'agy-claude-style',
+        displayName: 'AGY Claude Style',
+        version: '5.0.1',
+        repository: 'https://github.com/0DNANCY/agy-claude-style',
+      }),
+      'utf8'
+    );
+    fs.writeFileSync(upstreamStyleMarker, 'must-not-delete-upstream-plugin', 'utf8');
+    fs.writeFileSync(path.join(startupDir, 'AGY-Claude-Style.lnk'), 'legacy-startup', 'utf8');
+    fs.writeFileSync(path.join(startupDir, 'Claude-Studio.lnk'), 'legacy-startup-2', 'utf8');
+    fs.writeFileSync(path.join(desktopDir, 'Antigravity (AGY Claude Style).lnk'), 'legacy-desk', 'utf8');
+    // User's personal Gemini.lnk must NEVER be touched!
+    const userGeminiLnk = path.join(desktopDir, 'Gemini.lnk');
+    fs.writeFileSync(userGeminiLnk, 'user-custom-gemini-shortcut', 'utf8');
+    // User's existing notify.json and custom ops script must NEVER be overwritten or deleted!
+    const userNotifyPath = path.join(pluginDataDir, 'notify.json');
+    fs.writeFileSync(userNotifyPath, JSON.stringify({ serverchan: { sendKey: 'KEEP_ME_SECRET' } }), 'utf8');
+    const customOpsScript = path.join(pluginDir, 'scripts', 'ops', 'custom-user-script.mjs');
+    fs.writeFileSync(customOpsScript, 'export const keep = true;\n', 'utf8');
+    const existingBundledOps = path.join(pluginDir, 'scripts', 'ops', 'check-repo-metrics.mjs');
+    fs.writeFileSync(existingBundledOps, '// user-customized-ops-file\n', 'utf8');
+
+    const oldScript = path.join(pluginDir, 'inject.sh');
+    const original = '#!/usr/bin/env bash\n# Inject Claude Studio (agy-claude-studio) into Antigravity windows once.\ncd "$(dirname "$0")"\necho "Injecting Claude Studio (agy-claude-studio)..."\nnode inject.js\n';
+    fs.writeFileSync(oldScript, original.replace(/\n/g, '\r\n'));
+    const userScript = path.join(pluginDir, 'launch.bat');
+    fs.writeFileSync(userScript, '@echo keep my launcher');
+
+    // Existing host config with another plugin + legacy agy-claude-style
+    fs.writeFileSync(
+      hostConfigPath,
+      JSON.stringify({
+        theme: 'warm',
+        plugins: {
+          'usage-monitor': { enabled: true },
+          'agy-claude-style': { enabled: true },
+        },
+      }, null, 2),
+      'utf8'
+    );
+
+    const outStatus = path.join(workDir, 'status.json');
+    const outInstall = path.join(workDir, 'install.json');
+    const outUpgrade = path.join(workDir, 'upgrade.json');
+    const outUninstall = path.join(workDir, 'uninstall.json');
+
+    const testEnv = {
+      AGY_CS_TEST_SYSTEM_ROOT: testSysRoot,
+      AGY_CLAUDE_STUDIO_ANTIGRAVITY_CONFIG: hostConfigPath,
+    };
+
+    const mockCdp = createMockCdpServer();
+
+    try {
+      const zipRes = buildPluginZip({ outputPath: pluginZip });
+      assert.ok(fs.existsSync(pluginZip));
+      assert.ok(zipRes.fileCount >= 30);
+
+      // A release override differs from package.json and plugin.json inside this fixture.
+      // Only the manifest at the root of AGY_PAYLOAD.zip contains this value.
+      const installerVersion = '8.7.6-beta.5';
+      const buildRes = buildInstaller({ outputPath: installerExe, version: installerVersion });
+      assert.ok(fs.existsSync(installerExe));
+      assert.ok(buildRes.sizeBytes > 150 * 1024);
+      assert.equal(
+        buildRes.iconSource,
+        path.join(ROOT_DIR, 'assets', 'agy-gemini-clawd.ico'),
+        'Installer uses Gemini x Clawd icon from assets/'
+      );
+      assert.equal(fs.existsSync(path.join(ROOT_DIR, 'companion')), false, 'Obsolete companion/ directory must not exist');
+
+      // Exercise the shared version parser in the compiled assembly without touching HKCU.
+      const probe = `
+        $ErrorActionPreference = 'Stop'
+        $setup = [Reflection.Assembly]::LoadFrom($env:AGY_TEST_SETUP)
+        $core = $setup.GetType('AgyClaudeStudio.Installer.InstallerCore', $true)
+        $readVersion = $core.GetMethod('ReadEmbeddedVersion', [Reflection.BindingFlags]'Static, NonPublic')
+        # Ordinary framework assemblies contain no AGY_PAYLOAD.zip. No install or host mutation.
+        if ($null -ne $readVersion.Invoke($null, @([string].Assembly))) {
+          throw 'Missing embedded manifest must not authorize an upgrade'
+        }
+        $path = Join-Path $env:AGY_TEST_DIR 'manifest.json'
+        foreach ($json in @('{}', '{"version":null}', '{"version":42}', '{"version":"  "}')) {
+          [IO.File]::WriteAllText($path, $json)
+          if ([AgyClaudeStudio.PluginManifest]::Load($env:AGY_TEST_DIR).Version -ne '0.0.0') {
+            throw "Expected neutral version for $json"
+          }
+        }`;
+      const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(probe, 'utf16le').toString('base64')], {
+        env: { ...process.env, AGY_TEST_SETUP: installerExe, AGY_TEST_DIR: workDir }, windowsHide: true, timeout: 15000,
+      });
+
+      // 1) --status reports legacy installs and not yet installed
+      await runExe(
+        installerExe,
+        ['--status', '--antigravity-exe', mockAgExe, '--cdp-port', '1', '--out', outStatus],
+        15000,
+        testEnv
+      );
+      const st = JSON.parse(fs.readFileSync(outStatus, 'utf8'));
+      assert.equal(st.installed, false);
+      assert.equal(st.installerVersion, installerVersion, 'must read version from the EXE before extraction');
+      assert.equal(st.installType, 'native-plugin');
+      assert.equal(st.installDir, pluginDir);
+      assert.equal(st.antigravityExe, mockAgExe);
+      assert.equal(st.legacyInstalls.length, 2, 'only legacy standalone installs reported, not upstream agy-claude-style plugin');
+      assert.equal(st.upstreamStylePluginEnabled, true, 'reports enabled upstream agy-claude-style plugin separately');
+
+      // 2) Run --silent --desktop-shortcut install (full 3-safeguard flow)
+      await runExe(
+        installerExe,
+        ['--silent', '--desktop-shortcut', '--antigravity-exe', mockAgExe, '--cdp-port', '1', '--out', outInstall],
+        20000,
+        testEnv
+      );
+      const res1 = JSON.parse(fs.readFileSync(outInstall, 'utf8'));
+      assert.equal(res1.ok, true);
+      assert.equal(res1.installType, 'native-plugin');
+      assert.equal(res1.installDir, pluginDir);
+      assert.equal(res1.hostPluginEnabled, true);
+      assert.equal(res1.preservedExistingConfig, true);
+      assert.equal(res1.migratedConfigFrom, path.join(legacyStudioDir, 'config.json'));
+
+      // Safeguard 1: Legacy standalone installs cleaned; independent upstream plugin, user configs & Gemini.lnk preserved!
+      assert.equal(fs.existsSync(legacyStyleDir), false, 'v2.1.0 standalone dir removed');
+      assert.equal(fs.existsSync(legacyStudioDir), false, 'v2.2.0/v2.2.1 standalone dir removed');
+      assert.equal(fs.existsSync(upstreamStylePluginDir), true, 'upstream agy-claude-style plugin dir must NOT be deleted');
+      assert.equal(fs.readFileSync(upstreamStyleMarker, 'utf8'), 'must-not-delete-upstream-plugin', 'upstream plugin files untouched');
+      assert.equal(res1.cleanedLegacyItems.includes('legacy-plugin:agy-claude-style'), false);
+      assert.equal(fs.existsSync(path.join(startupDir, 'AGY-Claude-Style.lnk')), false);
+      assert.equal(fs.existsSync(path.join(startupDir, 'Claude-Studio.lnk')), false);
+      assert.equal(fs.existsSync(path.join(desktopDir, 'Antigravity (AGY Claude Style).lnk')), false);
+      assert.equal(fs.readFileSync(userGeminiLnk, 'utf8'), 'user-custom-gemini-shortcut', 'User Gemini.lnk untouched');
+      assert.equal(JSON.parse(fs.readFileSync(path.join(pluginDataDir, 'config.json'), 'utf8')).palette, 'obsidian');
+      assert.equal(JSON.parse(fs.readFileSync(userNotifyPath, 'utf8')).serverchan.sendKey, 'KEEP_ME_SECRET');
+      assert.equal(fs.readFileSync(customOpsScript, 'utf8'), 'export const keep = true;\n');
+      assert.equal(fs.readFileSync(existingBundledOps, 'utf8'), '// user-customized-ops-file\n');
+
+      assert.equal(fs.existsSync(oldScript), false);
+      assert.equal(fs.readFileSync(userScript, 'utf8'), '@echo keep my launcher');
+
+      // Safeguard 2: Complete native plugin deployed & enabled in host config (without touching unrelated keys)
+      assert.ok(fs.existsSync(path.join(pluginDir, 'plugin.json')));
+      assert.equal(JSON.parse(fs.readFileSync(path.join(pluginDir, 'manifest.json'), 'utf8')).version, installerVersion);
+      assert.ok(fs.existsSync(path.join(pluginDir, 'hooks.json')));
+      assert.ok(fs.existsSync(path.join(pluginDir, 'sidecars', 'studio', 'main.mjs')));
+      assert.ok(fs.existsSync(path.join(pluginDir, 'skills', 'studio-doctor', 'SKILL.md')));
+      assert.ok(fs.existsSync(path.join(pluginDir, 'assets', 'agy-gemini-clawd.ico')));
+      assert.equal(fs.existsSync(path.join(pluginDir, 'agy-claude-studio-watcher.exe')), false);
+      assert.ok(fs.existsSync(uninstallerExe), 'Uninstaller copied outside pluginDir');
+
+      const hostCfg = JSON.parse(fs.readFileSync(hostConfigPath, 'utf8'));
+      assert.equal(hostCfg.theme, 'warm');
+      assert.equal(hostCfg.plugins['usage-monitor'].enabled, true);
+      assert.equal(hostCfg.plugins['agy-claude-studio'].enabled, true);
+      assert.equal(hostCfg.plugins['agy-claude-style'].enabled, false);
+
+      // Safeguard 3: Verified direct .lnk shortcuts with Gemini x Clawd icon
+      const startMenuLnk = path.join(startMenuDir, 'Antigravity (Claude Studio).lnk');
+      const desktopLnk = path.join(desktopDir, 'Antigravity (Claude Studio).lnk');
+      assert.ok(fs.existsSync(startMenuLnk));
+      assert.ok(fs.existsSync(desktopLnk));
+
+      const expectedIcon = `${path.join(localAppData, 'agy-claude-studio-setup', 'agy-gemini-clawd.ico')},0`;
+      for (const lnk of [startMenuLnk, desktopLnk]) {
+        const meta = readLnkMetadata(lnk);
+        assert.equal(meta.targetPath.toLowerCase(), mockAgExe.toLowerCase());
+        assert.equal(meta.arguments, '--remote-debugging-port=0');
+        assert.equal(meta.workingDirectory.toLowerCase(), mockAgDir.toLowerCase());
+        assert.equal(meta.iconLocation.toLowerCase(), expectedIcon.toLowerCase());
+      }
+
+      fs.writeFileSync(oldScript, original);
+      fs.writeFileSync(path.join(pluginDir, '.git'), 'gitdir: elsewhere');
+      // 3) Re-install / upgrade preserves existing plugin_data/config.json
+      fs.writeFileSync(path.join(pluginDataDir, 'config.json'), JSON.stringify({ palette: 'claude', language: 'ja' }), 'utf8');
+      await runExe(
+        installerExe,
+        ['--silent', '--desktop-shortcut', '--antigravity-exe', mockAgExe, '--cdp-port', '1', '--out', outUpgrade],
+        20000,
+        testEnv
+      );
+      const res2 = JSON.parse(fs.readFileSync(outUpgrade, 'utf8'));
+      assert.equal(res2.ok, true);
+      assert.equal(fs.readFileSync(oldScript, 'utf8'), original);
+      assert.equal(res2.preservedExistingConfig, true);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(pluginDataDir, 'config.json'), 'utf8')).language, 'ja');
+      assert.equal(fs.readFileSync(upstreamStyleMarker, 'utf8'), 'must-not-delete-upstream-plugin', 'upstream plugin survives upgrades too');
+
+      // 3B) --status after install reports clean environment when upstream plugin is paused
+      const outStatusAfter = path.join(workDir, 'status-after.json');
+      await runExe(
+        installerExe,
+        ['--status', '--antigravity-exe', mockAgExe, '--cdp-port', '1', '--out', outStatusAfter],
+        15000,
+        testEnv
+      );
+      const stAfter = JSON.parse(fs.readFileSync(outStatusAfter, 'utf8'));
+      assert.equal(stAfter.installed, true);
+      assert.equal(stAfter.legacyInstalls.length, 0);
+      assert.equal(stAfter.upstreamStylePluginEnabled, false);
+
+      // 3C) Reject --install-dir targeting the independent upstream agy-claude-style plugin on both install and uninstall
+      const outRejectInstall = path.join(workDir, 'reject-install.json');
+      const outRejectUninstall = path.join(workDir, 'reject-uninstall.json');
+      await assert.rejects(
+        () => runExe(
+          installerExe,
+          ['--silent', '--install-dir', upstreamStylePluginDir, '--antigravity-exe', mockAgExe, '--cdp-port', '1', '--out', outRejectInstall],
+          15000,
+          testEnv
+        ),
+        /exited with code 1/
+      );
+      assert.equal(JSON.parse(fs.readFileSync(outRejectInstall, 'utf8')).ok, false);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(upstreamStylePluginDir, 'plugin.json'), 'utf8')).version, '5.0.1');
+      assert.equal(fs.readFileSync(upstreamStyleMarker, 'utf8'), 'must-not-delete-upstream-plugin');
+
+      await assert.rejects(
+        () => runExe(
+          installerExe,
+          ['--uninstall', '--silent', '--install-dir', upstreamStylePluginDir, '--cdp-port', '1', '--out', outRejectUninstall],
+          15000,
+          testEnv
+        ),
+        /exited with code 1/
+      );
+      assert.equal(JSON.parse(fs.readFileSync(outRejectUninstall, 'utf8')).ok, false);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(upstreamStylePluginDir, 'plugin.json'), 'utf8')).version, '5.0.1');
+      assert.equal(fs.readFileSync(upstreamStyleMarker, 'utf8'), 'must-not-delete-upstream-plugin');
+
+      // Also reject a parent directory (e.g. ~/.gemini/config/plugins) that contains the upstream plugin
+      const pluginsParentDir = path.dirname(upstreamStylePluginDir);
+      const outRejectParentUninstall = path.join(workDir, 'reject-parent-uninstall.json');
+      await assert.rejects(
+        () => runExe(
+          installerExe,
+          ['--uninstall', '--silent', '--install-dir', pluginsParentDir, '--cdp-port', '1', '--out', outRejectParentUninstall],
+          15000,
+          testEnv
+        ),
+        /exited with code 1/
+      );
+      assert.equal(JSON.parse(fs.readFileSync(outRejectParentUninstall, 'utf8')).ok, false);
+      assert.equal(fs.existsSync(pluginDir), true, 'Studio plugin dir untouched when parent uninstall rejected');
+      assert.equal(fs.readFileSync(upstreamStyleMarker, 'utf8'), 'must-not-delete-upstream-plugin', 'Upstream plugin untouched when parent uninstall rejected');
+
+      // 4) --uninstall from copied uninstaller restores CDP pages, disables host plugin, removes pluginDir & shortcuts, preserves plugin_data!
+      const port = await mockCdp.start();
+      await runExe(
+        uninstallerExe,
+        ['--uninstall', '--silent', '--cdp-port', String(port), '--out', outUninstall],
+        20000,
+        testEnv
+      );
+      const res3 = JSON.parse(fs.readFileSync(outUninstall, 'utf8'));
+      assert.equal(res3.ok, true);
+      assert.equal(res3.selfDeleteScheduled, true);
+      assert.deepEqual(res3.injectedPages, ['Antigravity']);
+      assert.equal(mockCdp.getLastRemovedExpr(), cdp.REMOVE_EXPRESSION);
+      assert.equal(fs.existsSync(pluginDir), false);
+      assert.equal(fs.existsSync(startMenuLnk), false);
+      assert.equal(fs.existsSync(desktopLnk), false);
+      assert.equal(fs.readFileSync(userGeminiLnk, 'utf8'), 'user-custom-gemini-shortcut', 'Uninstall keeps user Gemini.lnk');
+      assert.equal(JSON.parse(fs.readFileSync(hostConfigPath, 'utf8')).plugins['agy-claude-studio'].enabled, false);
+      assert.equal(JSON.parse(fs.readFileSync(userNotifyPath, 'utf8')).serverchan.sendKey, 'KEEP_ME_SECRET', 'Uninstall preserves plugin_data');
+      assert.equal(fs.readFileSync(upstreamStyleMarker, 'utf8'), 'must-not-delete-upstream-plugin', 'Uninstall preserves upstream plugin');
+
+      await waitFor(() => (!fs.existsSync(path.dirname(uninstallerExe)) ? true : null), 8000, 150);
+
+      // 5) Stale config entry without upstream directory: --status and install stay consistent (no silent mutation)
+      const upstreamBackupDir = `${upstreamStylePluginDir}.bak`;
+      fs.renameSync(upstreamStylePluginDir, upstreamBackupDir);
+      const staleHostCfg = JSON.parse(fs.readFileSync(hostConfigPath, 'utf8'));
+      staleHostCfg.plugins['agy-claude-style'] = { enabled: true };
+      fs.writeFileSync(hostConfigPath, JSON.stringify(staleHostCfg, null, 2), 'utf8');
+
+      const outStaleStatus = path.join(workDir, 'status-stale.json');
+      await runExe(
+        installerExe,
+        ['--status', '--antigravity-exe', mockAgExe, '--cdp-port', '1', '--out', outStaleStatus],
+        15000,
+        testEnv
+      );
+      assert.equal(JSON.parse(fs.readFileSync(outStaleStatus, 'utf8')).upstreamStylePluginEnabled, false);
+
+      const outStaleInstall = path.join(workDir, 'install-stale.json');
+      await runExe(
+        installerExe,
+        ['--silent', '--no-autostart', '--antigravity-exe', mockAgExe, '--cdp-port', '1', '--out', outStaleInstall],
+        20000,
+        testEnv
+      );
+      assert.equal(JSON.parse(fs.readFileSync(outStaleInstall, 'utf8')).ok, true);
+      assert.equal(
+        JSON.parse(fs.readFileSync(hostConfigPath, 'utf8')).plugins['agy-claude-style'].enabled,
+        true,
+        'Absent upstream plugin directory must not cause silent config flip'
+      );
+
+      // 6) Uninstalling Studio while upstream agy-claude-style is enabled (even if both are enabled) skips live CDP teardown
+      fs.renameSync(upstreamBackupDir, upstreamStylePluginDir);
+      const upstreamActiveCfg = JSON.parse(fs.readFileSync(hostConfigPath, 'utf8'));
+      upstreamActiveCfg.plugins['agy-claude-studio'] = { enabled: true };
+      upstreamActiveCfg.plugins['agy-claude-style'] = { enabled: true };
+      fs.writeFileSync(hostConfigPath, JSON.stringify(upstreamActiveCfg, null, 2), 'utf8');
+
+      const outUpstreamActiveUninstall = path.join(workDir, 'uninstall-upstream-active.json');
+      await runExe(
+        installerExe,
+        ['--uninstall', '--silent', '--no-autostart', '--cdp-port', String(port), '--out', outUpstreamActiveUninstall],
+        20000,
+        testEnv
+      );
+      const resUpstreamActive = JSON.parse(fs.readFileSync(outUpstreamActiveUninstall, 'utf8'));
+      assert.equal(resUpstreamActive.ok, true);
+      assert.deepEqual(resUpstreamActive.injectedPages, [], 'Skip live CDP teardown when upstream plugin is enabled');
+      assert.equal(fs.existsSync(pluginDir), false);
+      assert.equal(fs.readFileSync(upstreamStyleMarker, 'utf8'), 'must-not-delete-upstream-plugin');
+      assert.equal(JSON.parse(fs.readFileSync(hostConfigPath, 'utf8')).plugins['agy-claude-studio'].enabled, false);
+      assert.equal(JSON.parse(fs.readFileSync(hostConfigPath, 'utf8')).plugins['agy-claude-style'].enabled, true);
+    } finally {
+      try { await mockCdp.close(); } catch {}
+      try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
+    }
+  }
+);
+
+test(
+  'Windows file actions marshal shell callbacks from MTA to STA',
+  { skip: process.platform !== 'win32' ? 'Windows-only C# 5 file action probe' : false },
+  () => {
+    const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-file-action-')));
+    try {
+      const probe = path.join(dir, 'RevealProbe.cs');
+      const exe = path.join(dir, 'RevealProbe.exe');
+      fs.writeFileSync(probe, `
+using System;
+using System.Threading;
+using AgyClaudeStudio;
+class RevealProbe {
+    [MTAThread]
+    public static int Main() {
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.MTA) return 1;
+        return WindowsFileAction.RunInSta(delegate {
+            return Thread.CurrentThread.GetApartmentState() == ApartmentState.STA;
+        }) ? 0 : 1;
+    }
+}`, 'utf8');
+      execFileSync(findCsc(), ['/nologo', '/langversion:5', '/codepage:65001', `/out:${exe}`,
+        path.join(ROOT_DIR, 'scripts', 'WindowsFileAction.cs'), probe], { stdio: 'inherit' });
+      execFileSync(exe, [], { timeout: 15000, windowsHide: true });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+);

@@ -348,6 +348,7 @@
       setLbl('notify-channel', 'channel');
       setLbl('notify-min-dur', 'minDuration');
       setLbl('notify-only-idle', 'onlyIdle');
+      setLbl('notify-suppress-children', 'suppressChildren');
       setLbl('notify-on-error', 'onError');
       setLbl('notify-skip-canceled', 'skipCanceled');
       setLbl('notify-include-summary', 'includeSummary');
@@ -375,6 +376,8 @@
 
       const idleEl = document.getElementById('notify-only-idle');
       if (idleEl) idleEl.checked = notifyConfig.onlyFullyIdle !== false;
+      const childEl = document.getElementById('notify-suppress-children');
+      if (childEl) childEl.checked = notifyConfig.suppressChildNotifications !== false;
       const errEl = document.getElementById('notify-on-error');
       if (errEl) errEl.checked = notifyConfig.notifyOnError !== false;
       const cancelEl = document.getElementById('notify-skip-canceled');

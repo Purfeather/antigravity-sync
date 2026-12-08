@@ -34,7 +34,7 @@ description: >-
    - `English（保持英文原版）` → `language: "en"`, `pluginPageTranslate: false`
 3. **想要开启哪些增强功能？（多选 `is_multi_select: true`，每个选项相互独立，不勾选即保持极简）**：
    - `(Recommended) 协作模式快捷开关 + 元素周期表选模型` → 勾选：`orchestratorSwitch: true`, `periodicSelector: true`；未勾选：`orchestratorSwitch: false`, `periodicSelector: false`
-   - `(Recommended) /compact 一键压缩预设（精简降噪）+ 独立三栏常驻侧栏与顶栏插件钉选` → 勾选：`compactPreset: "clean"`, `pinRightPane: "studio"`, `toolbarPluginPin: true`；未勾选：`compactPreset: "empty"`, `pinRightPane: "off"`, `toolbarPluginPin: false`
+   - `(Recommended) /compact 一键压缩预设（精简保留）+ 独立三栏常驻侧栏与顶栏插件钉选` → 勾选：`compactPreset: "clean"`, `pinRightPane: "studio"`, `toolbarPluginPin: true`；未勾选：`compactPreset: "empty"`, `pinRightPane: "off"`, `toolbarPluginPin: false`
    - `像素螃蟹 Clawd + 丝滑光标 + 首页波纹` → 勾选：`mascot: "crab"`, `smoothCaret: true`, `homeRipple: true`；未勾选：`mascot: "off"`, `smoothCaret: false`, `homeRipple: false`（即极简无装饰）
    - `任务完成时手机推送提醒（稍后引导配置）` → 勾选：标记待衔接 `studio-notify`
 
@@ -51,7 +51,9 @@ description: >-
 向用户简洁总结：
 - 已生效的核心偏好（配色、语言、开启的功能）；
 - 3 个平时最顺手的入口：
-  1. 最右侧独立常驻 **Claude Studio** 控制室（`对话` 页看工作区、上下文与 `/btw` 旁支、`工具` 页跑本地脚本与快捷推送、`设置` 页微调各项开关并支持顶栏原地升级）；在对话右上角 `⋮ → 插件` 点击任意插件旁的 `📌` 还可钉选到顶栏一键三态切换；
+  1. 最右侧独立常驻 [Claude Studio](sidecar://agy-claude-studio/studio/) 控制室（`对话` 页看工作区、上下文与 `/btw` 旁支、`工具` 页跑本地脚本与快捷推送、`设置` 页微调各项开关并支持顶栏原地升级）；在对话右上角 `⋮ → 插件` 点击任意插件旁的 `📌` 还可钉选到顶栏一键三态切换；
   2. 在**插件市场**和**「设置 → 技能」**页面顶部点击 **「翻译此页」** 可按需一键翻译并秒切原文；
   3. 遇到其他插件被误翻，随时说「帮我把 XX 加入翻译保护名单」（触发 `studio-translation-protect`）；遇到样式没生效、更新超时或非 TUN 代理问题，随时说「帮我诊断 Claude Studio」（触发 `studio-doctor`）。
+- 告诉用户下次可直接在 Antigravity 对话里输入 `@Claude Studio`（`@[plugin:agy-claude-studio]`），接着用自然语言说明要改的设置或要排查的问题。
+- 若用户想翻译思考摘要，可提示在 Antigravity 的「设置 → 外观 → 对话」选择「详细」（Detailed），以显示可展开的思考块。无需改动其他宿主设置。
 - 若用户在第 3 题勾选了「手机推送提醒」，立即询问是否现在接着用 `studio-notify` 配好手机推送。

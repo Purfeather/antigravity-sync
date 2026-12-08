@@ -1,5 +1,8 @@
+import lifecycle from '../../../src/lifecycle.js';
+
 const INDEX_TTL_MS = 3000;
 const DETAIL_TTL_MS = 30_000;
+const LIST_FAILURE_COOLDOWN_MS = 30_000;
 
 function snapshotHostEnv(env) {
   return {
@@ -12,7 +15,7 @@ function snapshotHostEnv(env) {
 // an entry detaches the old promise: a late response cannot overwrite a new revision.
 function createHostReadCache(limit) {
   const byFetch = new WeakMap();
-  return function read({ env, fetchFn }, request, { version = '', ttlMs, usable }, load) {
+  return function read({ env, fetchFn }, request, { version = '', ttlMs, usable, fresh = false }, load) {
     const addr = env?.ANTIGRAVITY_LS_ADDRESS;
     const csrf = env?.ANTIGRAVITY_CSRF_TOKEN;
     if (!addr || !csrf || typeof fetchFn !== 'function') return load();
@@ -23,7 +26,7 @@ function createHostReadCache(limit) {
     }
     const key = JSON.stringify([addr, csrf, request]);
     const old = cache.get(key);
-    if (old?.version === version && (old.pending || Date.now() < old.expiresAt)) {
+    if (old?.version === version && (old.pending || (!fresh && Date.now() < old.expiresAt))) {
       cache.delete(key);
       cache.set(key, old);
       return old.pending || old.value;
@@ -35,9 +38,10 @@ function createHostReadCache(limit) {
     if (cache.size > limit) cache.delete(cache.keys().next().value);
     entry.pending = Promise.resolve().then(() => load(old?.value)).then((result) => {
       if (cache.get(key) === entry) {
-        if (ttlMs > 0 && usable(result)) {
+        const resultTtlMs = typeof ttlMs === 'function' ? ttlMs(result) : ttlMs;
+        if (resultTtlMs > 0 && usable(result)) {
           entry.value = result;
-          entry.expiresAt = Date.now() + ttlMs;
+          entry.expiresAt = Date.now() + resultTtlMs;
           entry.pending = null;
         } else {
           cache.delete(key);
@@ -64,11 +68,12 @@ function summaryCachePolicy(summary) {
 }
 
 const readIndex = createHostReadCache(64);
+const listFailuresByFetch = new WeakMap();
 const LS = 'exa.language_server_pb.LanguageServerService';
 const CONVERSATIONS = 'product.v1.ConversationService';
 
 async function callHost(service, method, body, {
-  env = process.env, fetchFn = globalThis.fetch, timeoutMs = 4000, fresh = false,
+  env = process.env, fetchFn = globalThis.fetch, timeoutMs = 4000, fresh = false, respectFailureCooldown = false,
 } = {}) {
   env = snapshotHostEnv(env);
   const { ANTIGRAVITY_LS_ADDRESS: addr, ANTIGRAVITY_CSRF_TOKEN: csrf } = env;
@@ -81,11 +86,16 @@ async function callHost(service, method, body, {
   } catch (err) {
     return { ok: false, reason: err?.message || 'invalid_body' };
   }
-  const load = async () => {
+  const request = async () => {
     const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
     try {
-      const res = await fetchFn(`http://${addr}/${service}/${method}`, {
+      const origin = lifecycle.resolveLsOrigin(addr);
+      if (!origin) return { ok: false, reason: 'invalid_ls_address' };
+      // Never forward this host's CSRF token to a redirected endpoint. Use normal
+      // TLS verification for authenticated RPCs, including HTTPS on localhost.
+      const res = await fetchFn(`${origin}/${service}/${method}`, {
+        redirect: 'error',
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -106,6 +116,29 @@ async function callHost(service, method, body, {
 
   const summaries = service === LS && method === 'GetAllCascadeTrajectories';
   const list = service === CONVERSATIONS && method === 'ListConversations';
+  const load = list ? async () => {
+    let failures = listFailuresByFetch.get(fetchFn);
+    if (!failures) {
+      failures = new Map();
+      listFailuresByFetch.set(fetchFn, failures);
+    }
+    const key = JSON.stringify([addr, csrf, payload]);
+    const failure = failures.get(key);
+    if ((!fresh || respectFailureCooldown) && failure && Date.now() < failure.retryAt) {
+      return { ok: false, reason: failure.reason };
+    }
+
+    const result = await request();
+    if (result.ok) {
+      // A concurrent failure can be newer than this successful request.
+      if (failures.get(key) === failure) failures.delete(key);
+    } else {
+      failures.delete(key);
+      failures.set(key, { reason: result.reason, retryAt: Date.now() + LIST_FAILURE_COOLDOWN_MS });
+      if (failures.size > 64) failures.delete(failures.keys().next().value);
+    }
+    return result;
+  } : request;
   if (fresh || (!summaries && !list)) return load();
   return readIndex({ env, fetchFn }, [service, method, payload], {
     ttlMs: INDEX_TTL_MS,

@@ -81,7 +81,7 @@ See [Architecture & Module Map](docs/ARCHITECTURE.md) for the complete zero-buil
 | Models & Effort | Gemini 4 Periodic Table model picker (with direct AI Studio sync), Orchestrator quick switch, dual-style 60fps effort sliders, 5 `/compact` presets, and in-place `/btw` token swaps |
 | Chat & Steps | Message-level conversation forking with sidebar lineage badges, stream step cards with collapsed Worked-for summary counts, and right-click menus on local file links (Open / Reveal in Folder / Copy Path) |
 | Quota & Context | 5h / 7d dual-window concentric quota rings paired with the native context ring, passive local quota caching, and automatic backoff retry on quota exhaustion |
-| Localization | 5-language UI localization (`en` & `zh-CN` bundled; `zh-TW`, `yue`, `ja` on demand with SHA-256 verification), tri-state thought-summary translation (optional BYOK Gemini API key), and on-demand translate pills for Marketplace & Skills |
+| Localization | 5-language UI localization (`en` & `zh-CN` bundled; `zh-TW`, `yue`, `ja` on demand with SHA-256 verification), thought-summary translation with Google AI Studio or a custom OpenAI-compatible endpoint, and on-demand translate pills for Marketplace & Skills |
 | Tools & Alerts | Local Node / Python / Shell script runner (pre-seeded with an Antigravity changelog fetcher), plus 8-channel local mobile push alerts (ServerChan, Bark, ntfy, Feishu, DingTalk, WeCom, Telegram, Webhook) |
 | Clawd & Skills | 19-state pixel crab Clawd, Gemini-chan loader animation, and 4 built-in skills (`studio-setup`, `studio-doctor`, `studio-notify`, `studio-translation-protect`) |
 
@@ -137,6 +137,8 @@ For real-time generation speed (`tok/s`), time-to-first-token (TTFT), cost estim
 
 Everyday preferences update live in **Claude Studio → Settings** and save to `~/.gemini/antigravity/plugin_data/agy-claude-studio/config.json` (schema template in [config.example.json](config.example.json)).
 
+In Antigravity chat, type `@Claude Studio` (`@[plugin:agy-claude-studio]`) and describe what you want to configure or troubleshoot. To change it yourself, open [Claude Studio](sidecar://agy-claude-studio/studio/).
+
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `language` | `'zh-CN'` | UI & sidecar language (`en` / `zh-CN` bundled; `zh-TW`, `yue`, `ja` on demand) |
@@ -145,12 +147,14 @@ Everyday preferences update live in **Claude Studio → Settings** and save to `
 | `pinRightPane` | `'studio'` | Pin Claude Studio as an independent far-right 3rd column (`'studio'` \| `'off'`) |
 | `stepTimelineStyle` | `'card'` | Stream reasoning & tool step visuals (`'card'` \| `'guide'` \| `'off'`) |
 | `effortSliderStyle` | `'chatgpt'` | 60fps effort slider style (`'chatgpt'` \| `'claude'` \| `'off'`) |
-| `compactPreset` | `'clean'` | Default `/compact` preset (`'empty'` \| `'clean'` \| `'dev'` \| `'continue'` \| `'custom'`) |
+| `compactPreset` | `'clean'` | Default `/compact` preset (`'empty'` \| `'clean'` \| `'dev'` \| `'continue'` \| `'handoff'` \| `'custom'`) |
 | `ringMode` / `nativeContextRing` | `'quota'` / `'auto'` | Bottom-right 5h/7d quota or context ring and native context ring pairing |
-| `thoughtTranslate` | `true` | On-demand thought-summary translation (supports optional BYOK Gemini API key) |
+| `thoughtTranslate` | `true` | On-demand translation of expandable thought summaries |
 | `quotaAutoRetry` | `true` | Automatic backoff retry and unified quota cards on model quota exhaustion |
 
-All 48 configuration keys, local data isolation details, and Clawd interactions are documented in [Configuration Reference](docs/configuration.md).
+If you don’t see expandable thought summaries, choose **Detailed** in Antigravity’s **Settings → Appearance → Conversation**. To use a local model, choose **OpenAI-compatible** in Studio’s thought translation settings and enter the endpoint and model name. Leave the key blank if your service doesn’t require one.
+
+The full list of configuration keys, local data isolation details, and Clawd interactions are documented in [Configuration Reference](docs/configuration.md).
 
 ## Documentation
 

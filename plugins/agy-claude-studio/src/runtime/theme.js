@@ -362,6 +362,7 @@
   let lastThemeKey = '';
   let lastAppliedLang = '';
   let lastAppliedI18nPackHash = '';
+  let lastTranslationDepth = 'full';
 
   function refreshOpenContextPopover() {
     if (!runtime.openPopover || !runtime.openPopover.isConnected) return;
@@ -373,13 +374,14 @@
   }
 
   function refreshOpenUiForLanguage() {
-    const inHero = Boolean(document.querySelector('.agy-home [data-testid="home-greeting"]'));
-    runtime.syncGreeting(inHero);
-    if (inHero && runtime.cfg.homeLayout === 'studio') runtime.renderHomePanel(true);
+    const home = runtime.findHomeRoot();
+    const greeting = runtime.findHomeGreeting(home);
+    runtime.syncGreeting(Boolean(greeting), greeting);
+    if (greeting && runtime.cfg.homeLayout === 'studio') runtime.renderHomePanel(true);
     runtime.refreshOpenEffortPopover();
     refreshOpenContextPopover();
     runtime.refreshOpenPeriodicSelector();
-    runtime.syncComposers();
+    runtime.syncComposers(home);
     runtime.syncWorkedForSummaries();
     runtime.syncForkedSidebarRows();
     runtime.syncPluginDetailTranslateButton();
@@ -743,14 +745,17 @@
       'data-ag-cs-step-timeline',
       runtime.cfg.stepTimelineStyle === 'guide' ? 'guide' : runtime.cfg.stepTimelineStyle === 'off' ? 'off' : 'card'
     );
+    if (runtime.cfg.compactChatLayout === true) setHtmlAttr('data-ag-cs-compact-chat', '1');
+    else removeHtmlAttr('data-ag-cs-compact-chat');
     setHtmlAttr('data-ag-cs-wf-summary', runtime.cfg.workedForSummary === false ? 'off' : 'on');
     setHtmlAttr('data-ag-cs-fork', runtime.cfg.conversationFork === false ? 'off' : 'on');
     const effRingMode = runtime.resolveEffectiveRingMode(runtime.cfg.ringMode);
     const studioRingActive = isUsageStatsEnabled() && runtime.cfg.inlineStats !== false && effRingMode !== 'off';
     const showNativeCtxRing =
       !studioRingActive ||
-      (runtime.isQuotaRingMode(effRingMode) && runtime.cfg.nativeContextRing !== 'hide' && runtime.cfg.nativeContextRing !== false);
+      (runtime.cfg.nativeContextRing !== 'hide' && runtime.cfg.nativeContextRing !== false);
     setHtmlAttr('data-ag-cs-native-ctx-ring', showNativeCtxRing ? 'show' : 'hide');
+    setHtmlAttr('data-ag-cs-quota-ring-style', runtime.cfg.quotaRingStyle === 'apple' ? 'apple' : 'claude');
     setHtmlAttr('data-ag-cs-logo-ink', runtime.cfg.logoInk === 'host' ? 'host' : runtime.cfg.logoInk === 'foreground' ? 'foreground' : 'accent');
     setHtmlAttr('data-ag-cs-gemini-loader', runtime.cfg.geminiLoader === false ? 'off' : 'on');
     setHtmlAttr('data-ag-cs-sidebar', runtime.cfg.sidebarRestyle === false ? 'off' : 'on');
@@ -810,7 +815,9 @@
     const nextPackHash = typeof runtime.cfg.i18nPackHash === 'string' ? runtime.cfg.i18nPackHash : '';
     const prevLang = lastAppliedLang;
     const prevPackHash = lastAppliedI18nPackHash;
-    if (lang !== prevLang || nextPackHash !== prevPackHash) {
+    const depth = runtime.cfg.translationDepth === 'keep-terms' ? 'keep-terms' : 'full';
+    if (lang !== prevLang || nextPackHash !== prevPackHash || depth !== lastTranslationDepth) {
+      lastTranslationDepth = depth;
       lastAppliedLang = lang;
       lastAppliedI18nPackHash = nextPackHash;
       if (typeof window !== 'undefined' && window.__agI18n && typeof window.__agI18n.revert === 'function') {
@@ -819,7 +826,7 @@
         } catch {}
       }
       if (domTranslator && typeof domTranslator.setLanguage === 'function') {
-        domTranslator.setLanguage(lang, document, nextPackHash !== prevPackHash);
+        domTranslator.setLanguage(lang, document, nextPackHash !== prevPackHash, depth);
       }
       if (prevLang !== '') {
         refreshOpenUiForLanguage();

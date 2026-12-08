@@ -1,61 +1,92 @@
-    async function saveMany(updates, toastKey) {
-      try {
-        const res = await apiFetch('/api/config', {
-          body: JSON.stringify({ updates })
-        });
-        const data = await res.json();
-        if (data.config) currentConfig = data.config;
-        syncHostThemeAttr();
-        if (currentConfig?.palette === 'host') requestHostThemeFromParent();
-        renderStaticChrome();
-        renderForm(currentConfig, { force: true });
-        const t = getT();
-        const label = getSettingDisplayName(toastKey, t);
-        showToast(data.ok ? t.savedToast(label) : t.invalidToast(label), data.ok ? 'ok' : 'err');
-      } catch (err) {
-        showToast(getT().saveErrToast(err.message), 'err');
-      }
+    let configSaveQueue = Promise.resolve();
+    let configSaveEpoch = 0;
+    let inFlightConfigSaves = 0;
+    let pendingConfigUpdates = {};
+
+    function getEffectiveConfig() {
+      return { ...(currentConfig || {}), ...pendingConfigUpdates };
     }
 
-    async function saveOne(key, value) {
-      try {
-        const res = await apiFetch('/api/config', {
-          body: JSON.stringify({ key, value })
-        });
-        const data = await res.json();
-        if (data.config) currentConfig = data.config;
-        if (key === 'sidebarGlassOpacity') {
-          sidebarGlassDragging = false;
-          sidebarGlassDraftOpacity = null;
-        }
-        syncHostThemeAttr();
-        if (key === 'palette' && currentConfig?.palette === 'host') requestHostThemeFromParent();
-        renderStaticChrome();
+    function applySaveConfigResult(data, toastKey, myEpoch, afterApply) {
+      if (data?.config) currentConfig = data.config;
+      if (typeof afterApply === 'function') afterApply();
+      syncHostThemeAttr();
+      if (currentConfig?.palette === 'host') requestHostThemeFromParent();
+      renderStaticChrome();
+      if (myEpoch === configSaveEpoch) {
         renderForm(currentConfig, { force: true });
-        const t = getT();
-        const label = getSettingDisplayName(key, t);
-        showToast(data.ok ? t.savedToast(label) : t.invalidToast(label), data.ok ? 'ok' : 'err');
-      } catch (err) {
-        if (key === 'sidebarGlassOpacity') {
-          sidebarGlassDragging = false;
-          sidebarGlassDraftOpacity = null;
-          syncHostThemeAttr();
-          renderForm(currentConfig, { force: true });
-        }
-        showToast(getT().saveErrToast(err.message), 'err');
       }
+      const t = getT();
+      const label = getSettingDisplayName(toastKey, t);
+      showToast(data?.ok ? t.savedToast(label) : t.invalidToast(label), data?.ok ? 'ok' : 'err');
+    }
+
+    function enqueueConfigSave(updates, toastKey, bodyPayload, afterApply, onError) {
+      const myEpoch = ++configSaveEpoch;
+      inFlightConfigSaves += 1;
+      pendingConfigUpdates = { ...pendingConfigUpdates, ...updates };
+      const run = async () => {
+        try {
+          const res = await apiFetch('/api/config', {
+            body: JSON.stringify(bodyPayload),
+          });
+          const data = await res.json();
+          applySaveConfigResult(data, toastKey, myEpoch, afterApply);
+        } catch (err) {
+          if (typeof onError === 'function') onError();
+          if (myEpoch === configSaveEpoch) {
+            pendingConfigUpdates = {};
+            renderForm(currentConfig, { force: true });
+          }
+          showToast(getT().saveErrToast(err.message), 'err');
+        } finally {
+          inFlightConfigSaves = Math.max(0, inFlightConfigSaves - 1);
+          if (inFlightConfigSaves === 0) pendingConfigUpdates = {};
+        }
+      };
+      const queued = configSaveQueue.then(run, run);
+      configSaveQueue = queued.catch(() => {});
+      return queued;
+    }
+
+    function saveMany(updates, toastKey) {
+      return enqueueConfigSave(updates || {}, toastKey, { updates });
+    }
+
+    function saveOne(key, value) {
+      return enqueueConfigSave(
+        { [key]: value },
+        key,
+        { key, value },
+        () => {
+          if (key === 'sidebarGlassOpacity') {
+            sidebarGlassDragging = false;
+            sidebarGlassDraftOpacity = null;
+          }
+        },
+        () => {
+          if (key === 'sidebarGlassOpacity') {
+            sidebarGlassDragging = false;
+            sidebarGlassDraftOpacity = null;
+            syncHostThemeAttr();
+          }
+        },
+      );
     }
 
     async function refreshStatus() {
       syncHostThemeAttr();
+      const startEpoch = configSaveEpoch;
       try {
         const res = await apiFetch('/api/status');
         const st = await res.json();
         lastStatus = st;
-        currentConfig = st.config || currentConfig;
+        if (inFlightConfigSaves === 0 && startEpoch === configSaveEpoch && st.config) {
+          currentConfig = st.config;
+        }
         syncHostThemeAttr();
         renderStaticChrome();
-        renderForm(currentConfig);
+        renderForm(getEffectiveConfig());
         if (!notifyLoaded && !notifyDirty) {
           void loadNotifyConfig();
         }
@@ -382,9 +413,12 @@
     }
 
     // Event Bindings
-    document.getElementById('tab-btn-chat').addEventListener('click', () => setActiveTab('chat'));
-    document.getElementById('tab-btn-tools').addEventListener('click', () => setActiveTab('tools'));
-    document.getElementById('tab-btn-settings').addEventListener('click', () => setActiveTab('settings'));
+    for (const tab of ['chat', 'tools', 'settings']) {
+      document.getElementById('tab-btn-' + tab).addEventListener('click', () => {
+        if (tab !== 'settings') setResetPrompt(false, false);
+        setActiveTab(tab);
+      });
+    }
     document.getElementById('btn-header-upgrade')?.addEventListener('click', triggerSelfUpdate);
 
     const updateSecEl = document.getElementById('update-section');
@@ -450,6 +484,10 @@
       notifyConfig.onlyFullyIdle = e.currentTarget.checked;
       void persistNotifyConfig();
     });
+    document.getElementById('notify-suppress-children')?.addEventListener('change', (e) => {
+      notifyConfig.suppressChildNotifications = e.currentTarget.checked;
+      void persistNotifyConfig();
+    });
     document.getElementById('notify-on-error').addEventListener('change', (e) => {
       notifyConfig.notifyOnError = e.currentTarget.checked;
       void persistNotifyConfig();
@@ -482,6 +520,48 @@
     document.getElementById('btn-reset-i18n-pack').addEventListener('click', () => triggerResetI18nPack());
     document.getElementById('btn-reinject').addEventListener('click', () => postAction('/api/reinject', 'btnReinject'));
     document.getElementById('btn-remove').addEventListener('click', () => postAction('/api/remove', 'btnRemove'));
-    document.getElementById('btn-reset').addEventListener('click', () => postAction('/api/reset', 'btnReset'));
+    const resetButton = document.getElementById('btn-reset');
+    const resetPrompt = document.getElementById('reset-prompt');
+    const resetCancel = document.getElementById('btn-reset-cancel');
+    const resetConfirm = document.getElementById('btn-reset-confirm');
+    let resetPending = false;
+
+    function setResetPrompt(open, focus = true) {
+      if (resetPending) return;
+      resetPrompt.hidden = !open;
+      resetButton.hidden = open;
+      resetButton.setAttribute('aria-expanded', String(open));
+      if (focus) (open ? resetCancel : resetButton).focus();
+    }
+
+    resetButton.addEventListener('click', () => setResetPrompt(true));
+    resetCancel.addEventListener('click', () => setResetPrompt(false));
+    resetPrompt.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') setResetPrompt(false);
+    });
+    resetConfirm.addEventListener('click', async () => {
+      if (resetPrompt.hidden || resetPending) return;
+      resetPending = resetCancel.disabled = resetConfirm.disabled = true;
+      const t = getT();
+      try {
+        const res = await apiFetch('/api/reset');
+        const data = await res.json();
+        if (!res.ok || data?.ok !== true) throw new Error(data?.error || 'Error');
+        currentConfig = data.config;
+      } catch (err) {
+        showToast(t.actionFail(t.btnReset, err.message), 'err');
+        return;
+      } finally {
+        resetPending = resetCancel.disabled = resetConfirm.disabled = false;
+      }
+      setResetPrompt(false, false);
+      const cleared = resetStudioUiPreferences();
+      lastUpdateCheck = null;
+      syncHostThemeAttr();
+      renderStaticChrome();
+      renderForm(currentConfig, { force: true });
+      document.getElementById('tab-btn-chat').focus();
+      showToast(cleared ? t.actionOk(t.btnReset) : t.resetPrefsUnavailable, cleared ? 'ok' : 'err');
+    });
     document.getElementById('btn-refresh').addEventListener('click', refreshStatus);
 

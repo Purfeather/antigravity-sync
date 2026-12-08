@@ -19,6 +19,194 @@
   const cloudOnlyCascadeIds = new Set();
   const watchedAgentProviders = new Map(); // cascadeId -> { provider, disposable, timer }
 
+  // Observe existing Redux summaries in the renderer, never trajectories or message text.
+  // The Stop Hook and OS notifications are intentionally not part of this feature.
+  const unreadCleanupKey = Symbol.for('ag-cs.window-unread-cleanup');
+  let unread = null;
+
+  function isWindowAway() {
+    return document.hidden === true || document.hasFocus?.() === false;
+  }
+
+  function renderUnreadPrefix() {
+    if (!unread?.count || !document.head) return;
+    let title = document.head.querySelector('title');
+    if (!title) {
+      title = document.createElement('title');
+      document.head.appendChild(title);
+      unread.createdTitle = title;
+    }
+    // Own one Text node, not the host title string. A host rewrite/replacement detaches
+    // our prefix; a change to a host text node needs no intervention at all.
+    const label = '(' + unread.count + ') ';
+    if (unread.prefix?.parentNode !== title || unread.prefix.data !== unread.label) {
+      if (unread.prefix && unread.prefix.data === unread.label) unread.prefix.remove();
+      unread.prefix = document.createTextNode(label);
+    }
+    if (unread.prefix !== title.firstChild) title.insertBefore(unread.prefix, title.firstChild);
+    if (unread.prefix.data !== label) unread.prefix.data = label;
+    unread.label = label;
+    if (!unread.observer) {
+      unread.observer = new MutationObserver(renderUnreadPrefix);
+      unread.observer.observe(document.head, { childList: true, characterData: true, subtree: true });
+    }
+  }
+
+  function clearUnreadPrefix() {
+    if (!unread) return;
+    unread.count = 0;
+    unread.observer?.disconnect();
+    unread.observer = null;
+    if (unread.prefix && unread.prefix.data === unread.label) unread.prefix.remove();
+    unread.prefix = null;
+    if (unread.createdTitle && !unread.createdTitle.hasChildNodes()) unread.createdTitle.remove();
+    unread.createdTitle = null;
+  }
+
+  function onUnreadVisibility() {
+    if (!isWindowAway()) clearUnreadPrefix();
+  }
+
+  function teardownWindowUnreadBadge() {
+    if (!unread) return;
+    window.removeEventListener('focus', clearUnreadPrefix);
+    document.removeEventListener('visibilitychange', onUnreadVisibility);
+    clearUnreadPrefix();
+    unread = null;
+    if (globalThis[unreadCleanupKey] === teardownWindowUnreadBadge) delete globalThis[unreadCleanupKey];
+  }
+
+  const CLEAN_TERMINATION_REASONS = new Set([0, 4, 8, 9, 10]);
+  const CLEAN_TERMINATION_REASON_RE =
+    /^(?:EXECUTOR_TERMINATION_REASON_)?(?:UNSPECIFIED|NO_TOOL_CALL|TERMINAL_STEP_TYPE|TERMINAL_CUSTOM_HOOK|INJECTED_RESPONSE)$/i;
+
+  function isCleanTerminationReason(reason) {
+    if (reason == null || reason === '') return true;
+    if (typeof reason === 'number') return CLEAN_TERMINATION_REASONS.has(reason);
+    if (typeof reason === 'string') return CLEAN_TERMINATION_REASON_RE.test(reason);
+    return false;
+  }
+
+  function isSummaryEntryRunning(sum) {
+    const status = sum?.status;
+    return (
+      status === 2 ||
+      /^(?:(?:CASCADE_(?:RUN_)?STATUS|RUN_STATE)_)?RUNNING$/i.test(status) ||
+      Boolean(sum?.notFullyIdle) ||
+      sum?.fullyIdle === false ||
+      sum?.hasRunningSubagents === true ||
+      sum?.hasActiveChildren === true
+    );
+  }
+
+  const studioActivity = { store: null, primary: null, fallback: null, initialized: false, runningKey: '' };
+
+  function observeStudioActivitySummaries() {
+    if (!cachedStore || runtime.destroyed || typeof runtime.notifyStudioIframesActivityHint !== 'function') return;
+    try {
+      const state = cachedStore.getState();
+      const primary = state?.trajectorySummaries?.summaries;
+      const fallback = state?.cascadeTrajectorySummaries;
+      if (studioActivity.primary === primary && studioActivity.fallback === fallback && studioActivity.store === cachedStore) return;
+      const unwrap = (entry) => entry?.summary && typeof entry.summary === 'object' ? entry.summary : entry;
+      const runningIds = [];
+      const seen = new Set();
+      const check = (id, entry) => {
+        if (!id || seen.has(id)) return;
+        seen.add(id);
+        const sum = unwrap(entry);
+        if (sum && isSummaryEntryRunning(sum)) runningIds.push(id);
+      };
+      if (primary) for (const id of Object.keys(primary)) check(id, primary[id]);
+      if (fallback) for (const id of Object.keys(fallback)) check(id, fallback[id]);
+      runningIds.sort();
+      const nextKey = runningIds.join(',');
+      const prevInitialized = studioActivity.initialized && studioActivity.store === cachedStore;
+      const prevKey = studioActivity.runningKey;
+      Object.assign(studioActivity, { store: cachedStore, primary, fallback, initialized: true, runningKey: nextKey });
+      if (prevInitialized && nextKey !== prevKey) {
+        runtime.notifyStudioIframesActivityHint({ running: runningIds.length > 0, reason: 'summary' });
+      }
+    } catch {
+      studioActivity.store = null;
+      studioActivity.initialized = false;
+      studioActivity.runningKey = '';
+    }
+  }
+
+  function observeUnreadSummaries() {
+    if (!unread || !cachedStore || runtime.destroyed) return;
+    try {
+      const state = cachedStore.getState();
+      const primary = state?.trajectorySummaries?.summaries;
+      const fallback = state?.cascadeTrajectorySummaries;
+      // Immutable Redux slices: unrelated dispatches cost a pair of identity checks.
+      if (unread.primary === primary && unread.fallback === fallback && unread.store === cachedStore) return;
+      const previous = unread.store === cachedStore ? unread.running : null;
+      const unwrap = (entry) => entry?.summary && typeof entry.summary === 'object' ? entry.summary : entry;
+      const sideQuestionIds = new Set();
+      for (const source of [primary, fallback]) {
+        for (const entry of Object.values(source || {})) {
+          const annotations = unwrap(entry)?.annotations;
+          if (Array.isArray(annotations?.sideQuestionCascadeIds)) {
+            for (const id of annotations.sideQuestionCascadeIds) sideQuestionIds.add(id);
+          }
+          for (const id of Object.keys(annotations?.sideQuestionTitles || {})) sideQuestionIds.add(id);
+        }
+      }
+      const running = new Map();
+      let completed = 0;
+      const visit = (id, entry, source) => {
+        const sum = unwrap(entry);
+        if (sideQuestionIds.has(id) || sum?.isSideQuestion ||
+            sum?.trajectoryMetadata?.subagentSpec || sum?.trajectoryMetadata?.parentConversationId) return;
+        const status = sum?.status;
+        if (isSummaryEntryRunning(sum)) {
+          running.set(id, source);
+        } else if (previous?.get(id) === source &&
+          (status === 1 || /^(?:(?:CASCADE_(?:RUN_)?STATUS|RUN_STATE)_)?(?:IDLE|COMPLETED)$/i.test(status))) {
+          // Unknown termination codes are not proof of success. Some summaries expose
+          // just the run enum; others also distinguish cancellation/error from clean idle.
+          if (!isCleanTerminationReason(sum.latestExecutorTerminationReason)) return;
+          completed++;
+        }
+      };
+      if (fallback) for (const id of Object.keys(fallback)) {
+        if (!primary || !Object.hasOwn(primary, id)) visit(id, fallback[id], 'fallback');
+      }
+      if (primary) for (const id of Object.keys(primary)) visit(id, primary[id], 'primary');
+      Object.assign(unread, { primary, fallback, store: cachedStore, running });
+      if (completed && isWindowAway()) {
+        unread.count += completed;
+        renderUnreadPrefix();
+      }
+    } catch {
+      // An unreadable snapshot is a discontinuity, not a transition.
+      unread.store = null;
+      unread.running = null;
+    }
+  }
+
+  function syncWindowUnreadConfig() {
+    if (runtime.cfg.windowUnreadBadge !== true) return teardownWindowUnreadBadge();
+    if (unread) return;
+    globalThis[unreadCleanupKey]?.();
+    unread = { count: 0 };
+    globalThis[unreadCleanupKey] = teardownWindowUnreadBadge;
+    window.addEventListener('focus', clearUnreadPrefix);
+    document.addEventListener('visibilitychange', onUnreadVisibility);
+    observeUnreadSummaries();
+  }
+
+  function pollUnreadStore() {
+    if (!cachedStore) {
+      if (unread || typeof runtime.notifyStudioIframesActivityHint === 'function') ensureHooks(true);
+      return;
+    }
+    if (unread && !storeUnsub) observeUnreadSummaries();
+    if (!storeUnsub) observeStudioActivitySummaries();
+  }
+
   function sameCascadeId(a, b) {
     const sa = String(a || '').trim();
     const sb = String(b || '').trim();
@@ -103,9 +291,14 @@
         storeUnsub = null;
       }
       cachedStore = chosenStore;
+      observeUnreadSummaries();
+      observeStudioActivitySummaries();
     }
     if (cachedStore && !storeUnsub && typeof cachedStore.subscribe === 'function') {
       storeUnsub = cachedStore.subscribe(() => {
+        // Capture the edge and focus state now; a fast turn may finish inside the UI debounce.
+        if (unread) observeUnreadSummaries();
+        observeStudioActivitySummaries();
         if (runtime.destroyed || storeDebounce) return;
         storeDebounce = setTimeout(() => {
           storeDebounce = null;
@@ -120,7 +313,7 @@
     return null;
   }
 
-  function findCascadeAgentStateProvider(cascadeId, scopeEl) {
+  function findCascadeAgentStateProvider(cascadeId, scopeEl, opts = null) {
     const id = String(cascadeId || '').trim();
     const peekFromTrajCtx = (ctx) => {
       if (!ctx || !id) return null;
@@ -134,9 +327,11 @@
           if (states instanceof Map) {
             const direct = states.get(id);
             if (direct?.provider && typeof direct.provider.getState === 'function') return direct.provider;
-            for (const [k, entry] of states.entries()) {
-              if (sameCascadeId(k, id) && entry?.provider && typeof entry.provider.getState === 'function') {
-                return entry.provider;
+            if (!opts?.fastOnly) {
+              for (const [k, entry] of states.entries()) {
+                if (sameCascadeId(k, id) && entry?.provider && typeof entry.provider.getState === 'function') {
+                  return entry.provider;
+                }
               }
             }
           } else if (states && typeof states === 'object') {
@@ -150,6 +345,7 @@
 
     const fromCached = peekFromTrajCtx(cachedTrajCtx);
     if (fromCached) return fromCached;
+    if (opts?.fastOnly) return null;
 
     const probes = [];
     if (scopeEl) probes.push(scopeEl);
@@ -410,29 +606,86 @@
   const fullReadsByService = new WeakMap();
   const fullWaiters = [];
   let activeFullReads = 0;
-  function readFullTrajectory(svc, cascadeId) {
+  function readFullTrajectory(svc, cascadeId, shouldContinue, timeoutMs = 0) {
     let fullReads = fullReadsByService.get(svc);
     if (!fullReads) fullReadsByService.set(svc, (fullReads = new Map()));
-    if (fullReads.has(cascadeId)) return fullReads.get(cascadeId);
+    const hasCancel = typeof shouldContinue === 'function';
+    const hasTimeout = Number(timeoutMs) > 0;
+    if (!hasTimeout && fullReads.has(cascadeId)) return fullReads.get(cascadeId);
+    const alive = () => !runtime.destroyed && (!hasCancel || shouldContinue());
+    if (!alive()) return Promise.resolve(null);
     const pending = (async () => {
-      if (activeFullReads >= 2) await new Promise((resolve) => fullWaiters.push(resolve));
-      else activeFullReads++;
-      try {
-        return runtime.destroyed ? null : await svc.getCascadeTrajectory({ cascadeId });
-      } finally {
+      const deadline = hasTimeout ? Date.now() + timeoutMs : 0;
+      let acquired = false;
+      if (activeFullReads >= 2) {
+        acquired = await new Promise((resolve) => {
+          let waitTimer = null;
+          const waiter = () => {
+            if (waitTimer) clearTimeout(waitTimer);
+            resolve(true);
+          };
+          fullWaiters.push(waiter);
+          if (hasTimeout) {
+            const rem = Math.max(1, deadline - Date.now());
+            waitTimer = setTimeout(() => {
+              const idx = fullWaiters.indexOf(waiter);
+              if (idx >= 0) fullWaiters.splice(idx, 1);
+              resolve(false);
+            }, rem);
+          }
+        });
+        if (!acquired) return null;
+      } else {
+        activeFullReads++;
+        acquired = true;
+      }
+      let released = false;
+      const releaseSlot = () => {
+        if (released || !acquired) return;
+        released = true;
         const next = fullWaiters.shift();
         if (next) next();
         else activeFullReads--;
+      };
+      try {
+        if (!alive()) return null;
+        if (!hasTimeout) return await svc.getCascadeTrajectory({ cascadeId });
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) return null;
+        let timer = null;
+        const rpc = Promise.resolve().then(() => svc.getCascadeTrajectory({ cascadeId }));
+        rpc.catch(() => {});
+        try {
+          return await Promise.race([
+            rpc,
+            new Promise((resolve) => {
+              timer = setTimeout(() => {
+                releaseSlot();
+                resolve(null);
+              }, remaining);
+            }),
+          ]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      } finally {
+        releaseSlot();
       }
-    })().finally(() => fullReads.delete(cascadeId));
-    fullReads.set(cascadeId, pending);
+    })();
+    const cleanup = () => {
+      if (fullReads.get(cascadeId) === pending) fullReads.delete(cascadeId);
+    };
+    pending.then(cleanup, cleanup);
+    if (!hasCancel && !hasTimeout) fullReads.set(cascadeId, pending);
     return pending;
   }
 
   async function resolveTrajectoryPayload(cascadeId, sum, h, opts = {}) {
     if (!cascadeId) return null;
+    const isCancelled = () => typeof opts.shouldContinue === 'function' && !opts.shouldContinue();
+    if (isCancelled()) return null;
     const isCloud = Boolean(sum?.cloud === true || cloudOnlyCascadeIds.has(cascadeId));
-    const liveProv = findCascadeAgentStateProvider(cascadeId, opts.scopeEl);
+    const liveProv = findCascadeAgentStateProvider(cascadeId, opts.scopeEl, opts.fastProviderOnly ? { fastOnly: true } : null);
     const liveState = readProviderState(liveProv);
     if (liveProv && isCloud) {
       watchAgentStateProvider(cascadeId, liveProv);
@@ -443,6 +696,7 @@
         return normalizeAgentStatePayload(liveState, cascadeId);
       }
       if (!liveProv || opts.allowTempStream) {
+        if (isCancelled()) return null;
         const snap = await fetchAgentStateSnapshot(cascadeId, h, opts.timeoutMs || 3500);
         if (hasUsableAgentState(snap)) return normalizeAgentStatePayload(snap, cascadeId);
         if (snap) return normalizeAgentStatePayload(snap, cascadeId);
@@ -458,7 +712,7 @@
 
     if (typeof h?.svc?.getCascadeTrajectory === 'function') {
       try {
-        const res = await readFullTrajectory(h.svc, cascadeId);
+        const res = await readFullTrajectory(h.svc, cascadeId, opts.shouldContinue, opts.fullTimeoutMs || 0);
         const traj = res?.response?.trajectory || res?.trajectory || res;
         if (
           res &&
@@ -480,7 +734,7 @@
     // data instead of publishing a truncated replacement. Unknown-cloud discovery above
     // retains its original provider/snapshot fallback.
     if (!cloudOnlyCascadeIds.has(cascadeId) && (typeof h?.svc?.getCascadeTrajectory === 'function' || sum?.cloud === false)) {
-      if (!liveProv && opts.allowTempStream !== false) {
+      if (!liveProv && opts.allowTempStream !== false && !isCancelled()) {
         const snap = await fetchAgentStateSnapshot(cascadeId, h, opts.timeoutMs || 3500);
         return completeLocalPayload(snap, freshLocalSteps(snap, cascadeId, sum), cascadeId, true);
       }
@@ -490,7 +744,7 @@
       if (liveProv) watchAgentStateProvider(cascadeId, liveProv);
       return normalizeAgentStatePayload(liveState, cascadeId);
     }
-    if (opts.allowTempStream !== false) {
+    if (opts.allowTempStream !== false && !isCancelled()) {
       const snap = await fetchAgentStateSnapshot(cascadeId, h, opts.timeoutMs || 3500);
       if (snap) return normalizeAgentStatePayload(snap, cascadeId);
     }
@@ -511,16 +765,76 @@
     return m ? m[1] : s;
   }
 
+  const HIDDEN_VIEW = '[hidden], [aria-hidden="true"], [data-visible="false"]';
+  const SECONDARY_VIEW = '[data-testid="subagent-tab-conversation"], [data-testid="side-panel-v2"]';
+  const NON_HOME_VIEW = HIDDEN_VIEW + ', ' + SECONDARY_VIEW + ', [data-testid="conversation-view"]';
+  const HOME_GREETING = '[data-testid="home-greeting"]';
+
+  function isHostViewHidden(node) {
+    if (!node || node.closest?.(HIDDEN_VIEW)) return true;
+    if (node.checkVisibility?.({ visibilityProperty: true }) !== false) return false;
+    // display:contents has no box of its own, even when its descendants are visible.
+    if (typeof getComputedStyle !== 'function' || getComputedStyle(node).display !== 'contents') return true;
+    for (let cur = node; cur; cur = cur.parentElement) {
+      const cs = getComputedStyle(cur);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return true;
+    }
+    return false;
+  }
+
+  function eligibleHomeNode(node) {
+    return node && !node.closest?.(NON_HOME_VIEW) && !isHostViewHidden(node);
+  }
+
+  function findHomeGreeting(home) {
+    const first = home?.querySelector(HOME_GREETING);
+    if (!first || eligibleHomeNode(first)) return first || null;
+    return Array.from(home.querySelectorAll(HOME_GREETING)).find(eligibleHomeNode) || null;
+  }
+
+  function findHomeRoot() {
+    const legacy = document.querySelector('.agy-home');
+    if (eligibleHomeNode(legacy)) return legacy;
+    if (legacy) {
+      for (const home of document.querySelectorAll('.agy-home')) {
+        if (eligibleHomeNode(home)) return home;
+      }
+    }
+    // A greeting without the old wrapper is meaningful inside a dedicated sheet.
+    // Never promote body, the split shell, a chat or a secondary pane to Home.
+    for (const greeting of document.querySelectorAll(HOME_GREETING)) {
+      if (!eligibleHomeNode(greeting)) continue;
+      const sheet = greeting.closest?.('.agy-sheet');
+      if (sheet && sheet !== greeting && sheet !== document.body && sheet !== document.documentElement &&
+          !sheet.querySelector('[data-testid="conversation-view"], [data-testid="aux-pane-split"], [data-testid="side-panel-v2"], [data-side-panel-strip], [data-testid="sidecar-iframe-slot"]')) {
+        return sheet;
+      }
+    }
+    return null;
+  }
+
+  function isHomeComposer(node, home) {
+    if (!node || node.closest?.(NON_HOME_VIEW)) return false;
+    const scope = node.closest?.('.agy-home') || node.closest?.('.agy-sheet');
+    return Boolean(scope && scope === (home === undefined ? findHomeRoot() : home));
+  }
+
+  function pickPrimaryComposer(cards, home) {
+    const available = cards.filter(card => !isHostViewHidden(card));
+    // Keep the host's main chat primary in mixed/split layouts.
+    return available.find(card => !card.closest?.(SECONDARY_VIEW) && card.closest?.('[data-testid="conversation-view"]')) ||
+      available.find(card => isHomeComposer(card, home)) ||
+      available.find(card => !card.closest?.(SECONDARY_VIEW)) || available[0] || null;
+  }
+
   function resolveCascadeId(inputBox, opts = {}) {
+    if (isHomeComposer(inputBox)) return ''; // A reused input may still carry the previous chat ID.
     if (inputBox) {
       const selfAttrId = normalizeCascadeId(inputBox.getAttribute?.('data-cascade-id'));
       if (selfAttrId) return selfAttrId;
     }
     if (opts?.viewScopedOnly && !inputBox) return '';
     const cv = inputBox ? inputBox.closest('[data-testid="conversation-view"]') : document.querySelector('[data-testid="conversation-view"]');
-    if (inputBox && !cv && inputBox.closest('.agy-home')) {
-      return '';
-    }
     if (cv) {
       const attrId = normalizeCascadeId(cv.getAttribute('data-cascade-id'));
       if (attrId) return attrId;
@@ -590,14 +904,39 @@
     return '';
   }
 
-  // ── Usage Rollup Store (Incremental localStorage cache + live refresh) ──
+  // ── Usage Rollup Store (Incremental localStorage + cross-restart plugin_data JSON cache) ──
   const usageRecords = new Map(); // cascadeId -> record
+  const dirtyUsageIds = new Set();
+  const deletedFlagMutations = new Map(); // id -> { deleted, lastModifiedSec, calls }
+  const removedUsageIds = new Map(); // id -> { lastModifiedSec, calls }
+  const persistUpsert = new Map();
+  const persistDeletedFlags = new Map(); // id -> { deleted, lastModifiedSec, calls }
+  const persistRemoved = new Map(); // id -> { lastModifiedSec, calls }
+  let localCacheHydrated = false;
+  const pendingUsageBridge = new Map(); // requestId -> { resolve, timer }
+  let nextUsageBridgeId = 0;
+  let persistentCacheLoaded = false;
+  let persistentLoadPromise = null;
+  let persistSaveInFlight = false;
+  let persistRetryTimer = null;
+  let persistRetryAttempts = 0;
+  const localConversationFiles = new Map(); // cascadeId -> { mtimeSec, size }
+  let localFilesLoaded = false;
+  let localFilesComplete = false;
+  let localFilesRevision = 0;
+  let lastLocalFilesScanAt = 0;
+  let localFilesScanPromise = null;
   const deferredUsage = new Map(); // id -> { version, retryAt }; never a synthetic zero record
-  const HOME_NO_READ = Symbol('no eligible Home trajectory read');
+  const manualFailedUsage = new Map(); // id -> { version, retryAt }; suppresses ghost/unreadable manual failures during cooldown
   let homeVisitUsed = 0;
+  let homeVisitScanned = 0;
   let homeVisitEpoch = 0;
   let usageLoading = false;
   let usageHasData = false;
+  let usageCacheDirty = false;
+  let usageRevision = 0;
+  let manualFailedRevision = 0;
+  let historySync = null;
   let lastUsageFetchAt = 0;
   let bookPick = 0.07; // picks Alice / classic benchmark stably per home mount, refreshed on return
   let activeTab = 'overview';
@@ -605,7 +944,231 @@
   let modelsExpanded = false;
   let lastPanelRenderKey = '';
 
+  function isStudioHomeEnabled() {
+    return !runtime.destroyed && runtime.cfg?.homeLayout === 'studio';
+  }
+
+  function hasUsageBridge() {
+    const bindingName = runtime.cfg?.binding;
+    return isStudioHomeEnabled() && Boolean(bindingName && typeof window !== 'undefined' && typeof window[bindingName] === 'function');
+  }
+
+  function sendUsageBridge(payload, timeoutMs = 4000) {
+    if (!hasUsageBridge()) return Promise.resolve(null);
+    const send = window[runtime.cfg.binding];
+    const requestId = 'uc-' + Date.now() + '-' + (++nextUsageBridgeId);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (pendingUsageBridge.delete(requestId)) resolve(null);
+      }, timeoutMs);
+      pendingUsageBridge.set(requestId, { resolve, timer });
+      try {
+        send(JSON.stringify({ ...payload, requestId }));
+      } catch {
+        clearTimeout(timer);
+        pendingUsageBridge.delete(requestId);
+        resolve(null);
+      }
+    });
+  }
+
+  function onUsageCacheResult(result) {
+    const id = result?.requestId;
+    if (!id) return;
+    const pending = pendingUsageBridge.get(id);
+    if (!pending) return;
+    pendingUsageBridge.delete(id);
+    clearTimeout(pending.timer);
+    pending.resolve(result);
+  }
+
+  function teardownUsageCacheBridge() {
+    if (persistRetryTimer) {
+      clearTimeout(persistRetryTimer);
+      persistRetryTimer = null;
+    }
+    persistRetryAttempts = 0;
+    for (const [id, pending] of pendingUsageBridge.entries()) {
+      clearTimeout(pending.timer);
+      pendingUsageBridge.delete(id);
+      try { pending.resolve(null); } catch {}
+    }
+  }
+
+  function cancelHomeUsageWork() {
+    stopHistorySync();
+    teardownUsageCacheBridge();
+    persistUpsert.clear();
+    persistDeletedFlags.clear();
+    persistRemoved.clear();
+    dirtyUsageIds.clear();
+    deletedFlagMutations.clear();
+    removedUsageIds.clear();
+    usageCacheDirty = false;
+  }
+
+  function hasPendingPersistDelta() {
+    return persistUpsert.size > 0 || persistDeletedFlags.size > 0 || persistRemoved.size > 0;
+  }
+
+  function schedulePersistRetry() {
+    if (!isStudioHomeEnabled() || persistRetryTimer || !hasPendingPersistDelta() || persistRetryAttempts >= 4) return;
+    persistRetryAttempts += 1;
+    const delay = Math.min(8000, 1500 * persistRetryAttempts);
+    persistRetryTimer = setTimeout(() => {
+      persistRetryTimer = null;
+      if (isStudioHomeEnabled() && hasPendingPersistDelta()) void flushPersistentUsageCache();
+    }, delay);
+  }
+
+  async function flushPersistentUsageCache() {
+    if (!isStudioHomeEnabled() || persistSaveInFlight || !hasPendingPersistDelta()) return;
+    if (!hasUsageBridge()) return;
+    if (persistRetryTimer) {
+      clearTimeout(persistRetryTimer);
+      persistRetryTimer = null;
+    }
+    persistSaveInFlight = true;
+    try {
+      while (isStudioHomeEnabled() && hasPendingPersistDelta()) {
+        const upsertEntries = Array.from(persistUpsert.entries());
+        const deletedEntries = Array.from(persistDeletedFlags.entries());
+        const removedEntries = Array.from(persistRemoved.entries());
+        persistUpsert.clear();
+        persistDeletedFlags.clear();
+        persistRemoved.clear();
+        const res = await sendUsageBridge({
+          action: 'usageCacheSave',
+          upsert: upsertEntries.length ? Object.fromEntries(upsertEntries) : undefined,
+          deletedFlags: deletedEntries.length ? Object.fromEntries(deletedEntries) : undefined,
+          removed: removedEntries.length ? removedEntries.map(([id, meta]) => ({ id, ...meta })) : undefined,
+        }, 6000);
+        if (!res?.ok) {
+          if (!isStudioHomeEnabled()) break;
+          for (const [id, meta] of removedEntries) {
+            if (!persistUpsert.has(id) && !persistRemoved.has(id)) persistRemoved.set(id, meta);
+          }
+          for (const [id, flag] of deletedEntries) {
+            if (!persistRemoved.has(id) && !persistUpsert.has(id) && !persistDeletedFlags.has(id)) {
+              persistDeletedFlags.set(id, flag);
+            }
+          }
+          for (const [id, rec] of upsertEntries) {
+            if (!persistRemoved.has(id) && !persistUpsert.has(id)) persistUpsert.set(id, rec);
+          }
+          schedulePersistRetry();
+          break;
+        }
+        persistRetryAttempts = 0;
+      }
+    } finally {
+      persistSaveInFlight = false;
+    }
+  }
+
+  function ensurePersistentUsageCacheLoaded() {
+    if (!isStudioHomeEnabled()) return Promise.resolve(false);
+    loadUsageCache();
+    if (persistentCacheLoaded) return Promise.resolve(true);
+    if (persistentLoadPromise) return persistentLoadPromise;
+    const bindingName = runtime.cfg?.binding;
+    const send = bindingName && typeof window !== 'undefined' ? window[bindingName] : null;
+    if (typeof send !== 'function') return Promise.resolve(false);
+    persistentLoadPromise = sendUsageBridge({ action: 'usageCacheLoad' }, 5000).then((res) => {
+      if (!isStudioHomeEnabled() || !res?.ok || !res.records || typeof res.records !== 'object') return false;
+      persistentCacheLoaded = true;
+      let imported = false;
+      for (const [id, rec] of Object.entries(res.records)) {
+        if (!rec || !rec.days || removedUsageIds.has(id) || persistRemoved.has(id)) continue;
+        const diskIsCloud = isCloudUsage(id, rec);
+        if (diskIsCloud) cloudOnlyCascadeIds.add(id);
+        const existing = usageRecords.get(id);
+        if (!existing) {
+          usageRecords.set(id, diskIsCloud && rec.cloud !== true ? { ...rec, cloud: true } : rec);
+          imported = true;
+        } else {
+          if (diskIsCloud && existing.cloud !== true) {
+            existing.cloud = true;
+            if (typeof existing.homeVersion === 'string' && existing.homeVersion.endsWith('|false')) {
+              existing.homeVersion = existing.homeVersion.slice(0, -6) + '|true';
+            }
+          }
+          if (!dirtyUsageIds.has(id) && !persistUpsert.has(id)) {
+            const diskBetter =
+              (hasHistoricalUsage(rec) && !hasHistoricalUsage(existing)) ||
+              Number(rec.lastModifiedSec || 0) > Number(existing.lastModifiedSec || 0) ||
+              Number(rec.calls || 0) > Number(existing.calls || 0);
+            if (diskBetter) {
+              usageRecords.set(id, diskIsCloud && rec.cloud !== true ? { ...rec, cloud: true } : rec);
+              imported = true;
+            }
+          }
+        }
+      }
+      // Migrate legacy localStorage records ONLY when plugin_data/usage-cache.json is empty
+      // so stale localStorage entries never resurrect records already pruned on disk.
+      if (Object.keys(res.records).length === 0) {
+        for (const [id, rec] of usageRecords.entries()) {
+          if (hasHistoricalUsage(rec) && !persistRemoved.has(id)) {
+            persistUpsert.set(id, rec);
+          }
+        }
+      }
+      if (imported) {
+        usageHasData = true;
+        usageRevision++;
+        if (isStudioHomeEnabled() && wasHero) renderHomePanel();
+      }
+      if (isStudioHomeEnabled() && hasPendingPersistDelta()) void flushPersistentUsageCache();
+      return true;
+    }).catch(() => false).finally(() => {
+      persistentLoadPromise = null;
+    });
+    return persistentLoadPromise;
+  }
+
+  function refreshLocalConversationFiles(force = false) {
+    if (!isStudioHomeEnabled()) return Promise.resolve(false);
+    const now = Date.now();
+    if (!force && lastLocalFilesScanAt > 0 && now - lastLocalFilesScanAt < 15000) {
+      return Promise.resolve(false);
+    }
+    if (localFilesScanPromise) return localFilesScanPromise;
+    const bindingName = runtime.cfg?.binding;
+    const send = bindingName && typeof window !== 'undefined' ? window[bindingName] : null;
+    if (typeof send !== 'function') return Promise.resolve(false);
+    localFilesScanPromise = sendUsageBridge({ action: 'listLocalConversations' }, 5000).then((res) => {
+      if (!isStudioHomeEnabled() || !res?.ok || !Array.isArray(res.files)) return false;
+      localFilesLoaded = true;
+      localFilesComplete = res.complete !== false;
+      lastLocalFilesScanAt = Date.now();
+      let changed = res.files.length !== localConversationFiles.size;
+      const next = new Map();
+      for (const f of res.files) {
+        if (!f || typeof f.id !== 'string') continue;
+        const entry = { mtimeSec: Number(f.mtimeSec || 0), size: Number(f.size || 0) };
+        next.set(f.id, entry);
+        if (!changed) {
+          const prev = localConversationFiles.get(f.id);
+          if (!prev || prev.mtimeSec !== entry.mtimeSec || prev.size !== entry.size) changed = true;
+        }
+      }
+      if (changed) {
+        localConversationFiles.clear();
+        for (const [k, v] of next.entries()) localConversationFiles.set(k, v);
+        localFilesRevision++;
+        if (isStudioHomeEnabled() && wasHero) renderHomePanel();
+      }
+      return true;
+    }).catch(() => false).finally(() => {
+      localFilesScanPromise = null;
+    });
+    return localFilesScanPromise;
+  }
+
   function loadUsageCache() {
+    if (localCacheHydrated || !isStudioHomeEnabled()) return;
+    localCacheHydrated = true;
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_USAGE_CACHE_KEY) || '{}');
       if (raw && typeof raw === 'object') {
@@ -618,31 +1181,216 @@
   }
 
   function saveUsageCache() {
+    if (!isStudioHomeEnabled()) return;
+    if (!usageCacheDirty) {
+      if (hasPendingPersistDelta() && !persistSaveInFlight) void flushPersistentUsageCache();
+      return;
+    }
+    // Stage incremental deltas for cross-restart plugin_data/usage-cache.json persistence.
+    for (const [id, meta] of removedUsageIds.entries()) {
+      persistUpsert.delete(id);
+      persistDeletedFlags.delete(id);
+      persistRemoved.set(id, meta);
+    }
+    for (const [id, mutation] of deletedFlagMutations.entries()) {
+      if (!persistRemoved.has(id) && !persistUpsert.has(id)) {
+        persistDeletedFlags.set(id, mutation);
+      }
+    }
+    for (const id of dirtyUsageIds) {
+      if (removedUsageIds.has(id)) continue;
+      const rec = usageRecords.get(id);
+      if (rec) {
+        persistRemoved.delete(id);
+        persistDeletedFlags.delete(id);
+        persistUpsert.set(id, rec);
+      }
+    }
     try {
-      const obj = {};
-      for (const [id, rec] of usageRecords.entries()) obj[id] = rec;
-      localStorage.setItem(STORAGE_USAGE_CACHE_KEY, JSON.stringify(obj));
-    } catch {}
+      let disk = {};
+      try {
+        const parsed = JSON.parse(localStorage.getItem(STORAGE_USAGE_CACHE_KEY) || '{}');
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) disk = parsed;
+      } catch {}
+      const merged = {};
+      let importedFromDisk = false;
+      for (const [id, rec] of Object.entries(disk)) {
+        if (!rec || typeof rec !== 'object') continue;
+        if (removedUsageIds.has(id)) {
+          const rmMeta = removedUsageIds.get(id);
+          const diskMod = Number(rec.lastModifiedSec || 0);
+          const obsMod = Number(rmMeta?.lastModifiedSec || 0);
+          if (diskMod <= obsMod && (rec.deleted === true || Number(rec.calls || 0) === 0)) continue;
+        }
+        merged[id] = rec;
+        if (!usageRecords.has(id) && rec.days) {
+          usageRecords.set(id, rec);
+          importedFromDisk = true;
+        }
+      }
+      for (const [id, mutation] of deletedFlagMutations.entries()) {
+        if (removedUsageIds.has(id) || dirtyUsageIds.has(id)) continue;
+        if (Object.hasOwn(merged, id)) {
+          const isDeleted = Boolean(mutation?.deleted);
+          const diskMod = Number(merged[id].lastModifiedSec || 0);
+          const obsMod = Number(mutation?.lastModifiedSec || 0);
+          const diskCalls = Number(merged[id].calls || 0);
+          const obsCalls = Number(mutation?.calls || 0);
+          if (isDeleted && (diskMod > obsMod || (diskMod === obsMod && diskCalls > obsCalls))) continue;
+          const next = { ...merged[id] };
+          if (isDeleted) next.deleted = true;
+          else delete next.deleted;
+          merged[id] = next;
+          usageRecords.set(id, next);
+        }
+      }
+      for (const id of dirtyUsageIds) {
+        if (removedUsageIds.has(id)) continue;
+        const rec = usageRecords.get(id);
+        if (rec) merged[id] = rec;
+      }
+      localStorage.setItem(STORAGE_USAGE_CACHE_KEY, JSON.stringify(merged));
+      dirtyUsageIds.clear();
+      deletedFlagMutations.clear();
+      removedUsageIds.clear();
+      usageCacheDirty = false;
+      if (importedFromDisk) {
+        usageHasData = true;
+        usageRevision++;
+      }
+    } catch {
+      dirtyUsageIds.clear();
+      deletedFlagMutations.clear();
+      removedUsageIds.clear();
+      usageCacheDirty = false;
+    }
+    if (hasPendingPersistDelta()) void flushPersistentUsageCache();
   }
 
-  loadUsageCache();
+  if (isStudioHomeEnabled()) loadUsageCache();
 
-  const MAX_DELETED_USAGE_RECORDS = 400;
+  const MAX_DELETED_USAGE_RECORDS = 2000;
   function hasHistoricalUsage(rec) {
     if (!rec || typeof rec !== 'object') return false;
     if (Number(rec.calls || 0) > 0) return true;
     return Boolean(rec.days && typeof rec.days === 'object' && Object.keys(rec.days).length > 0);
   }
+
+  function isCloudUsage(id, sum) {
+    return sum?.cloud === true ||
+      (typeof sum?.homeVersion === 'string' && sum.homeVersion.endsWith('|true')) ||
+      cloudOnlyCascadeIds.has(id);
+  }
+
+  function homeUsageVersion(id, sum) {
+    const cloud = isCloudUsage(id, sum);
+    const ts = sum.lastModifiedTime;
+    const base = [cloud ? '' : sum.stepCount, ts?.seconds != null ? ts.seconds + ':' + (ts.nanos || 0) : ts,
+      sum.status, cloud];
+    if (sum?.orphanLocal) base.push(Number(sum.size || 0));
+    return base.join('|');
+  }
+
+  function isCurrentUsage(id, sum) {
+    const rec = usageRecords.get(id);
+    if (!rec) return false;
+    if (rec.homeVersion != null) return rec.homeVersion === homeUsageVersion(id, sum);
+    return rec.lastModifiedSec === Math.floor(timeSec(sum.lastModifiedTime)) &&
+      (isCloudUsage(id, sum) || (rec.summaryStepCount ?? rec.stepCount) === Number(sum.stepCount || 0));
+  }
+
+  function recordUsage(id, rec, sum) {
+    const previous = usageRecords.get(id);
+    if (!rec || (!hasHistoricalUsage(rec) && hasHistoricalUsage(previous))) return false;
+    if (isCloudUsage(id, previous) || isCloudUsage(id, sum) || rec.cloud === true) {
+      rec.cloud = true;
+      cloudOnlyCascadeIds.add(id);
+    }
+    if (sum) rec.homeVersion = homeUsageVersion(id, sum);
+    if (sum?.orphanLocal) rec.orphanLocal = true;
+    deferredUsage.delete(id);
+    if (manualFailedUsage.delete(id)) manualFailedRevision++;
+    if (rec.homeVersion !== previous?.homeVersion || rec.calls !== previous?.calls ||
+        JSON.stringify(rec) !== JSON.stringify(previous)) {
+      usageRecords.set(id, rec);
+      dirtyUsageIds.add(id);
+      deletedFlagMutations.delete(id);
+      removedUsageIds.delete(id);
+      usageCacheDirty = true;
+      usageHasData = true;
+      usageRevision++;
+    }
+    return true;
+  }
+
+  function recordActiveUsage(id, rec, sum) {
+    if (!isStudioHomeEnabled()) return;
+    loadUsageCache();
+    if (recordUsage(id, rec, sum)) saveUsageCache();
+  }
+
+  function unwrapHomeSummary(raw) {
+    return raw?.summary && typeof raw.summary === 'object' ? raw.summary : raw;
+  }
+
+  function makeOrphanSummary(file) {
+    if (!file) return null;
+    return {
+      lastModifiedTime: file.mtimeSec || 0,
+      size: Number(file.size || 0),
+      stepCount: 0,
+      orphanLocal: true,
+      annotations: { archived: true },
+    };
+  }
+
+  function homeSummaries(state) {
+    return { ...state?.cascadeTrajectorySummaries, ...state?.trajectorySummaries?.summaries };
+  }
+
+  function allHomeSummaries(state) {
+    const combined = homeSummaries(state);
+    for (const [id, file] of localConversationFiles.entries()) {
+      if (!Object.hasOwn(combined, id)) {
+        combined[id] = makeOrphanSummary(file);
+      }
+    }
+    return combined;
+  }
+
+  function isUnsyncedUsage(id, sum, includeArchived = false) {
+    return Boolean(sum && (includeArchived || !sum.annotations?.archived) && !isCurrentUsage(id, sum));
+  }
+
+  function isManualFailedCooldown(id, sum, now = Date.now()) {
+    const failed = manualFailedUsage.get(id);
+    if (!failed) return false;
+    if (failed.version !== homeUsageVersion(id, sum) || now >= failed.retryAt) {
+      manualFailedUsage.delete(id);
+      manualFailedRevision++;
+      return false;
+    }
+    return true;
+  }
+
+  function isManualSyncEligible(id, sum, now = Date.now()) {
+    return isUnsyncedUsage(id, sum, true) && !isManualFailedCooldown(id, sum, now);
+  }
+
   // Keep memory/localStorage bounded: only the most recently active deleted records survive.
   function pruneDeletedUsageRecords() {
     const deleted = [];
     for (const [id, rec] of usageRecords.entries()) {
-      if (rec && rec.deleted) deleted.push([id, Number(rec.lastModifiedSec || 0)]);
+      if (rec && rec.deleted) deleted.push([id, Number(rec.lastModifiedSec || 0), Number(rec.calls || 0)]);
     }
     if (deleted.length <= MAX_DELETED_USAGE_RECORDS) return;
     deleted.sort((a, b) => a[1] - b[1]);
     for (let i = 0; i < deleted.length - MAX_DELETED_USAGE_RECORDS; i += 1) {
-      usageRecords.delete(deleted[i][0]);
+      const [id, lastModifiedSec, calls] = deleted[i];
+      usageRecords.delete(id);
+      dirtyUsageIds.delete(id);
+      deletedFlagMutations.delete(id);
+      removedUsageIds.set(id, { lastModifiedSec, calls });
     }
   }
 
@@ -659,107 +1407,284 @@
       last > 0 && Date.now() - last * 1000 <= HOME_FULL_MAX_AGE_MS;
   }
 
-  async function readHomeUsage(id, sum, h) {
-    const cloud = sum.cloud === true || cloudOnlyCascadeIds.has(id);
-    if (!cloud) {
-      const state = readProviderState(findCascadeAgentStateProvider(id));
-      const steps = freshLocalSteps(state, id, sum);
-      const complete = completeLocalPayload(state, steps, id);
-      if (complete) return usageCore.analyzeTrajectoryForUsage(complete, sum, id);
-      // The metadata RPC doesn't supply step timestamps. Keep the original step dates
-      // when available; don't collapse a multi-day history into its last modified day.
-      const meta = sum.trajectoryMetadata;
-      const sameHour = !sum.forkParentConversationId && !meta?.forkParentConversationId && !meta?.parentConversationId &&
-        !meta?.rootConversationId && sameUsageHour(sum.createdTime, sum.lastModifiedTime);
-      const mayReadLight = typeof h.svc?.getCascadeTrajectoryGeneratorMetadata === 'function' && (steps || sameHour);
-      if (mayReadLight) {
-        try {
-          const res = await h.svc.getCascadeTrajectoryGeneratorMetadata({ cascadeId: id });
-          const body = res?.response || res;
-          const gm = body?.generatorMetadata;
-          if (Array.isArray(gm) && gm.length && !body.nextPageToken &&
-              (!steps || gm.every((row) => Array.isArray(row?.stepIndices) && row.stepIndices.length &&
-                row.stepIndices.every((i) => steps[i]?.metadata?.createdAt)))) {
-            const rec = usageCore.analyzeTrajectoryForUsage({ trajectory: { cascadeId: id, steps: steps || [], generatorMetadata: gm } }, sum, id);
-            if (rec?.calls > 0) return rec;
-          }
-        } catch { /* Capability absent/unusable: small local fallback only. */ }
-      }
-      // A failed lightweight read may recover without any summary version change.
-      if (!mayReadFullOnHome(sum)) return mayReadLight ? null : HOME_NO_READ;
+  const HOME_VISIT_SCAN_CAP = 48;
+  const HISTORY_SYNC_SAVE_BATCH = 5;
+  const HISTORY_SYNC_SAVE_MS = 1500;
+  const LARGE_LOCAL_CONVO_BYTES = 8 * 1024 * 1024;
+  const LARGE_LOCAL_CONVO_STEPS = 1000;
+
+  function canUseSameOriginMetadataRpc() {
+    if (typeof fetch !== 'function' || typeof location !== 'object' || typeof localStorage === 'undefined') return false;
+    const proto = String(location.protocol || '');
+    const host = String(location.hostname || '').toLowerCase();
+    if (!/^https?:$/i.test(proto) || (host !== '127.0.0.1' && host !== 'localhost' && host !== '[::1]')) return false;
+    try {
+      return Boolean(localStorage.getItem('agy_session_csrf_token'));
+    } catch {
+      return false;
     }
-    const res = await resolveTrajectoryPayload(id, sum, h, { allowTempStream: cloud, timeoutMs: 2500 });
+  }
+
+  function canCallGeneratorMetadataLight(h) {
+    return typeof h?.svc?.getCascadeTrajectoryGeneratorMetadata === 'function' || canUseSameOriginMetadataRpc();
+  }
+
+  async function fetchGeneratorMetadataPage(id, h, pageToken, timeoutMs) {
+    if (typeof h?.svc?.getCascadeTrajectoryGeneratorMetadata === 'function') {
+      const req = pageToken ? { cascadeId: id, pageToken } : { cascadeId: id };
+      let timer = null;
+      const rpc = Promise.resolve().then(() => h.svc.getCascadeTrajectoryGeneratorMetadata(req));
+      rpc.catch(() => {});
+      try {
+        const res = await Promise.race([
+          rpc,
+          new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); }),
+        ]);
+        return res?.response || res;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    if (!canUseSameOriginMetadataRpc()) return null;
+    let csrf = '';
+    try {
+      csrf = String(localStorage.getItem('agy_session_csrf_token') || '').trim();
+    } catch {}
+    if (!csrf) return null;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const req = pageToken ? { cascadeId: id, pageToken } : { cascadeId: id };
+      const res = await fetch('/exa.language_server_pb.LanguageServerService/GetCascadeTrajectoryGeneratorMetadata', {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'application/json',
+          'Connect-Protocol-Version': '1',
+          'x-antigravity-csrf-token': csrf,
+          'x-codeium-csrf-token': csrf,
+        },
+        body: JSON.stringify(req),
+        signal: ctrl?.signal,
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function fetchGeneratorMetadataLight(id, h, timeoutMs = 8000, shouldContinue = null) {
+    const allGm = [];
+    let pageToken = '';
+    const seenTokens = new Set();
+    for (let page = 0; page < 20; page += 1) {
+      if (typeof shouldContinue === 'function' && !shouldContinue()) return null;
+      const body = await fetchGeneratorMetadataPage(id, h, pageToken, timeoutMs);
+      if (!body || typeof body !== 'object') return page === 0 ? null : { generatorMetadata: allGm, nextPageToken: pageToken || 'interrupted' };
+      const gm = Array.isArray(body.generatorMetadata) ? body.generatorMetadata : [];
+      for (let i = 0; i < gm.length; i += 1) allGm.push(gm[i]);
+      const next = typeof body.nextPageToken === 'string' ? body.nextPageToken : '';
+      if (!next) return { generatorMetadata: allGm, nextPageToken: '' };
+      if (seenTokens.has(next)) return { generatorMetadata: allGm, nextPageToken: next };
+      seenTokens.add(next);
+      pageToken = next;
+    }
+    return { generatorMetadata: allGm, nextPageToken: pageToken };
+  }
+
+  function enrichSummaryWithLocalFile(id, sum) {
+    if (!sum || timeSec(sum.lastModifiedTime) > 0 || timeSec(sum.createdTime) > 0) return sum;
+    const file = localConversationFiles.get(id);
+    if (!file?.mtimeSec) return sum;
+    return { ...sum, lastModifiedTime: file.mtimeSec };
+  }
+
+  function planHomeRead(id, sum, h, manual = false) {
+    const cloud = isCloudUsage(id, sum);
+    if (cloud) return { cloud };
+    const state = readProviderState(findCascadeAgentStateProvider(id, null, { fastOnly: true }));
+    const steps = freshLocalSteps(state, id, sum);
+    const complete = completeLocalPayload(state, steps, id);
+    if (complete) return { complete };
+    const hasLightRpc = canCallGeneratorMetadataLight(h);
+    const localFile = localConversationFiles.get(id);
+    // Giant local conversations (1000+ steps or >=8MB .db) and orphan files without Redux
+    // summaries stall full getCascadeTrajectory IPC; read compact generator metadata directly.
+    const preferLightOnly = Boolean(
+      manual &&
+      hasLightRpc &&
+      (sum?.orphanLocal ||
+        Number(sum?.stepCount || 0) > LARGE_LOCAL_CONVO_STEPS ||
+        Number(localFile?.size || 0) >= LARGE_LOCAL_CONVO_BYTES)
+    );
+    if (preferLightOnly) return { light: true, lightOnly: true, manual: true, steps: null };
+    // Metadata alone has no step timestamps. Use it only with complete step dates
+    // or when the summary dates place all usage within one hour.
+    const meta = sum.trajectoryMetadata;
+    const sameHour = !sum.forkParentConversationId && !meta?.forkParentConversationId && !meta?.parentConversationId &&
+      !meta?.rootConversationId && sameUsageHour(sum.createdTime, sum.lastModifiedTime);
+    const light = hasLightRpc && (steps || sameHour);
+    return light || manual || mayReadFullOnHome(sum) ? { light, manual, steps } : null;
+  }
+
+  async function readHomeUsage(id, sum, h, plan, shouldContinue) {
+    const { cloud, complete, light, lightOnly, manual, steps } = plan;
+    const effectiveSum = enrichSummaryWithLocalFile(id, sum);
+    if (complete) return usageCore.analyzeTrajectoryForUsage(complete, effectiveSum, id);
+    let lightTriedApprox = false;
+    const tryLightMetadata = async (requireStepDates) => {
+      if (!requireStepDates) lightTriedApprox = true;
+      try {
+        const body = await fetchGeneratorMetadataLight(id, h, manual ? 12000 : 4000, shouldContinue);
+        if (!shouldContinue()) return null;
+        const gm = body?.generatorMetadata;
+        if (Array.isArray(gm) && gm.length && !body.nextPageToken &&
+            (!requireStepDates || !steps || gm.every((row) => Array.isArray(row?.stepIndices) && row.stepIndices.length &&
+              row.stepIndices.every((i) => steps[i]?.metadata?.createdAt)))) {
+          const rec = usageCore.analyzeTrajectoryForUsage(
+            { trajectory: { cascadeId: id, steps: requireStepDates ? (steps || []) : [], generatorMetadata: gm } },
+            effectiveSum,
+            id
+          );
+          if (rec?.calls > 0) return rec;
+        }
+      } catch { /* Retry later or fall back to an eligible full read. */ }
+      return null;
+    };
+    if (light) {
+      const rec = await tryLightMetadata(!lightOnly);
+      if (rec) return rec;
+      if (lightOnly) return null;
+    }
+    if (!shouldContinue() || (!cloud && !manual && !mayReadFullOnHome(sum))) return null;
+    const res = await resolveTrajectoryPayload(id, effectiveSum, h, {
+      allowTempStream: Boolean(cloud),
+      timeoutMs: 2500,
+      fullTimeoutMs: manual && !cloud && canCallGeneratorMetadataLight(h) ? 8000 : 0,
+      shouldContinue,
+      fastProviderOnly: true,
+    });
+    if (!shouldContinue()) return null;
     const t = res?.response?.trajectory || res?.trajectory || res;
-    if (!(Array.isArray(t?.steps) && t.steps.length) && !(Array.isArray(t?.generatorMetadata) && t.generatorMetadata.length)) return null;
-    const rec = usageCore.analyzeTrajectoryForUsage(res, sum, id);
-    return cloud && !hasHistoricalUsage(rec) ? null : rec;
+    if ((Array.isArray(t?.steps) && t.steps.length) || (Array.isArray(t?.generatorMetadata) && t.generatorMetadata.length)) {
+      const rec = usageCore.analyzeTrajectoryForUsage(res, effectiveSum, id);
+      if (!isCloudUsage(id, sum) || hasHistoricalUsage(rec)) return rec;
+      return null;
+    }
+    // Fall back to lightweight generator metadata (approximate dates allowed) when full trajectory read failed or timed out.
+    if (manual && !cloud && !lightTriedApprox && canCallGeneratorMetadataLight(h)) {
+      return await tryLightMetadata(false);
+    }
+    return null;
   }
 
   async function refreshUsageRollup(force = false) {
-    if (runtime.destroyed || usageLoading) return;
+    if (runtime.destroyed || usageLoading || historySync || runtime.cfg.homeLayout !== 'studio') return;
     const h = ensureHooks();
     if (!h) return;
-    if (force) homeVisitUsed = 0;
-    const home = document.querySelector('.agy-home');
+    if (!persistentCacheLoaded && hasUsageBridge()) {
+      await ensurePersistentUsageCacheLoaded();
+      if (runtime.destroyed || usageLoading || historySync || runtime.cfg.homeLayout !== 'studio') return;
+    }
+    if (force) {
+      homeVisitUsed = 0;
+      homeVisitScanned = 0;
+    }
+    const home = findHomeRoot();
     // Poll/store ticks can see the shell before its greeting marks the start of a visit.
     if (home && !wasHero && !force) return;
     const visit = homeVisitEpoch;
     const now = Date.now();
     if (!force && usageHasData && now - lastUsageFetchAt < 15000) return;
-    const stRollup = h.store.getState();
-    const sums = { ...(stRollup.cascadeTrajectorySummaries || {}), ...(stRollup.trajectorySummaries?.summaries || {}) };
-    const entries = Object.entries(sums).filter(([, s]) => !!s);
-    if (entries.length === 0) {
+    const state = h.store.getState();
+    const primarySummaries = state?.trajectorySummaries?.summaries;
+    const hasPrimarySummaries = Boolean(
+      primarySummaries && typeof primarySummaries === 'object' && !Array.isArray(primarySummaries) && Object.keys(primarySummaries).length > 0
+    );
+    const entries = Object.entries(homeSummaries(state)).filter(([, s]) => !!s);
+    if (entries.length === 0 && localConversationFiles.size === 0) {
       usageHasData = true;
       renderHomePanel();
       return;
     }
 
-    const staleIds = [];
-    const presentIds = new Set();
+    const staleEntries = [];
+    const presentIds = new Set(localConversationFiles.keys());
     for (const [id, raw] of entries) {
       presentIds.add(id);
-      const sum = raw.summary && typeof raw.summary === 'object' ? raw.summary : raw;
-      const stepCount = Number(sum.stepCount || 0);
-      const lastModSec = Math.floor(
-        typeof usageCore?.tsSec === 'function' ? usageCore.tsSec(sum.lastModifiedTime) : Number(sum.lastModifiedTime?.seconds || 0)
-      );
-      const cached = usageRecords.get(id);
-      const cachedSumSteps = cached && cached.summaryStepCount !== undefined ? cached.summaryStepCount : cached?.stepCount;
-      const isCloudSum = Boolean(sum.cloud === true || cloudOnlyCascadeIds.has(id));
-      const ts = sum.lastModifiedTime;
-      const version = [isCloudSum ? '' : sum.stepCount, ts?.seconds != null ? ts.seconds + ':' + (ts.nanos || 0) : ts,
-        sum.status, isCloudSum].join('|');
-      const sameVersion = cached && (cached.homeVersion != null ? cached.homeVersion === version :
-        cached.lastModifiedSec === lastModSec && (isCloudSum || cachedSumSteps === stepCount));
-      if (sameVersion) {
+      const sum = unwrapHomeSummary(raw);
+      if (isCurrentUsage(id, sum)) {
         deferredUsage.delete(id);
+        if (manualFailedUsage.delete(id)) manualFailedRevision++;
         continue;
       }
       if (sum.annotations?.archived) continue;
+      const version = homeUsageVersion(id, sum);
       const deferred = deferredUsage.get(id);
-      if (force || deferred?.version !== version || now >= deferred.retryAt) staleIds.push([id, sum, lastModSec, version]);
+      if (force || deferred?.version !== version || now >= deferred.retryAt) {
+        staleEntries.push([id, version, timeSec(sum.lastModifiedTime)]);
+      }
     }
     for (const id of deferredUsage.keys()) {
       if (!presentIds.has(id)) deferredUsage.delete(id);
     }
+    for (const id of manualFailedUsage.keys()) {
+      if (!presentIds.has(id)) {
+        manualFailedUsage.delete(id);
+        manualFailedRevision++;
+      }
+    }
+    const hasCompleteLocalInventory = !hasUsageBridge() || (localFilesLoaded && localFilesComplete);
     let deletedStateMutated = false;
     for (const [id, rec] of Array.from(usageRecords.entries())) {
       if (presentIds.has(id)) {
         if (rec && rec.deleted) {
           delete rec.deleted;
+          if (!dirtyUsageIds.has(id)) {
+            deletedFlagMutations.set(id, {
+              deleted: false,
+              lastModifiedSec: Number(rec.lastModifiedSec || 0),
+              calls: Number(rec.calls || 0),
+            });
+          }
+          removedUsageIds.delete(id);
           deletedStateMutated = true;
         }
         continue;
       }
+      const isCloudRec = isCloudUsage(id, rec);
+      // Never mark a record deleted without an authoritative complete inventory:
+      // - cloud conversations have no local disk inventory or host deletion signal, so preserve absent cloud records
+      // - local records require a complete local conversations/ directory scan when the bridge is active
+      // - non-orphan records require the full primary trajectorySummaries map (not a single-chat fallback)
+      if (isCloudRec) continue;
+      if (!hasCompleteLocalInventory) continue;
+      if (!rec?.orphanLocal && !hasPrimarySummaries) continue;
       if (hasHistoricalUsage(rec)) {
         // The conversation was deleted in the host, but its past token usage stays in the rollup.
         if (rec && !rec.deleted) {
           rec.deleted = true;
+          if (!dirtyUsageIds.has(id)) {
+            deletedFlagMutations.set(id, {
+              deleted: true,
+              lastModifiedSec: Number(rec.lastModifiedSec || 0),
+              calls: Number(rec.calls || 0),
+            });
+          }
+          removedUsageIds.delete(id);
           deletedStateMutated = true;
         }
       } else {
         usageRecords.delete(id);
+        dirtyUsageIds.delete(id);
+        deletedFlagMutations.delete(id);
+        removedUsageIds.set(id, {
+          lastModifiedSec: Number(rec?.lastModifiedSec || 0),
+          calls: Number(rec?.calls || 0),
+        });
         deletedStateMutated = true;
       }
     }
@@ -767,8 +1692,12 @@
     pruneDeletedUsageRecords();
     if (usageRecords.size !== sizeBeforePrune) deletedStateMutated = true;
 
-    if (staleIds.length === 0 || homeVisitUsed >= HOME_VISIT_BUDGET) {
-      if (deletedStateMutated) saveUsageCache();
+    if (deletedStateMutated) {
+      usageCacheDirty = true;
+      usageRevision++;
+    }
+    if (staleEntries.length === 0 || homeVisitUsed >= HOME_VISIT_BUDGET || homeVisitScanned >= HOME_VISIT_SCAN_CAP) {
+      saveUsageCache();
       usageHasData = true;
       lastUsageFetchAt = now;
       renderHomePanel();
@@ -777,29 +1706,28 @@
 
     usageLoading = true;
     renderHomePanel();
+    const passiveCanContinue = () => !runtime.destroyed && !document.hidden &&
+      runtime.cfg.homeLayout === 'studio' && visit === homeVisitEpoch && (!home || home.isConnected);
     try {
       // Newest first, finite work on each visit. Do not drain an entire account in
       // batches; only a new visit or an explicit forced refresh opens a fresh budget.
-      staleIds.sort((a, b) => b[2] - a[2]);
-      const work = staleIds.slice(0, HOME_VISIT_BUDGET - homeVisitUsed);
-      for (let i = 0; i < work.length && !runtime.destroyed && !document.hidden && (!home || home.isConnected); i += HOME_BATCH_SIZE) {
-        if (visit !== homeVisitEpoch) break;
-        const batch = work.slice(i, i + HOME_BATCH_SIZE);
+      staleEntries.sort((a, b) => b[2] - a[2]);
+      for (let i = 0; i < staleEntries.length && homeVisitUsed < HOME_VISIT_BUDGET &&
+          homeVisitScanned < HOME_VISIT_SCAN_CAP && !historySync && passiveCanContinue();) {
+        const batch = [];
+        const limit = Math.min(HOME_BATCH_SIZE, HOME_VISIT_BUDGET - homeVisitUsed);
+        while (i < staleEntries.length && batch.length < limit && homeVisitScanned < HOME_VISIT_SCAN_CAP) {
+          homeVisitScanned++;
+          const [id, version] = staleEntries[i++];
+          const current = currentHomeSummary(h.store, id);
+          if (!isUnsyncedUsage(id, current) || homeUsageVersion(id, current) !== version) continue;
+          const plan = planHomeRead(id, current, h);
+          if (plan) batch.push([id, current, plan]);
+          else deferredUsage.set(id, { version, retryAt: Infinity });
+        }
+        if (batch.length === 0) break;
         homeVisitUsed += batch.length;
-        await Promise.all(batch.map(async ([id, sum, , version]) => {
-          let rec;
-          try {
-            rec = await readHomeUsage(id, sum, h);
-            if (runtime.destroyed) return;
-            if (rec && rec !== HOME_NO_READ && (hasHistoricalUsage(rec) || !hasHistoricalUsage(usageRecords.get(id)))) {
-              rec.homeVersion = version;
-              usageRecords.set(id, rec);
-              deferredUsage.delete(id);
-              return;
-            }
-          } catch {}
-          deferredUsage.set(id, { version, retryAt: rec === HOME_NO_READ ? Infinity : Date.now() + 300000 });
-        }));
+        await Promise.all(batch.map(([id, sum, plan]) => updateHomeUsage(id, sum, h, plan, passiveCanContinue, false)));
       }
       if (!runtime.destroyed) {
         usageHasData = true;
@@ -808,7 +1736,128 @@
       }
     } finally {
       usageLoading = false;
-      if (!runtime.destroyed) renderHomePanel();
+      if (historySync) void runHistorySync(historySync);
+      else if (!runtime.destroyed) renderHomePanel();
+    }
+  }
+
+  function currentHomeSummary(store, id) {
+    const state = store.getState();
+    const primary = state.trajectorySummaries?.summaries;
+    const raw = primary && Object.hasOwn(primary, id) ? primary[id] : state.cascadeTrajectorySummaries?.[id];
+    if (raw) return unwrapHomeSummary(raw);
+    const localFile = localConversationFiles.get(id);
+    return localFile ? makeOrphanSummary(localFile) : null;
+  }
+
+  async function updateHomeUsage(id, sum, h, plan, canContinue = () => !runtime.destroyed, manual = false) {
+    const previous = usageRecords.get(id);
+    const isCurrent = () => {
+      if (!canContinue() || usageRecords.get(id) !== previous) return false;
+      const current = currentHomeSummary(h.store, id);
+      return current && (manual || !current.annotations?.archived) && homeUsageVersion(id, current) === homeUsageVersion(id, sum);
+    };
+    try {
+      const rec = await readHomeUsage(id, sum, h, plan, isCurrent);
+      if (!isCurrent() || recordUsage(id, rec, sum)) return;
+    } catch {
+      if (!isCurrent()) return;
+    }
+    const version = homeUsageVersion(id, sum);
+    const retryAt = Date.now() + 300000;
+    if (manual) {
+      manualFailedUsage.set(id, { version, retryAt });
+      manualFailedRevision++;
+    } else {
+      deferredUsage.set(id, { version, retryAt });
+    }
+  }
+
+  function canSyncHistory(job) {
+    return !job.stopped && !runtime.destroyed && !document.hidden && wasHero &&
+      runtime.cfg.homeLayout === 'studio' && job.panel === panelEl && job.panel.isConnected &&
+      Boolean(findHomeGreeting(findHomeRoot()));
+  }
+
+  function onHistoryVisibilityChange() {
+    if (document.hidden) stopHistorySync();
+  }
+
+  function stopHistorySync() {
+    if (!historySync || historySync.stopped) return;
+    historySync.stopped = true;
+    document.removeEventListener('visibilitychange', onHistoryVisibilityChange);
+    saveUsageCache();
+  }
+
+  function toggleHistorySync() {
+    if (historySync) {
+      stopHistorySync();
+      renderHomePanel();
+      return;
+    }
+    const h = ensureHooks();
+    if (!h || !panelEl) return;
+    const job = { h, panel: panelEl, done: 0, total: 0, stopped: false };
+    if (!canSyncHistory(job)) return;
+    historySync = job;
+    document.addEventListener('visibilitychange', onHistoryVisibilityChange);
+    // A click during a passive batch hands off after that batch finishes.
+    if (usageLoading) renderHomePanel();
+    else void runHistorySync(job);
+  }
+
+  async function runHistorySync(job) {
+    const canContinue = () => canSyncHistory(job);
+    try {
+      if (!canContinue()) return;
+      if (!persistentCacheLoaded && hasUsageBridge()) {
+        await ensurePersistentUsageCacheLoaded();
+        if (!canContinue()) return;
+      }
+      if (hasUsageBridge()) {
+        await refreshLocalConversationFiles(true);
+        if (!canContinue()) return;
+      }
+      const { h } = job;
+      const work = [];
+      const now = Date.now();
+      for (const [id, raw] of Object.entries(allHomeSummaries(h.store.getState()))) {
+        const sum = unwrapHomeSummary(raw);
+        if (isManualSyncEligible(id, sum, now)) work.push([id, timeSec(sum.lastModifiedTime)]);
+      }
+      work.sort((a, b) => b[1] - a[1]);
+      job.total = work.length;
+      let dirtySinceSave = 0;
+      let lastSaveAt = Date.now();
+      let savedOnce = false;
+      for (const [id] of work) {
+        renderHomePanel();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (!canContinue()) break;
+        const sum = currentHomeSummary(h.store, id);
+        if (isManualSyncEligible(id, sum)) {
+          const revBefore = usageRevision;
+          await updateHomeUsage(id, sum, h, planHomeRead(id, sum, h, true), canContinue, true);
+          if (usageRevision !== revBefore) {
+            dirtySinceSave++;
+            const nowMs = Date.now();
+            if (!savedOnce || dirtySinceSave >= HISTORY_SYNC_SAVE_BATCH || nowMs - lastSaveAt >= HISTORY_SYNC_SAVE_MS) {
+              saveUsageCache();
+              savedOnce = true;
+              dirtySinceSave = 0;
+              lastSaveAt = nowMs;
+            }
+          }
+        }
+        job.done++;
+        if (!canContinue()) break;
+      }
+    } finally {
+      stopHistorySync();
+      saveUsageCache();
+      historySync = null;
+      if (!runtime.destroyed && wasHero && job.panel === panelEl && job.panel.isConnected) renderHomePanel();
     }
   }
 
@@ -816,29 +1865,27 @@
   const replacedGreetings = new Map();
   let wasHero = false;
 
-  function syncGreeting(inHero) {
+  function syncGreeting(inHero, greeting = findHomeGreeting(findHomeRoot())) {
     const entering = inHero && !wasHero;
     if (inHero !== wasHero) homeVisitEpoch++;
     wasHero = inHero;
+    if (!inHero) stopHistorySync();
     if (entering) {
       homeVisitUsed = 0;
+      homeVisitScanned = 0;
       lastUsageFetchAt = 0;
       bookPick = Math.random();
-      if (runtime.cfg.homeLayout === 'studio') refreshUsageRollup(false);
+      if (runtime.cfg.homeLayout === 'studio') {
+        void refreshLocalConversationFiles(false);
+        refreshUsageRollup(false);
+      }
     }
 
-    const h1 = document.querySelector('[data-testid="home-greeting"] h1');
+    const h1 = inHero ? greeting?.querySelector('h1') : null;
+    restoreGreetings(runtime.cfg.homeLayout === 'studio' ? h1 : null);
     if (!h1) return;
 
     if (runtime.cfg.homeLayout !== 'studio') {
-      h1.removeAttribute('data-ag-no-i18n');
-      const orig = replacedGreetings.get(h1);
-      if (orig !== undefined) {
-        if (h1.textContent !== orig.host) {
-          h1.textContent = orig.host;
-        }
-        replacedGreetings.delete(h1);
-      }
       if (domTranslator && typeof domTranslator.translateNode === 'function') {
         domTranslator.translateNode(h1);
       }
@@ -847,42 +1894,48 @@
 
     const name = getDisplayName();
     const target = name ? `What's up next, ${name}?` : "What's up next?";
-    h1.setAttribute('data-ag-no-i18n', '');
     if (h1.textContent !== target) {
+      const originalIgnore = h1.getAttribute('data-ag-no-i18n');
+      h1.setAttribute('data-ag-no-i18n', '');
       if (domTranslator && typeof domTranslator.revertNode === 'function') {
         domTranslator.revertNode(h1);
       }
       const prev = replacedGreetings.get(h1);
       const hostText = prev && h1.textContent === prev.written ? prev.host : h1.textContent || '';
       h1.textContent = target;
-      replacedGreetings.set(h1, { host: hostText, written: target });
+      replacedGreetings.set(h1, { host: hostText, written: target, originalIgnore: prev ? prev.originalIgnore : originalIgnore });
     }
   }
 
-  function restoreGreetings() {
-    for (const [el, rec] of replacedGreetings.entries()) {
-      el.removeAttribute('data-ag-no-i18n');
-      if (el.isConnected && el.textContent === rec.written) {
-        el.textContent = rec.host;
-      }
+  function restoreGreetings(keep = null) {
+    for (const [el, rec] of replacedGreetings) {
+      if (el === keep) continue;
+      if (rec.originalIgnore == null) el.removeAttribute('data-ag-no-i18n');
+      else el.setAttribute('data-ag-no-i18n', rec.originalIgnore);
+      if (el.textContent === rec.written) el.textContent = rec.host;
+      replacedGreetings.delete(el);
     }
-    replacedGreetings.clear();
   }
 
   // ── Home Dashboard Card Renderer ───────────────────────────────────────
   let panelSeat = null;
   let panelEl = null;
   let heatTipEl = null;
+  let unsyncedCountCache = null;
+  let rollupAggCache = null;
   let modelColours = usageCore.createHomeModelColours();
 
   function ensurePanelSeat() {
-    const home = document.querySelector('.agy-home');
+    const home = findHomeRoot();
     if (!home || runtime.cfg.homeLayout !== 'studio') {
       unmountPanelSeat();
       return null;
     }
-    const greeting = home.querySelector('[data-testid="home-greeting"]');
-    if (!greeting || !greeting.parentElement) return null;
+    const greeting = findHomeGreeting(home);
+    if (!greeting?.parentElement) {
+      unmountPanelSeat();
+      return null;
+    }
 
     if (!panelSeat || !panelSeat.isConnected || panelSeat.parentElement !== greeting.parentElement) {
       unmountPanelSeat();
@@ -898,6 +1951,7 @@
   }
 
   function unmountPanelSeat() {
+    stopHistorySync();
     if (panelSeat && panelSeat.parentElement) panelSeat.parentElement.removeChild(panelSeat);
     panelSeat = null;
     panelEl = null;
@@ -927,20 +1981,75 @@
     if (heatTipEl) heatTipEl.removeAttribute('data-shown');
   }
 
+  function countUnsyncedUsage() {
+    const state = cachedStore?.getState();
+    const primary = state?.trajectorySummaries?.summaries;
+    const fallback = state?.cascadeTrajectorySummaries;
+    const revision = usageRevision;
+    const cloudCount = cloudOnlyCascadeIds.size;
+    const failedRev = manualFailedRevision;
+    const localRev = localFilesRevision;
+    const now = Date.now();
+    if (unsyncedCountCache && unsyncedCountCache.primary === primary && unsyncedCountCache.fallback === fallback &&
+        unsyncedCountCache.revision === revision &&
+        unsyncedCountCache.cloudCount === cloudCount &&
+        unsyncedCountCache.failedRev === failedRev &&
+        unsyncedCountCache.localRev === localRev &&
+        now < unsyncedCountCache.nextRetryAt) return unsyncedCountCache.count;
+    let count = 0;
+    for (const [id, raw] of Object.entries(allHomeSummaries(state))) {
+      if (isManualSyncEligible(id, unwrapHomeSummary(raw), now)) count++;
+    }
+    let nextRetryAt = Infinity;
+    for (const entry of manualFailedUsage.values()) {
+      if (entry.retryAt < nextRetryAt) nextRetryAt = entry.retryAt;
+    }
+    unsyncedCountCache = {
+      primary, fallback, revision, cloudCount, failedRev: manualFailedRevision, localRev, nextRetryAt, count,
+    };
+    return count;
+  }
+
+  function localDayKey(nowDate = new Date(Date.now())) {
+    return `${nowDate.getFullYear()}-${nowDate.getMonth()}-${nowDate.getDate()}`;
+  }
+
+  function getAggregatedRollup(lang, nowDate = new Date(Date.now()), dayKey = localDayKey(nowDate)) {
+    if (rollupAggCache &&
+        rollupAggCache.revision === usageRevision &&
+        rollupAggCache.range === activeRange &&
+        rollupAggCache.bookPick === bookPick &&
+        rollupAggCache.lang === lang &&
+        rollupAggCache.dayKey === dayKey) {
+      return rollupAggCache.data;
+    }
+    const data = usageCore.aggregateUsageRollup(Array.from(usageRecords.values()), activeRange, bookPick, lang, nowDate);
+    rollupAggCache = { revision: usageRevision, range: activeRange, bookPick, lang, dayKey, data };
+    return data;
+  }
+
   function renderHomePanel(force = false) {
     const panel = ensurePanelSeat();
     if (!panel) return;
     const lang = getLang();
     const ui = uiText(lang);
     const skeleton = !usageHasData && usageLoading;
-    const data = usageCore.aggregateUsageRollup(Array.from(usageRecords.values()), activeRange, bookPick, lang);
+    const nowDate = new Date(Date.now());
+    const dayKey = localDayKey(nowDate);
+    const data = getAggregatedRollup(lang, nowDate, dayKey);
+    const unsynced = historySync ? 0 : countUnsyncedUsage();
+    const progress = historySync?.total ? `${historySync.done}/${historySync.total}` : '';
     const renderKey = [
       lang,
+      dayKey,
       activeTab,
       activeRange,
       modelsExpanded ? '1' : '0',
       skeleton ? 'skel' : 'ready',
+      usageRevision,
       usageRecords.size,
+      unsynced,
+      historySync ? (historySync.stopped ? 'stopping' : progress || 'starting') : '',
       data.sessions,
       data.calls,
       data.tokens,
@@ -951,6 +2060,8 @@
     if (!force && renderKey === lastPanelRenderKey && panel.childElementCount > 0) return;
     lastPanelRenderKey = renderKey;
 
+    const syncWasFocused = document.activeElement?.classList?.contains('ag-cs-home-history-sync') &&
+      panel.contains(document.activeElement);
     panel.innerHTML = '';
 
     // Header: Tabs + Range Pills
@@ -993,8 +2104,26 @@
     }
 
     head.appendChild(tabs);
+    let syncButton;
+    if (unsynced || historySync) {
+      const btn = syncButton = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ag-cs-home-history-sync';
+      const label = historySync
+        ? (historySync.stopped ? ui.historySyncStopping || 'Pausing…' : ui.historySyncPause || 'Pause sync')
+        : ui.historySyncStart || 'Sync history';
+      const detail = historySync ? progress : String(unsynced);
+      btn.textContent = detail ? `${label} (${detail})` : label;
+      btn.title = historySync ? btn.textContent :
+        (ui.historySyncIncomplete || 'Usage history is incomplete ({count} conversations remaining).').replace('{count}', detail);
+      btn.setAttribute('aria-label', historySync ? btn.textContent : `${label}. ${btn.title}`);
+      btn.disabled = Boolean(historySync?.stopped);
+      btn.addEventListener('click', toggleHistorySync);
+      head.appendChild(btn);
+    }
     head.appendChild(ranges);
     panel.appendChild(head);
+    if (syncWasFocused) syncButton?.focus({ preventScroll: true });
 
     if (activeTab === 'overview') {
       // 3x2 KPI grid
@@ -1237,8 +2366,9 @@
     rippleMount = null;
   }
 
-  function syncRipple() {
-    const home = runtime.cfg.homeRipple !== false && runtime.cfg.homeLayout !== 'off' ? document.querySelector('.agy-home') : null;
+  function syncRipple(root) {
+    const home = runtime.cfg.homeRipple !== false && runtime.cfg.homeLayout !== 'off'
+      ? (root === undefined ? findHomeRoot() : root) : null;
     if (rippleMount && (rippleMount.root !== home || !rippleMount.canvas.isConnected)) {
       unmountRipple();
     }
@@ -1400,9 +2530,12 @@
   }
 
   return {
+    syncWindowUnreadConfig, teardownWindowUnreadBadge, pollUnreadStore,
+    onUsageCacheResult, teardownUsageCacheBridge, cancelHomeUsageWork, ensurePersistentUsageCacheLoaded, refreshLocalConversationFiles,
     cloudOnlyCascadeIds, MAX_HOME_FULL_STEPS, sameCascadeId, ensureHooks, findCascadeAgentStateProvider,
     unwatchAllAgentStateProviders, watchAgentStateProvider, resolveTrajectoryPayload,
-    normalizeCascadeId, resolveCascadeId, usageRecords, saveUsageCache, refreshUsageRollup,
+    findHomeRoot, findHomeGreeting, isHomeComposer, isHostViewHidden, pickPrimaryComposer,
+    normalizeCascadeId, resolveCascadeId, usageRecords, recordActiveUsage, refreshUsageRollup,
     syncGreeting, restoreGreetings, unmountPanelSeat, renderHomePanel, motionReduced,
     unmountRipple, syncRipple,
     get cachedSvc() { return cachedSvc; },

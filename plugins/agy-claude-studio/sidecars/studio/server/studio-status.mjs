@@ -189,6 +189,10 @@ async function applyConfigUpdate(data) {
   const applied = [];
   const rejected = [];
   for (const [k, v] of Object.entries(updates)) {
+    if (k === 'sidebarExtensionsSection' && v === true) {
+      rejected.push(k);
+      continue;
+    }
     if (updateConfigSetting(k, v)) {
       applied.push(k);
     } else {
@@ -218,8 +222,9 @@ async function applyConfigUpdate(data) {
 
 async function resetStudioConfig() {
   refreshConfigModulesIfChanged();
-  cdp.ensureMigratedPluginConfig();
+  // Reset only the settings document. Scripts, credentials and operation state share this directory.
   cdp.atomicWriteFileSync(cdp.CONFIG_FILE, JSON.stringify(cdp.DEFAULT_CONFIG, null, 2) + '\n');
+  clearUpdateCheckCache();
   const watcherLock = lifecycle.readWatcherLockInfo(cdp.PID_FILE, cdp.LOCK_FILE);
   if (!watcherLock || !watcherLock.alive) {
     try {

@@ -3,7 +3,7 @@
   else (globalThis.__agCsRuntimeParts ||= []).push(factory);
 })(function createThoughtTranslation(runtime) {
   const {
-    setTimeout, clearTimeout, setInterval, clearInterval, getLang, fetchGoogleTranslateText,
+    setTimeout, clearTimeout, setInterval, clearInterval, getLang,
     scheduleSync,
   } = runtime;
 
@@ -30,7 +30,11 @@
   const THOUGHT_AUTO_FAIL_COOLDOWN_MS = 15000;
   const thoughtAutoQueue = [];
   const thoughtStabilityMap = new WeakMap(); // parentEl -> { sig: string, changedAt: number }
-  const thoughtSourceCache = new WeakMap(); // mdRoot -> { raw: string, childCount: number, codeCount: number, preCount: number, text: string, hash: string }
+  // React can keep a body (or header) while recycling it for the assistant's reply.
+  const mountedThoughtBoxes = new Map(); // source root -> plugin-owned sibling
+  const mountedThoughtBars = new Set();
+  let thoughtSourceCache = new WeakMap();
+  let thoughtSourceObserver = null;
   const THOUGHT_BLOCK_TAGS = new Set(['P', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE']);
   const THOUGHT_AUTO_STABLE_MS = 1800;
   let thoughtUserCollapsed = new WeakSet();
@@ -49,7 +53,6 @@
   let thoughtTrSeq = 0;
   let thoughtTranslateGen = 0;
   const THOUGHT_TR_CANCELLED_CODE = 'AG_CS_THOUGHT_CANCELLED';
-  const activeThoughtAbortControllers = new Set();
 
   function createThoughtCancelledError(reason = 'teardown') {
     const err = new Error(reason);
@@ -126,44 +129,12 @@
     return null;
   }
 
-  function syncThoughtScrollClamp(parentEl, shouldUnclamp) {
-    if (!parentEl) return;
-    const scrollWrap = parentEl.querySelector(':scope > .overflow-y-auto');
-    if (scrollWrap) {
-      if (shouldUnclamp) {
-        if (scrollWrap.getAttribute('data-ag-cs-thought-scroll') !== 'full') {
-          scrollWrap.setAttribute('data-ag-cs-thought-scroll', 'full');
-        }
-      } else if (scrollWrap.hasAttribute('data-ag-cs-thought-scroll')) {
-        scrollWrap.removeAttribute('data-ag-cs-thought-scroll');
-      }
-    }
-  }
-
-  function syncToolGroupThoughtScrollClamps(triggers) {
-    const activeToolGroups = new Set();
-    const shouldEnable = isThoughtAutoExpandEnabled() || isThoughtTranslateEnabled();
-    if (shouldEnable && triggers) {
-      for (const triggerBtn of triggers) {
-        if (!triggerBtn || !triggerBtn.isConnected || runtime.isOwnPluginNode(triggerBtn)) continue;
-        if (triggerBtn.getAttribute('aria-expanded') !== 'true') continue;
-        if (isThinkingInProgress(triggerBtn)) continue;
-        const tgScroll = findAncestorToolGroupScroll(triggerBtn.parentElement);
-        if (tgScroll) activeToolGroups.add(tgScroll);
-      }
-    }
-    for (const tgScroll of activeToolGroups) {
-      if (tgScroll.getAttribute('data-ag-cs-thought-scroll') !== 'full') {
-        tgScroll.setAttribute('data-ag-cs-thought-scroll', 'full');
-      }
+  function syncThoughtScrollClamps(active) {
+    for (const el of active) {
+      if (el.getAttribute('data-ag-cs-thought-scroll') !== 'full') el.setAttribute('data-ag-cs-thought-scroll', 'full');
     }
     document.querySelectorAll('[data-ag-cs-thought-scroll="full"]').forEach((el) => {
-      const prev = el.previousElementSibling;
-      if (prev && prev.tagName === 'BUTTON' && prev.getAttribute('data-testid') === 'tool-group-collapsible') {
-        if (!activeToolGroups.has(el)) {
-          el.removeAttribute('data-ag-cs-thought-scroll');
-        }
-      }
+      if (!active.has(el)) el.removeAttribute('data-ag-cs-thought-scroll');
     });
   }
 
@@ -184,7 +155,6 @@
       if (!triggerBtn || !triggerBtn.isConnected || runtime.isOwnPluginNode(triggerBtn)) continue;
       const expanded = triggerBtn.getAttribute('aria-expanded') === 'true';
       const thinking = isThinkingInProgress(triggerBtn);
-      syncThoughtScrollClamp(triggerBtn.parentElement, expanded && !thinking);
       const st = thoughtExpandState.get(triggerBtn) || { attempts: 0, lastAt: 0, wasThinking: false };
       if (thinking) {
         st.wasThinking = true;
@@ -415,7 +385,7 @@
           {
             translatedText: String(entry?.translatedText || '').slice(0, 16000),
             provider: entry?.provider || 'google-gtx',
-            modelUsed: entry?.modelUsed || 'google-gtx',
+            modelUsed: entry?.modelUsed || entry?.provider || 'google-gtx',
           },
           ui
             ? {
@@ -472,11 +442,13 @@
     return now - prev.changedAt;
   }
 
-  function findThoughtMarkdownRoot(parentEl) {
-    if (!parentEl) return null;
-    const roots = parentEl.querySelectorAll('div[data-markdown-root]');
+  function findThoughtMarkdownRoot(triggerBtn, body = runtime.findCollapsibleBodyForTrigger(triggerBtn)) {
+    if (!body || triggerBtn?.getAttribute('data-testid') !== 'thinking-collapsible-trigger' ||
+        body.closest?.('[data-testid="planner-response-text"], .planner-response-text')) return null;
+    if (body.matches?.('div[data-markdown-root]')) return body;
+    const roots = body.querySelectorAll('div[data-markdown-root]');
     for (const r of roots) {
-      if (!r.closest('.' + THOUGHT_TR_BOX_CLS)) return r;
+      if (!r.closest('.' + THOUGHT_TR_BOX_CLS + ', [data-testid="planner-response-text"], .planner-response-text')) return r;
     }
     return null;
   }
@@ -546,26 +518,34 @@
       .trim();
   }
 
+  function invalidateThoughtSources(records) {
+    for (const { target } of records) {
+      for (let node = target; node; node = node.parentNode) {
+        const entry = thoughtSourceCache.get(node);
+        if (entry) entry.dirty = true;
+      }
+    }
+  }
+
   function getThoughtSourceSnapshot(mdRoot) {
     if (!mdRoot) return { text: '', hash: '' };
-    const raw = String(mdRoot.textContent || '');
-    const childCount = mdRoot.childElementCount ?? mdRoot.children?.length ?? 0;
-    const codeCount = typeof mdRoot.getElementsByTagName === 'function' ? mdRoot.getElementsByTagName('code').length : -1;
-    const preCount = typeof mdRoot.getElementsByTagName === 'function' ? mdRoot.getElementsByTagName('pre').length : -1;
-    const cached = thoughtSourceCache.get(mdRoot);
-    if (
-      cached &&
-      cached.raw === raw &&
-      cached.childCount === childCount &&
-      cached.codeCount === codeCount &&
-      cached.preCount === preCount
-    ) {
-      return { text: cached.text, hash: cached.hash };
+    // Tag order + aggregate text misses text moving across identical paragraph/code
+    // boundaries. Observe only source roots; unchanged snapshots need no DOM walk.
+    if (!thoughtSourceObserver && typeof MutationObserver === 'function' &&
+        typeof MutationObserver.prototype.takeRecords === 'function') {
+      thoughtSourceObserver = new MutationObserver(invalidateThoughtSources);
+    }
+    if (thoughtSourceObserver) {
+      // A response can arrive before the observer's microtask.
+      invalidateThoughtSources(thoughtSourceObserver.takeRecords());
+      const cached = thoughtSourceCache.get(mdRoot);
+      if (cached && !cached.dirty) return cached.snapshot;
+      if (!cached) thoughtSourceObserver.observe(mdRoot, { subtree: true, childList: true, characterData: true });
     }
     const text = extractThoughtSourceText(mdRoot);
-    const hash = text ? hashThoughtText(text) : '';
-    thoughtSourceCache.set(mdRoot, { raw, childCount, codeCount, preCount, text, hash });
-    return { text, hash };
+    const snapshot = { text, hash: text ? hashThoughtText(text) : '' };
+    if (thoughtSourceObserver) thoughtSourceCache.set(mdRoot, { snapshot, dirty: false });
+    return snapshot;
   }
 
   function formatThoughtProviderBadge(entry, lang = getLang()) {
@@ -574,6 +554,7 @@
     const isEn = lang === 'en';
     const isJa = lang === 'ja';
     const isTrad = lang === 'zh-TW' || lang === 'yue';
+    if (provider === 'openai-compatible') return model || 'OpenAI-compatible';
     const isGtx = provider === 'google-gtx' || model === 'google-gtx';
     if (isGtx) {
       return isEn ? 'Google' : isJa ? 'Google 翻訳' : isTrad ? 'Google 機翻' : 'Google 机翻';
@@ -614,129 +595,62 @@
     }
   }
 
-  async function fetchThoughtFallbackGoogle(text, targetLang, { gen = thoughtTranslateGen, signal = null } = {}) {
-    if (!isThoughtTranslateGenValid(gen) || signal?.aborted) {
-      throw createThoughtCancelledError('cancelled');
-    }
-    const gtxLang = targetLang === 'yue' ? 'zh-TW' : targetLang || 'zh-CN';
-    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const paragraphs = String(text || '').split(/\n{2,}/);
-    const chunks = [];
-    let cur = '';
-    for (const para of paragraphs) {
-      if (cur && cur.length + para.length + 2 > 3200) {
-        chunks.push(cur);
-        cur = para;
-      } else {
-        cur = cur ? `${cur}\n\n${para}` : para;
-      }
-    }
-    if (cur) chunks.push(cur);
-    const translatedChunks = [];
-    for (const chunk of chunks) {
-      if (!isThoughtTranslateGenValid(gen) || signal?.aborted) {
-        throw createThoughtCancelledError('cancelled');
-      }
-      const out = await fetchGoogleTranslateText(chunk, gtxLang, signal || undefined);
-      if (!isThoughtTranslateGenValid(gen) || signal?.aborted) {
-        throw createThoughtCancelledError('cancelled');
-      }
-      translatedChunks.push(out);
-    }
-    const elapsed = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
-    return {
-      ok: true,
-      translatedText: translatedChunks.join('\n\n'),
-      provider: 'google-gtx',
-      modelUsed: 'google-gtx',
-      cached: false,
-      latencyMs: elapsed,
-    };
-  }
-
   async function requestThoughtTranslation(text, targetLang, { force = false, gen = thoughtTranslateGen } = {}) {
     if (!isThoughtTranslateGenValid(gen)) {
       throw createThoughtCancelledError('disabled');
     }
     const bindingName = runtime.cfg.binding || '__agClaudeStudioSetting';
     const bindingFn = window[bindingName];
-    let fallbackReason = '';
-    if (typeof bindingFn === 'function') {
-      const requestId = `tr_${Date.now().toString(36)}_${++thoughtTrSeq}`;
+    // Only the watcher knows the configured provider. Even on timeout, never send
+    // a thought to a different service from the renderer.
+    if (typeof bindingFn !== 'function') throw new Error('binding_unavailable');
+    const requestId = `tr_${Date.now().toString(36)}_${++thoughtTrSeq}`;
+    const res = await new Promise((resolve, reject) => {
+      const entry = {
+        resolve,
+        reject,
+        timer: null,
+        ackTimer: null,
+      };
+      entry.ackTimer = setTimeout(() => {
+        if (entry.timer) clearTimeout(entry.timer);
+        pendingThoughtTranslates.delete(requestId);
+        reject(new Error('watcher_no_ack'));
+      }, 1200);
+      entry.timer = setTimeout(() => {
+        if (entry.ackTimer) clearTimeout(entry.ackTimer);
+        pendingThoughtTranslates.delete(requestId);
+        reject(new Error('timeout'));
+      }, THOUGHT_TR_TIMEOUT_MS);
+      pendingThoughtTranslates.set(requestId, entry);
       try {
-        const res = await new Promise((resolve, reject) => {
-          const entry = {
-            resolve,
-            reject,
-            timer: null,
-            ackTimer: null,
-          };
-          entry.ackTimer = setTimeout(() => {
-            if (entry.timer) clearTimeout(entry.timer);
-            pendingThoughtTranslates.delete(requestId);
-            reject(new Error('watcher_no_ack'));
-          }, 1200);
-          entry.timer = setTimeout(() => {
-            if (entry.ackTimer) clearTimeout(entry.ackTimer);
-            pendingThoughtTranslates.delete(requestId);
-            reject(new Error('timeout'));
-          }, THOUGHT_TR_TIMEOUT_MS);
-          pendingThoughtTranslates.set(requestId, entry);
-          try {
-            bindingFn(
-              JSON.stringify({
-                action: 'translateText',
-                requestId,
-                text,
-                targetLang,
-                scene: 'thought',
-                force: Boolean(force),
-              })
-            );
-          } catch (err) {
-            if (entry.ackTimer) clearTimeout(entry.ackTimer);
-            if (entry.timer) clearTimeout(entry.timer);
-            pendingThoughtTranslates.delete(requestId);
-            reject(err);
-          }
-        });
-        if (!isThoughtTranslateGenValid(gen)) {
-          throw createThoughtCancelledError('stale_gen');
-        }
-        if (res?.cancelled === true || res?.error === 'thought_translate_disabled') {
-          throw createThoughtCancelledError(res?.error || 'cancelled');
-        }
-        if (res && res.ok && typeof res.translatedText === 'string' && res.translatedText.trim()) {
-          return res;
-        }
-        fallbackReason = String(res?.error || res?.fallbackReason || 'backend_failed');
+        bindingFn(
+          JSON.stringify({
+            action: 'translateText',
+            requestId,
+            text,
+            targetLang,
+            scene: 'thought',
+            force: Boolean(force),
+          })
+        );
       } catch (err) {
-        if (isThoughtCancelledError(err) || !isThoughtTranslateGenValid(gen)) {
-          throw isThoughtCancelledError(err) ? err : createThoughtCancelledError('cancelled');
-        }
-        fallbackReason = String(err?.message || 'binding_timeout');
+        if (entry.ackTimer) clearTimeout(entry.ackTimer);
+        if (entry.timer) clearTimeout(entry.timer);
+        pendingThoughtTranslates.delete(requestId);
+        reject(err);
       }
-    } else {
-      fallbackReason = 'binding_unavailable';
-    }
+    });
     if (!isThoughtTranslateGenValid(gen)) {
-      throw createThoughtCancelledError('disabled');
+      throw createThoughtCancelledError('stale_gen');
     }
-    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-    if (ctrl) activeThoughtAbortControllers.add(ctrl);
-    try {
-      const gtxRes = await fetchThoughtFallbackGoogle(text, targetLang, {
-        gen,
-        signal: ctrl ? ctrl.signal : null,
-      });
-      if (!isThoughtTranslateGenValid(gen)) {
-        throw createThoughtCancelledError('stale_gen');
-      }
-      gtxRes.fallbackReason = fallbackReason;
-      return gtxRes;
-    } finally {
-      if (ctrl) activeThoughtAbortControllers.delete(ctrl);
+    if (res?.cancelled === true || res?.error === 'thought_translate_disabled') {
+      throw createThoughtCancelledError(res?.error || 'cancelled');
     }
+    if (res && res.ok && typeof res.translatedText === 'string' && res.translatedText.trim()) {
+      return res;
+    }
+    throw new Error('translation_failed');
   }
 
   function setThoughtBtnVisual(btn, state, tipText) {
@@ -776,17 +690,17 @@
     }, 1800);
   }
 
-  function waitForThoughtMarkdownRoot(parentEl, maxMs = 500) {
+  function waitForThoughtMarkdownRoot(triggerBtn, maxMs = 500) {
     return new Promise((resolve) => {
-      const existing = findThoughtMarkdownRoot(parentEl);
+      const existing = findThoughtMarkdownRoot(triggerBtn);
       if (existing) {
         resolve(existing);
         return;
       }
       const start = Date.now();
       const iv = setInterval(() => {
-        const found = findThoughtMarkdownRoot(parentEl);
-        if (found || Date.now() - start >= maxMs || runtime.destroyed || !parentEl.isConnected) {
+        const found = findThoughtMarkdownRoot(triggerBtn);
+        if (found || Date.now() - start >= maxMs || runtime.destroyed || !triggerBtn.isConnected) {
           clearInterval(iv);
           resolve(found || null);
         }
@@ -838,7 +752,7 @@
 
     const badge = document.createElement('span');
     badge.className = 'ag-cs-thought-tr-badge';
-    if (entry?.provider === 'ai-studio') badge.classList.add('is-ai');
+    if (entry?.provider === 'ai-studio' || entry?.provider === 'openai-compatible') badge.classList.add('is-ai');
     badge.textContent = formatThoughtProviderBadge(entry, lang);
     badge.title = badge.textContent;
 
@@ -880,12 +794,28 @@
     meta.hidden = false;
   }
 
+  function releaseThoughtBox(root) {
+    mountedThoughtBoxes.get(root)?.remove();
+    mountedThoughtBoxes.delete(root);
+    root.classList.remove(THOUGHT_TR_ORIG_HIDDEN_CLS);
+  }
+
+  function getMountedThoughtBox(root) {
+    const box = mountedThoughtBoxes.get(root);
+    if (box && box.parentElement !== root.parentElement) {
+      releaseThoughtBox(root);
+      return null;
+    }
+    return box;
+  }
+
   function mountOrUpdateThoughtBox(parentEl, mdRoot, btn, cacheKey, entry, uiState) {
     if (!mdRoot || !mdRoot.parentElement || runtime.destroyed || !isThoughtTranslateEnabled()) return null;
-    let box = mdRoot.parentElement.querySelector(':scope > .' + THOUGHT_TR_BOX_CLS);
+    let box = getMountedThoughtBox(mdRoot);
     if (!box) {
       box = document.createElement('div');
       box.className = THOUGHT_TR_BOX_CLS;
+      mountedThoughtBoxes.set(mdRoot, box);
       box.setAttribute('data-ag-cs-i18n-ignore', '1');
       box.setAttribute('data-ag-no-i18n', '1');
       if (mdRoot.nextSibling) {
@@ -960,12 +890,12 @@
       return;
     }
 
-    let mdRoot = findThoughtMarkdownRoot(parentEl);
+    let mdRoot = findThoughtMarkdownRoot(triggerBtn);
     const expanded = triggerBtn.getAttribute('aria-expanded') === 'true';
 
     // If already translated and visible, clicking the top-right button toggles hide/show (unless force=true)
     if (!force && expanded && mdRoot) {
-      const existingBox = mdRoot.parentElement?.querySelector(':scope > .' + THOUGHT_TR_BOX_CLS);
+      const existingBox = getMountedThoughtBox(mdRoot);
       if (existingBox) {
         const cKey = existingBox.getAttribute('data-ag-cs-cache-key') || '';
         const st = thoughtTranslateUiState.get(cKey) || { translated: true, visible: true, bilingual: false };
@@ -988,8 +918,8 @@
     }
 
     if (!expanded || !mdRoot) {
-      clickThoughtTriggerProgrammatically(triggerBtn);
-      mdRoot = await waitForThoughtMarkdownRoot(parentEl, 500);
+      if (!expanded) clickThoughtTriggerProgrammatically(triggerBtn);
+      mdRoot = await waitForThoughtMarkdownRoot(triggerBtn, 500);
       if (!isThoughtTranslateGenValid(myGen)) return;
       if (!mdRoot || !parentEl.isConnected) {
         flashThoughtBtnTip(btn, s.emptyTip, 'idle');
@@ -1044,7 +974,7 @@
       const entry = {
         translatedText,
         provider: res.provider || 'google-gtx',
-        modelUsed: res.modelUsed || (res.provider === 'ai-studio' ? 'ai-studio' : 'google-gtx'),
+        modelUsed: res.modelUsed || res.provider || 'google-gtx',
         cached: Boolean(res.cached),
         latencyMs: Number(res.latencyMs || 0),
         fallbackReason: res.fallbackReason || '',
@@ -1066,22 +996,26 @@
         scheduleSync();
         return;
       }
-      const liveMdRoot = findThoughtMarkdownRoot(parentEl);
+      const liveMdRoot = findThoughtMarkdownRoot(triggerBtn);
       if (!liveMdRoot) {
         if (btn.isConnected) setThoughtBtnVisual(btn, 'idle');
         return;
       }
       const { text: liveSourceText, hash: liveSourceHash } = getThoughtSourceSnapshot(liveMdRoot);
-      const liveCacheKey = liveSourceText ? `${lang}::${liveSourceHash}` : cacheKey;
-      if (liveSourceText && liveCacheKey !== cacheKey && !force && isOwner && _retryDepth < 1) {
-        if (!isThoughtTranslateGenValid(myGen)) return;
-        // Streaming appended more paragraphs while translation was in flight; translate full text once more.
-        setThoughtBtnVisual(btn, 'idle');
-        await executeThoughtTranslate(parentEl, btn, { force: true, _retryDepth: _retryDepth + 1 });
+      if (lang !== getLang() || !liveSourceText || liveSourceHash !== sourceHash) {
+        // Keep the result under its requested key, never paint it against a new source.
+        const canRetry = liveSourceText && lang === getLang() && !force && isOwner && _retryDepth < 1
+          && triggerBtn.getAttribute('aria-expanded') === 'true'
+          && !inFlightThoughtRequests.has(`${lang}::${liveSourceHash}`);
+        if (canRetry) {
+          setThoughtBtnVisual(btn, 'idle');
+          await executeThoughtTranslate(parentEl, btn, { force: true, _retryDepth: _retryDepth + 1 });
+        } else {
+          scheduleSync();
+        }
         return;
       }
-      if (!isThoughtTranslateGenValid(myGen)) return;
-      mountOrUpdateThoughtBox(parentEl, liveMdRoot, btn, liveCacheKey, entry, effectiveUi);
+      mountOrUpdateThoughtBox(parentEl, liveMdRoot, btn, cacheKey, entry, effectiveUi);
     } catch (err) {
       if (isThoughtCancelledError(err) || !isThoughtTranslateGenValid(myGen)) return;
       if (btn.isConnected) {
@@ -1153,7 +1087,7 @@
         }
         continue;
       }
-      const mdRoot = findThoughtMarkdownRoot(item.parentEl);
+      const mdRoot = findThoughtMarkdownRoot(trig);
       if (!mdRoot) {
         scheduleThoughtStabilityTimer(260);
         continue;
@@ -1161,7 +1095,7 @@
       const { text: liveSrc, hash: liveHash } = getThoughtSourceSnapshot(mdRoot);
       if (!liveSrc) continue;
       const liveKey = `${getLang()}::${liveHash}`;
-      const existingBox = mdRoot.parentElement?.querySelector(':scope > .' + THOUGHT_TR_BOX_CLS);
+      const existingBox = getMountedThoughtBox(mdRoot);
       if (existingBox && existingBox.getAttribute('data-ag-cs-cache-key') === liveKey) continue;
       const stableFor = trackThoughtStability(item.parentEl, trig, liveKey);
       if (stableFor < THOUGHT_AUTO_STABLE_MS) {
@@ -1215,7 +1149,6 @@
       thoughtTranslateMounted ||
       pendingThoughtTranslates.size > 0 ||
       inFlightThoughtRequests.size > 0 ||
-      activeThoughtAbortControllers.size > 0 ||
       thoughtAutoActive ||
       thoughtAutoQueue.length > 0
     );
@@ -1231,7 +1164,8 @@
     thoughtTranslateMounted = true;
     const triggers = document.querySelectorAll(THOUGHT_TR_TRIGGER_SEL);
     syncThoughtAutoExpand(triggers);
-    syncToolGroupThoughtScrollClamps(triggers);
+    const activeScrollClamps = new Set();
+    const liveRoots = new Set(), liveBars = new Set();
     hydrateThoughtTranslateCache();
     const lang = getLang();
     const autoEnabled = isThoughtTranslateEnabled() && runtime.cfg.thoughtAutoTranslate === true;
@@ -1248,7 +1182,12 @@
       let { bar, meta, btn } = getThoughtBarElements(parentEl);
       const thinking = isThinkingInProgress(triggerBtn);
       const expanded = triggerBtn.getAttribute('aria-expanded') === 'true';
-      syncThoughtScrollClamp(parentEl, expanded && !thinking);
+      const body = runtime.findCollapsibleBodyForTrigger(triggerBtn);
+      if (expanded && !thinking) {
+        if (body?.classList.contains('overflow-y-auto')) activeScrollClamps.add(body);
+        const group = findAncestorToolGroupScroll(parentEl);
+        if (group) activeScrollClamps.add(group);
+      }
       if (!bar || !btn) {
         if (btn && !bar) btn.remove();
         bar = document.createElement('div');
@@ -1270,14 +1209,17 @@
         });
         bar.append(meta, btn);
         parentEl.appendChild(bar);
+        mountedThoughtBars.add(bar);
         setThoughtBtnVisual(btn, 'idle');
       }
+      liveBars.add(bar);
       btn.classList.toggle('is-thinking', thinking);
 
       // Auto-restore cached translation or enqueue auto-translate when expanded & finished
-      const mdRoot = findThoughtMarkdownRoot(parentEl);
+      const mdRoot = findThoughtMarkdownRoot(triggerBtn, body);
+      if (mdRoot && !thinking) liveRoots.add(mdRoot);
       if (mdRoot && !btn._agCsTipTimer) {
-        const existingBox = mdRoot.parentElement?.querySelector(':scope > .' + THOUGHT_TR_BOX_CLS);
+        const existingBox = getMountedThoughtBox(mdRoot);
         const snapshot = !thinking ? getThoughtSourceSnapshot(mdRoot) : null;
         const src = snapshot ? snapshot.text : '';
         const cacheKey = src ? `${lang}::${snapshot.hash}` : '';
@@ -1291,17 +1233,16 @@
           setThoughtBtnVisual(btn, existingBox && !existingBox.classList.contains('is-hidden') ? 'active' : 'idle');
         }
         const staleBox = Boolean(
-          existingBox && cacheKey && existingBox.getAttribute('data-ag-cs-cache-key') !== cacheKey
+          existingBox && existingBox.getAttribute('data-ag-cs-cache-key') !== cacheKey
         );
 
         if (staleBox) {
           // New streaming paragraphs arrived after earlier translation: reveal full original & invalidate stale box.
           const wasVisible = !existingBox.classList.contains('is-hidden');
-          existingBox.remove();
-          mdRoot.classList.remove(THOUGHT_TR_ORIG_HIDDEN_CLS);
+          releaseThoughtBox(mdRoot);
           clearThoughtHeaderMeta(parentEl);
           setThoughtBtnVisual(btn, 'idle');
-          if (autoEnabled && wasVisible && triggerBtn.getAttribute('aria-expanded') === 'true') {
+          if (cacheKey && autoEnabled && wasVisible && triggerBtn.getAttribute('aria-expanded') === 'true') {
             const stableFor = trackThoughtStability(parentEl, triggerBtn, cacheKey);
             if (stableFor >= THOUGHT_AUTO_STABLE_MS) {
               scheduleThoughtAutoTranslate(parentEl, btn, cacheKey);
@@ -1347,12 +1288,26 @@
         setThoughtBtnVisual(btn, 'idle');
       }
     }
+    for (const root of mountedThoughtBoxes.keys()) if (!liveRoots.has(root)) releaseThoughtBox(root);
+    for (const bar of mountedThoughtBars) {
+      if (!liveBars.has(bar)) {
+        bar.remove();
+        mountedThoughtBars.delete(bar);
+      }
+    }
+    syncThoughtScrollClamps(activeScrollClamps);
     if (minStabilityWaitMs > 0) {
       scheduleThoughtStabilityTimer(minStabilityWaitMs);
     }
   }
 
   function teardownThoughtTranslate() {
+    thoughtSourceObserver?.disconnect();
+    thoughtSourceObserver = null;
+    thoughtSourceCache = new WeakMap();
+    for (const root of mountedThoughtBoxes.keys()) releaseThoughtBox(root);
+    for (const bar of mountedThoughtBars) bar.remove();
+    mountedThoughtBars.clear();
     thoughtTranslateMounted = false;
     thoughtTranslateGen += 1;
     if (thoughtPersistTimer) {
@@ -1372,12 +1327,6 @@
     thoughtAutoQueued.clear();
     thoughtAutoAttempts.clear();
     inFlightThoughtRequests.clear();
-    for (const ctrl of activeThoughtAbortControllers) {
-      try {
-        ctrl.abort();
-      } catch {}
-    }
-    activeThoughtAbortControllers.clear();
     for (const pending of pendingThoughtTranslates.values()) {
       if (pending.ackTimer) clearTimeout(pending.ackTimer);
       if (pending.timer) clearTimeout(pending.timer);

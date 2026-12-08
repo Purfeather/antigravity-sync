@@ -547,8 +547,8 @@ html[data-ag-cs-style] {
   --ag-cs-data-7: #ad4040;
   --ag-cs-data-8: #326b67;
   --ag-cs-data-9: #65616c;
-  --ag-cs-quota-inner: #0d9488;
-  --ag-cs-quota-outer: #257de0;
+  --ag-cs-quota-inner: #4d7063;
+  --ag-cs-quota-outer: #82654e;
   --ag-cs-quota-warn: #b45309;
   --ag-cs-quota-danger: #dc2626;
   --ag-cs-col-max: max(30vw, var(--max-conversation-width, 48rem));
@@ -566,10 +566,20 @@ html[data-ag-cs-style][data-ag-cs-palette="claude-dark"] {
   --ag-cs-data-7: #ef8585;
   --ag-cs-data-8: #83c8be;
   --ag-cs-data-9: #b8b3bf;
-  --ag-cs-quota-inner: #2dd4bf;
-  --ag-cs-quota-outer: #60a5fa;
+  --ag-cs-quota-inner: #91b2a4;
+  --ag-cs-quota-outer: #c0a389;
   --ag-cs-quota-warn: #fbb315;
   --ag-cs-quota-danger: #f87171;
+}
+html[data-ag-cs-style][data-ag-cs-quota-ring-style="apple"] {
+  --ag-cs-quota-inner: #0d9488;
+  --ag-cs-quota-outer: #257de0;
+}
+html[data-ag-cs-style][data-ag-cs-palette="host"][data-ag-cs-host-theme="dark"][data-ag-cs-quota-ring-style="apple"],
+html[data-ag-cs-style][data-ag-cs-palette="obsidian-dark"][data-ag-cs-quota-ring-style="apple"],
+html[data-ag-cs-style][data-ag-cs-palette="claude-dark"][data-ag-cs-quota-ring-style="apple"] {
+  --ag-cs-quota-inner: #2dd4bf;
+  --ag-cs-quota-outer: #60a5fa;
 }
 
 /* 1f. Forced-dark neutralization of host .theme-light Prism syntax & code block styles */

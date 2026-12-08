@@ -28,9 +28,9 @@
     Number(usageCore?.QUOTA_MANUAL_REFRESH_COOLDOWN_MS) || 180000;
   let cachedQuotaData = null;
   let quotaFetchPromise = null;
-  let quotaRequestGen = 0;
   let lastManualQuotaRefreshAt = 0;
-  let manualQuotaSnapshot = null; // { raw, fetchedAt, userConfigsAtFetch }
+  let manualQuotaSnapshot = null; // last verified native result, retained briefly across RTK eviction
+  let cancelNativeQuotaRequest = null;
   let quotaCacheSource = 'none'; // 'modelQuotaApi' | 'userStatus' | 'manual' | 'none'
   let quotaCacheUpdatedAt = 0;
   let quotaPassiveSig = null;
@@ -265,7 +265,7 @@
     quotaFeedbackTimer = setTimeout(() => {
       quotaFeedbackTimer = null;
       quotaFeedback = null;
-      if (!runtime.destroyed && openPopover && openPopover.isConnected && activeHudTab === 'quotas') {
+      if (!runtime.destroyed && openPopover?.isConnected) {
         const card = openPopoverAnchor?.closest?.('.surface-composer-card');
         const latest = openPopover._agCsRenderedData || resolveCardConvoData(card, null);
         runtime.renderContextPopoverContent(openPopover, latest, openPopoverCascadeId);
@@ -324,50 +324,30 @@
         ? usageCore.extractHostQuotaCache(st)
         : { raw: null, source: 'none', updatedAt: 0, readFailed: false, cacheKey: '' };
 
-    const manualGroups = manualQuotaSnapshot?.raw?.response?.groups || manualQuotaSnapshot?.raw?.groups || [];
-    const hasManualGroups = Array.isArray(manualGroups) && manualGroups.length > 0;
-    const manualExpired =
-      Boolean(manualQuotaSnapshot) &&
-      Math.max(0, Date.now() - Number(manualQuotaSnapshot.fetchedAt || 0)) >= QUOTA_MANUAL_REFRESH_COOLDOWN_MS;
-    const hostUserStatusUpdated = Boolean(
-      manualQuotaSnapshot &&
-        hostCache.source === 'userStatus' &&
-        modelConfigsRef &&
-        modelConfigsRef !== manualQuotaSnapshot.userConfigsAtFetch
-    );
-    const hostHasNewerApi =
-      hostCache.source === 'modelQuotaApi' &&
-      !hostCache.readFailed &&
-      (!manualQuotaSnapshot || hostCache.updatedAt >= manualQuotaSnapshot.fetchedAt || manualExpired);
+    const principal = userStatusObj?.userId || userStatusObj?.email || '';
+    if (manualQuotaSnapshot && (manualQuotaSnapshot.store !== store ||
+        manualQuotaSnapshot.principal !== principal || Date.now() >= manualQuotaSnapshot.expiresAt)) {
+      manualQuotaSnapshot = null;
+    }
 
-    let chosenRaw = null;
-    let chosenSource = 'none';
-    let chosenUpdatedAt = 0;
-
-    if (hostHasNewerApi) {
-      chosenRaw = hostCache.raw;
-      chosenSource = 'modelQuotaApi';
-      chosenUpdatedAt = hostCache.updatedAt || 0;
-    } else if (hostCache.source === 'userStatus' && hostUserStatusUpdated) {
-      chosenRaw = null;
-      chosenSource = 'userStatus';
-      chosenUpdatedAt = 0;
-    } else if (hasManualGroups) {
-      chosenRaw = manualQuotaSnapshot.raw;
-      chosenSource = 'manual';
-      chosenUpdatedAt = manualQuotaSnapshot.fetchedAt || 0;
-    } else if (hostCache.source === 'modelQuotaApi') {
-      chosenRaw = hostCache.raw;
-      chosenSource = 'modelQuotaApi';
-      chosenUpdatedAt = hostCache.updatedAt || 0;
-    } else if (hostCache.source === 'userStatus') {
-      chosenRaw = null;
-      chosenSource = 'userStatus';
-      chosenUpdatedAt = 0;
-    } else if (manualQuotaSnapshot) {
-      chosenRaw = manualQuotaSnapshot.raw;
-      chosenSource = 'manual';
-      chosenUpdatedAt = manualQuotaSnapshot.fetchedAt || 0;
+    // Redux replaces clientModelConfigs after ordinary turns. Its identity is
+    // useful for re-rendering credits/models, not for dating quota windows.
+    let chosenRaw = hostCache.raw;
+    let chosenSource = hostCache.source;
+    let chosenUpdatedAt = hostCache.updatedAt;
+    if (manualQuotaSnapshot) {
+      const snapshot = manualQuotaSnapshot;
+      const currentApi = hostCache.source === 'modelQuotaApi' &&
+        hostCache.updatedAt >= snapshot.fetchedAt && coversSnapshot(hostCache, snapshot) &&
+        (hostCache.raw === snapshot.raw || st?.modelQuotaApi?.queries?.[hostCache.cacheKey]?.status === 'fulfilled');
+      if (!currentApi) {
+        chosenRaw = snapshot.raw;
+        chosenSource = 'manual';
+        chosenUpdatedAt = snapshot.fetchedAt;
+      } else if (hostCache.raw !== snapshot.raw || hostCache.updatedAt !== snapshot.fetchedAt) {
+        // Don't resurrect the older reading if the newer RTK entry is evicted.
+        manualQuotaSnapshot = makeQuotaSnapshot(hostCache, store, userStatusObj);
+      }
     }
 
     if (
@@ -418,120 +398,170 @@
     return { data: cachedQuotaData, changed };
   }
 
-  // Explicit user-triggered single quota refresh, strictly guarded by a 180s cooldown.
-  async function refreshQuotaManually() {
+  function makeQuotaSnapshot(hit, store, userStatus) {
+    let expiresAt = hit.updatedAt + QUOTA_MANUAL_REFRESH_COOLDOWN_MS;
+    for (const group of hit.raw.response?.groups || hit.raw.groups) {
+      for (const bucket of group.buckets) {
+        const resetAt = !bucket.disabled && usageCore.tsSec(bucket.resetTime) * 1000;
+        if (resetAt > hit.updatedAt) expiresAt = Math.min(expiresAt, resetAt);
+      }
+    }
+    return {
+      raw: hit.raw, dualPools: hit.dualPools, fetchedAt: hit.updatedAt, expiresAt,
+      store, principal: userStatus?.userId || userStatus?.email || '',
+    };
+  }
+
+  function coversSnapshot(hit, snapshot) {
+    return snapshot.dualPools.every(pool => hit.dualPools.includes(pool));
+  }
+
+  // A nested subagent composer can live inside the primary card. Descendant
+  // queries alone would click its indicator or fill its editor by mistake.
+  function ownedComposerChild(card, selector) {
+    const first = card?.querySelector?.(selector);
+    if (!first || !card.matches?.('.surface-composer-card')) return first || null;
+    const box = card.closest('[data-testid="agent-input-box"]');
+    const belongs = el => el.closest('.surface-composer-card') === card && el.closest('[data-testid="agent-input-box"]') === box;
+    return belongs(first) ? first : Array.from(card.querySelectorAll(selector)).find(belongs) || null;
+  }
+
+  function nativeRingTrigger(indicator) {
+    return indicator.matches?.('button, [role="button"]') ? indicator :
+      indicator.querySelector('button, [role="button"]') || indicator;
+  }
+
+  function nativeTriggerExpanded(trigger, ring = trigger) {
+    for (const el of trigger === ring ? [trigger] : [trigger, ring]) {
+      const expanded = el.getAttribute('aria-expanded');
+      if (expanded === 'true' || expanded === 'false') return expanded === 'true';
+      const state = el.getAttribute('data-state');
+      if (state === 'open' || state === 'closed') return state === 'open';
+      if (el.popoverTargetElement) return el.popoverTargetElement.matches(':popover-open');
+    }
+    return null;
+  }
+
+  function nativePanelOpen(trigger, ring) {
+    const expanded = nativeTriggerExpanded(trigger, ring);
+    if (expanded !== null) return expanded;
+    const id = trigger.getAttribute('aria-controls') || ring.getAttribute('aria-controls');
+    if (id && !/\s/.test(id)) {
+      const panel = document.getElementById(id);
+      return Boolean(panel && !panel.hidden && !panel.closest('[hidden], [aria-hidden="true"], [data-state="closed"]') &&
+        (!panel.checkVisibility || panel.checkVisibility({ visibilityProperty: true })));
+    }
+    return null; // Unknown host markup: never guess which direction a click would toggle.
+  }
+
+  function cancelNativeQuotaRefresh() {
+    cancelNativeQuotaRequest?.();
+    runtime.clearQuietNativePanel?.();
+  }
+
+  // Only this explicit gesture opens the host panel. RTK owns both the request
+  // and its cache; Studio observes a new fulfillment without dispatching an RPC.
+  async function refreshQuotaManually(card, data, cascadeId) {
     syncPassiveQuotaCache();
     if (quotaFetchPromise) return quotaFetchPromise;
-    const now = Date.now();
-    const cd = getQuotaManualCooldown(now);
-    if (cd.inCooldown) {
-      return {
-        ok: false,
-        status: 'cooldown',
-        remainingMs: cd.remainingMs,
-        remainingSec: cd.remainingSec,
-        data: cachedQuotaData,
-      };
-    }
-    const h = ensureHooks(true);
-    if (!h || typeof h.svc?.retrieveUserQuotaSummary !== 'function') {
-      return {
-        ok: false,
-        status: 'unavailable',
-        remainingMs: 0,
-        remainingSec: 0,
-        data: cachedQuotaData,
-      };
-    }
-    const reqGen = ++quotaRequestGen;
-    lastManualQuotaRefreshAt = now;
-    const runPromise = Promise.resolve()
-      .then(() => h.svc.retrieveUserQuotaSummary({}))
-      .then(
-        (raw) => {
-          if (runtime.destroyed || reqGen !== quotaRequestGen) {
-            return {
-              ok: false,
-              status: 'aborted',
-              remainingMs: 0,
-              remainingSec: 0,
-              data: cachedQuotaData,
-            };
-          }
-          const doneAt = Date.now();
-          lastManualQuotaRefreshAt = doneAt;
-          const readFailed = Boolean(raw?.readFailed || raw?.response?.readFailed);
-          const hNow = ensureHooks(true);
-          let stNow = null;
-          try {
-            stNow = (hNow?.store || findHostReduxStore())?.getState?.() || null;
-          } catch {
-            stNow = null;
-          }
-          const normalized =
-            !readFailed && raw && typeof usageCore?.normalizeQuotaData === 'function'
-              ? usageCore.normalizeQuotaData(raw, null, stNow?.credits || null, getLang())
-              : null;
-          const hasValidPools = Boolean(
-            !readFailed &&
-              normalized &&
-              Array.isArray(normalized.groups) &&
-              normalized.groups.length > 0
-          );
-          if (!hasValidPools) {
-            return {
-              ok: false,
-              status: readFailed ? 'error' : 'empty',
-              remainingMs: QUOTA_MANUAL_REFRESH_COOLDOWN_MS,
-              remainingSec: Math.ceil(QUOTA_MANUAL_REFRESH_COOLDOWN_MS / 1000),
-              data: cachedQuotaData,
-            };
-          }
-          const userStatusNow =
-            typeof usageCore?.unwrapUserStatus === 'function'
-              ? usageCore.unwrapUserStatus(stNow)
-              : stNow?.userStatus?.userStatus || stNow?.userStatus || null;
-          manualQuotaSnapshot = {
-            raw,
-            fetchedAt: doneAt,
-            userConfigsAtFetch: userStatusNow?.cascadeModelConfigData?.clientModelConfigs || null,
-          };
-          syncPassiveQuotaCache(true);
-          return {
-            ok: true,
-            status: 'refreshed',
-            remainingMs: QUOTA_MANUAL_REFRESH_COOLDOWN_MS,
-            remainingSec: Math.ceil(QUOTA_MANUAL_REFRESH_COOLDOWN_MS / 1000),
-            data: cachedQuotaData,
-          };
-        },
-        () => {
-          if (runtime.destroyed || reqGen !== quotaRequestGen) {
-            return {
-              ok: false,
-              status: 'aborted',
-              remainingMs: 0,
-              remainingSec: 0,
-              data: cachedQuotaData,
-            };
-          }
-          lastManualQuotaRefreshAt = Date.now();
-          return {
-            ok: false,
-            status: 'error',
-            remainingMs: QUOTA_MANUAL_REFRESH_COOLDOWN_MS,
-            remainingSec: Math.ceil(QUOTA_MANUAL_REFRESH_COOLDOWN_MS / 1000),
-            data: cachedQuotaData,
-          };
+    const result = status => ({ status, ok: status === 'refreshed', data: cachedQuotaData, ...getQuotaManualCooldown() });
+    const startedAt = Date.now();
+    if (getQuotaManualCooldown(startedAt).inCooldown) return result('cooldown');
+
+    const indicator = ownedComposerChild(card, '[data-testid="context-usage-indicator"]');
+    if (!indicator) return result(!cascadeId || !(data?.turns > 0) ? 'after-turn' : 'enable-indicator');
+    const trigger = nativeRingTrigger(indicator);
+    const wasOpen = nativePanelOpen(trigger, indicator);
+    if (wasOpen) return result('panel-open');
+    if (wasOpen === null || typeof trigger.click !== 'function' || trigger.disabled ||
+        trigger.getAttribute('aria-disabled') === 'true') return result('unavailable');
+
+    const store = ensureHooks(true)?.store || findHostReduxStore();
+    if (typeof store?.subscribe !== 'function' || typeof store.getState !== 'function') return result('unavailable');
+    let before;
+    try { before = store.getState()?.modelQuotaApi?.queries; }
+    catch { return result('unavailable'); }
+
+    let resolve;
+    const promise = new Promise(r => { resolve = r; });
+    quotaFetchPromise = promise;
+    let unsubscribe, deadline, closeTimer, endQuiet;
+    let ownsPanel = false, done = false;
+    const release = (closing = false) => {
+      ownsPanel = false;
+      endQuiet?.(closing);
+      endQuiet = null;
+    };
+    // Yield before the host handles a real pointer or keyboard activation. Never
+    // intercept the event or close a panel that the person has taken over.
+    const onTakeover = ev => {
+      if (!ev.isTrusted || (ev.type === 'keydown' && !['Enter', ' ', 'Escape'].includes(ev.key))) return;
+      release();
+      runtime.clearQuietNativePanel?.(); // may still be masking a native exit animation
+      runtime.scheduleSync?.();
+    };
+    const gestureEvents = ['pointerdown', 'click', 'keydown'];
+    const closeOwned = () => {
+      if (!ownsPanel) return;
+      // The host can replace a composer or reuse its DOM for a different chat.
+      // Never toggle a detached/reassigned control or reopen a closed panel.
+      try {
+        if (trigger.isConnected && (!card.contains || card.contains(trigger)) &&
+            (!runtime.isCardStillInCascade || !cascadeId || runtime.isCardStillInCascade(card, cascadeId)) &&
+            nativePanelOpen(trigger, indicator) === true) {
+          release(true); // before the host dispatch, including synchronous commit
+          trigger.click();
+          runtime.syncQuietPanels?.();
         }
-      )
-      .finally(() => {
-        if (quotaFetchPromise === runPromise) {
-          quotaFetchPromise = null;
-        }
-      });
-    quotaFetchPromise = runPromise;
-    return runPromise;
+      } finally { if (ownsPanel) release(); }
+    };
+    const finish = status => {
+      if (done) return;
+      done = true;
+      unsubscribe?.();
+      clearTimeout(deadline);
+      clearTimeout(closeTimer);
+      for (const name of gestureEvents) trigger.removeEventListener(name, onTakeover, true);
+      try { closeOwned(); } catch {}
+      cancelNativeQuotaRequest = null;
+      quotaFetchPromise = null;
+      resolve(result(status));
+    };
+    const check = () => {
+      if (done || runtime.destroyed) return;
+      try {
+        const state = store.getState();
+        const hit = usageCore.extractHostQuotaCache(state);
+        if (hit.source !== 'modelQuotaApi' || hit.updatedAt < startedAt) return;
+        const entry = state.modelQuotaApi.queries[hit.cacheKey];
+        const old = before?.[hit.cacheKey];
+        if (entry.status !== 'fulfilled' || (old && !(hit.updatedAt > (old.fulfilledTimeStamp || 0)) &&
+            !(hit.updatedAt === old.fulfilledTimeStamp && entry.requestId && entry.requestId !== old.requestId))) return;
+        // A partial native update can't downgrade a fresh dual-window snapshot.
+        const prior = manualQuotaSnapshot;
+        if (prior && Date.now() < prior.expiresAt && !coversSnapshot(hit, prior)) return;
+        manualQuotaSnapshot = makeQuotaSnapshot(hit, store, usageCore.unwrapUserStatus(state));
+        syncPassiveQuotaCache(true);
+        // React may still be committing the very click that published the cache.
+        Promise.resolve().then(() => finish('refreshed'));
+      } catch { finish('unavailable'); }
+    };
+    cancelNativeQuotaRequest = () => finish('aborted');
+    try {
+      unsubscribe = store.subscribe(check);
+      for (const name of gestureEvents) trigger.addEventListener(name, onTakeover, true);
+      deadline = setTimeout(() => finish('unavailable'), 4000);
+      // Give the mounted panel a chance to start its effect, but don't leave it
+      // over the Studio inspector for the duration of the network request.
+      closeTimer = setTimeout(() => { try { closeOwned(); } catch {} }, 48);
+      ownsPanel = true;
+      endQuiet = runtime.beginQuietNativePanel?.(indicator, onTakeover);
+      lastManualQuotaRefreshAt = startedAt;
+      trigger.click();
+      runtime.syncQuietPanels?.();
+      check();
+    } catch { finish('unavailable'); }
+    return promise;
   }
 
   function getActiveQuotaForInfo(data, card) {
@@ -553,6 +583,10 @@
     return eff === 'quota' || eff === 'quota-used';
   }
 
+  function fmtBucketResetCompact(bucket) {
+    return usageCore.fmtCompactResetTime(bucket?.resetSeconds);
+  }
+
   function getRingTelemetryForCard(card, data) {
     const draftEst = getDraftInfo(card);
     const activeQuota = getActiveQuotaForInfo(data, card);
@@ -571,7 +605,9 @@
       });
       // Normalized quota data is cached; countdown text must follow the current time.
       for (const bucket of [ring.dualQuota?.inner, ring.dualQuota?.outer]) {
-        if (bucket) bucket.resetIn = fmtBucketReset(bucket);
+        if (!bucket) continue;
+        bucket.resetIn = fmtBucketReset(bucket);
+        bucket.resetCompact = fmtBucketResetCompact(bucket);
       }
       return { ring, draftEst, activeQuota };
     }
@@ -739,9 +775,10 @@
     add(runtime.cfg?.compactCustomText);
     for (const ui of [curUi, uiText('en')]) {
       if (!ui) continue;
-      add(ui.compactPresetClean || 'Drop verbose tool I/O, full logs, finished-task trial-and-error, and processed image/video details (keep conclusions only; for active unfinished tasks, extract key visual/content points first). Keep core business logic and architecture, finalized decisions, user preferences and rejected options, key constraints, full context of work in progress, and open TODOs.');
-      add(ui.compactPresetDev || 'Drop verbose tool I/O, raw file dumps, full diffs/logs, finished-task trial-and-error, and processed screenshot/video details (keep conclusions only; for active unfinished tasks, extract visual defects and locations first). Preserve core architecture, key file paths and symbol/API contracts, current branch, uncommitted changes and verification status, error root causes, known pitfalls, hard constraints and rejected options, active task details, and open TODOs.');
-      add(ui.compactPresetContinue || 'Drop verbose tool I/O/logs, finished-task trial-and-error, and processed image/video details (keep conclusions only; for active unfinished tasks, extract key points first). Preserve core architecture, hard constraints, user preferences/rejected options, the interrupted task checkpoint (progress, key paths, uncommitted changes, open errors, next action), and remaining TODOs. After compaction, resume immediately without recapping unless a user decision is required.');
+      add(ui.compactPresetClean || 'Drop verbose tool I/O, full logs, finished-task trial-and-error and process chatter, and processed image/video details (keep conclusions only; for active unfinished tasks, extract key visual/content points into text first). Keep core business/architecture context, finalized decisions, user preferences, rejected options with reasons, key constraints, open questions, and TODOs. After compaction, briefly confirm and wait for instructions; do not auto-start work or treat re-attached prior screenshots/attachments as new requests.');
+      add(ui.compactPresetDev || 'Drop verbose tool I/O, raw file dumps, full diffs/logs, finished trial-and-error, and processed screenshot/video details (conclusions only; for active tasks, extract visual defects/locations first). Preserve core architecture, key paths and symbol/API contracts, branch/worktree, uncommitted changes, verification status, error root causes, ruled-out hypotheses (do not re-test), pitfalls/redlines, active details, and open TODOs. After compaction, briefly confirm state and wait; do not auto-start or treat re-attached screenshots/attachments as new requests.');
+      add(ui.compactPresetContinue || 'Drop verbose tool I/O/logs, finished-task trial-and-error, and processed image/video details (keep conclusions only; for active unfinished tasks, extract key points first). Preserve core architecture, hard constraints, user preferences/rejected options, the interrupted task checkpoint (completed/in-progress status, key paths, uncommitted changes, open errors, exact next action), and remaining TODOs. After compaction, resume immediately from the checkpoint without recapping (ignore re-attached processed screenshots/attachments; pause only for blockers needing user approval).');
+      add(ui.compactPresetHandoff || 'Drop closed-task troubleshooting, resolved errors, past trial-and-error, tool outputs, drafts, and processed image/video details (condense completed work into 1–3 archive lines). Keep only the latest repo/runtime baseline (branch, commit, active state), long-term architecture, user preferences/redlines, and unstarted TODOs. After compaction, briefly confirm the clean baseline and wait for the next task; do not auto-start, revisit closed items, or treat re-attached prior screenshots/attachments as new requests.');
     }
     return out;
   }
@@ -1202,19 +1239,25 @@
     if (mode === 'clean') {
       return String(
         ui?.compactPresetClean ||
-          'Drop verbose tool I/O, full logs, finished-task trial-and-error, and processed image/video details (keep conclusions only; for active unfinished tasks, extract key visual/content points first). Keep core business logic and architecture, finalized decisions, user preferences and rejected options, key constraints, full context of work in progress, and open TODOs.'
+          'Drop verbose tool I/O, full logs, finished-task trial-and-error and process chatter, and processed image/video details (keep conclusions only; for active unfinished tasks, extract key visual/content points into text first). Keep core business/architecture context, finalized decisions, user preferences, rejected options with reasons, key constraints, open questions, and TODOs. After compaction, briefly confirm and wait for instructions; do not auto-start work or treat re-attached prior screenshots/attachments as new requests.'
       ).trim();
     }
     if (mode === 'dev') {
       return String(
         ui?.compactPresetDev ||
-          'Drop verbose tool I/O, raw file dumps, full diffs/logs, finished-task trial-and-error, and processed screenshot/video details (keep conclusions only; for active unfinished tasks, extract visual defects and locations first). Preserve core architecture, key file paths and symbol/API contracts, current branch, uncommitted changes and verification status, error root causes, known pitfalls, hard constraints and rejected options, active task details, and open TODOs.'
+          'Drop verbose tool I/O, raw file dumps, full diffs/logs, finished trial-and-error, and processed screenshot/video details (conclusions only; for active tasks, extract visual defects/locations first). Preserve core architecture, key paths and symbol/API contracts, branch/worktree, uncommitted changes, verification status, error root causes, ruled-out hypotheses (do not re-test), pitfalls/redlines, active details, and open TODOs. After compaction, briefly confirm state and wait; do not auto-start or treat re-attached screenshots/attachments as new requests.'
       ).trim();
     }
     if (mode === 'continue') {
       return String(
         ui?.compactPresetContinue ||
-          'Drop verbose tool I/O/logs, finished-task trial-and-error, and processed image/video details (keep conclusions only; for active unfinished tasks, extract key points first). Preserve core architecture, hard constraints, user preferences/rejected options, the interrupted task checkpoint (progress, key paths, uncommitted changes, open errors, next action), and remaining TODOs. After compaction, resume immediately without recapping unless a user decision is required.'
+          'Drop verbose tool I/O/logs, finished-task trial-and-error, and processed image/video details (keep conclusions only; for active unfinished tasks, extract key points first). Preserve core architecture, hard constraints, user preferences/rejected options, the interrupted task checkpoint (completed/in-progress status, key paths, uncommitted changes, open errors, exact next action), and remaining TODOs. After compaction, resume immediately from the checkpoint without recapping (ignore re-attached processed screenshots/attachments; pause only for blockers needing user approval).'
+      ).trim();
+    }
+    if (mode === 'handoff') {
+      return String(
+        ui?.compactPresetHandoff ||
+          'Drop closed-task troubleshooting, resolved errors, past trial-and-error, tool outputs, drafts, and processed image/video details (condense completed work into 1–3 archive lines). Keep only the latest repo/runtime baseline (branch, commit, active state), long-term architecture, user preferences/redlines, and unstarted TODOs. After compaction, briefly confirm the clean baseline and wait for the next task; do not auto-start, revisit closed items, or treat re-attached prior screenshots/attachments as new requests.'
       ).trim();
     }
     if (mode === 'custom') {
@@ -1301,10 +1344,7 @@
         reason: ed ? '' : 'conversation_not_found',
       };
     }
-    const primaryCard =
-      cards.find((c) => !c.closest?.('[data-testid="subagent-tab-conversation"]')) ||
-      cards[0] ||
-      null;
+    const primaryCard = runtime.pickPrimaryComposer(cards, runtime.findHomeRoot());
     const ed =
       primaryCard?.querySelector?.('[contenteditable="true"]') ||
       document.querySelector('[data-testid="agent-input-box"] [contenteditable="true"]') ||
@@ -1478,16 +1518,19 @@
     return null;
   }
 
-  function findVisibleConversationView() {
+  function findVisibleConversationView(foregroundOnly = false) {
     try {
       const views = Array.from(document.querySelectorAll('[data-testid="conversation-view"]')).filter(
         (v) => !v.closest?.('[data-testid="subagent-tab-conversation"], [data-testid="side-panel-v2"]')
       );
       if (views.length === 0) return null;
       const isHiddenView = (v) => {
+        if (runtime.isHostViewHidden(v)) return true;
         if (v.getAttribute?.('data-visible') === 'false') return true;
         if (v.getAttribute?.('aria-hidden') === 'true') return true;
         if (v.hidden === true) return true;
+        if (foregroundOnly && (v.closest?.('[hidden], [aria-hidden="true"], [data-visible="false"]') ||
+            (v.getClientRects && !v.getClientRects().length))) return true;
         if (v.style?.display === 'none' || v.style?.visibility === 'hidden') return true;
         if (typeof getComputedStyle === 'function') {
           try {
@@ -1510,7 +1553,7 @@
         const m = String(location?.pathname || '').match(/\/c\/([0-9a-f-]{8,})/i);
         if (m && m[1]) authCid = normalizeCascadeId(m[1]) || m[1];
       } catch {}
-      if (!authCid) {
+      if (!authCid && !foregroundOnly) {
         try {
           const storeCid = findHostReduxStore()?.getState?.()?.conversation?.convoState?.cascadeId;
           if (typeof storeCid === 'string' && storeCid.trim()) {
@@ -1522,12 +1565,18 @@
         const matchedByAuth = nonHidden.find((v) => {
           const vCid = normalizeCascadeId(v.getAttribute?.('data-cascade-id'));
           if (vCid && sameCascadeId(vCid, authCid)) return true;
-          const boxCid = resolveCascadeId(v.querySelector?.('[data-testid="agent-input-box"]'));
+          const boxCid = resolveCascadeId(v.querySelector?.('[data-testid="agent-input-box"]'), { viewScopedOnly: foregroundOnly });
           return Boolean(boxCid && sameCascadeId(boxCid, authCid));
         });
         if (matchedByAuth) return matchedByAuth;
       }
 
+      if (foregroundOnly) {
+        const active = nonHidden.filter((v) => v.getAttribute?.('data-active') === 'true');
+        if (active.length === 1) return active[0];
+        const visible = nonHidden.filter((v) => v.getAttribute?.('data-visible') === 'true');
+        return visible.length === 1 ? visible[0] : null;
+      }
       const explicitVisible = nonHidden.find((v) => v.getAttribute?.('data-visible') === 'true' || v.getAttribute?.('data-active') === 'true');
       if (explicitVisible) return explicitVisible;
       const withRect = nonHidden.find((v) => {
@@ -1539,6 +1588,28 @@
     } catch {
       return null;
     }
+  }
+
+  // null: host is between views. '' is reserved for a confirmed new conversation.
+  function foregroundConversationId(store) {
+    const view = findVisibleConversationView(true);
+    // A positive Home surface supersedes a lagging /c/:id route or Redux selection.
+    if (!view && runtime.findHomeRoot()) return '';
+    const box = view?.querySelector?.('[data-testid="agent-input-box"]');
+    const viewId = normalizeCascadeId(view?.getAttribute?.('data-cascade-id')) ||
+      (box ? resolveCascadeId(box, { viewScopedOnly: true }) : '');
+    if (viewId) return viewId;
+    const route = String(typeof location === 'undefined' ? '' : location.pathname || '');
+    const routeId = route.match(/\/c\/([0-9a-f-]{8,})(?:\/|$)/i)?.[1];
+    if (!view && routeId) return normalizeCascadeId(routeId);
+    const state = (store || findHostReduxStore())?.getState?.()?.conversation?.convoState;
+    if (view && box && !routeId && state?.cascadeId === '') return '';
+    // Older hosts expose only Redux. Do not let a cached/hidden view, layout
+    // slot, side question, or global composer choose a background conversation.
+    if (!view && !document.querySelector('[data-testid="conversation-view"]') && state?.type === 'active') {
+      return normalizeCascadeId(state.cascadeId) || null;
+    }
+    return null;
   }
 
   function layoutHasCascadeId(node, targetCid) {
@@ -1589,6 +1660,7 @@
   function resolveActiveConversationIdForHost(preferredId, store) {
     const cleanPref = normalizeCascadeId(preferredId);
     if (cleanPref) return cleanPref;
+    if (runtime.findHomeRoot() && !findVisibleConversationView()) return '';
     try {
       const activeFromStore = store?.getState?.()?.conversation?.convoState?.cascadeId;
       if (typeof activeFromStore === 'string' && activeFromStore.trim()) {
@@ -1663,8 +1735,10 @@
         return { ok: false, reason: 'conversation_not_found', action: 'conversation_not_found', items: [] };
       }
     }
-    const cid = resolveActiveConversationIdForHost(rawPref, store);
-    if (!store || !cid) {
+    const cid = rawPref ? normalizeCascadeId(rawPref) : foregroundConversationId(store);
+    if (cid === null) return { ok: false, reason: 'foreground_unresolved', conversationId: '', items: [] };
+    if (cid === '') return { ok: true, unbound: true, conversationId: '', items: [] };
+    if (!store) {
       return { ok: true, conversationId: cid || '', items: [] };
     }
     const state = store.getState() || {};
@@ -2045,8 +2119,8 @@
       scopedBox?.querySelector?.('.surface-composer-card') ||
       scopeEl;
     const ed =
-      scopedBox?.querySelector?.('[contenteditable="true"]') ||
-      document.querySelector('[data-testid="agent-input-box"] [contenteditable="true"]');
+      ownedComposerChild(card, '[contenteditable="true"]') ||
+      (!scopeEl && document.querySelector('[data-testid="agent-input-box"] [contenteditable="true"]'));
     if (!ed) return false;
     try {
       const ui = uiText(getLang());
@@ -2126,17 +2200,15 @@
     pruneMapCache, knownModelMaxCtx, expandedHudGroups, normalizeModelCtxKey,
     getKnownMaxContextForCard, createEmptyConvoData, resolveCardConvoData, closeContextPopover,
     formatCompactK, escapeHtml, getCurrentModelLabel, clearQuotaFeedback, setQuotaFeedback,
-    getQuotaManualCooldown, formatQuotaCooldownWait, syncPassiveQuotaCache,
-    refreshQuotaManually, resolveEffectiveRingMode, isQuotaRingMode, getRingTelemetryForCard,
+    getQuotaManualCooldown, formatQuotaCooldownWait, syncPassiveQuotaCache, fmtBucketResetCompact,
+    nativeRingTrigger, nativeTriggerExpanded, cancelNativeQuotaRefresh, refreshQuotaManually, resolveEffectiveRingMode, isQuotaRingMode, getRingTelemetryForCard,
     teardownCompactGuideHints, syncCompactGuideHint, fillBtwCommand, findHostReduxStore,
-    findVisibleConversationView, resolveActiveConversationIdForHost, getSideQuestionsState,
+    findVisibleConversationView, foregroundConversationId, resolveActiveConversationIdForHost, getSideQuestionsState,
     cancelSideQuestionRestore, openSideQuestion, fillCompactCommand,
     get cachedQuotaData() { return cachedQuotaData; },
     set cachedQuotaData(value) { cachedQuotaData = value; },
     get quotaFetchPromise() { return quotaFetchPromise; },
     set quotaFetchPromise(value) { quotaFetchPromise = value; },
-    get quotaRequestGen() { return quotaRequestGen; },
-    set quotaRequestGen(value) { quotaRequestGen = value; },
     get lastManualQuotaRefreshAt() { return lastManualQuotaRefreshAt; },
     set lastManualQuotaRefreshAt(value) { lastManualQuotaRefreshAt = value; },
     get manualQuotaSnapshot() { return manualQuotaSnapshot; },

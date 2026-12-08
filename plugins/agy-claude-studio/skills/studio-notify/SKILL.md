@@ -11,7 +11,7 @@ description: >-
 ## 安全铁律
 
 1. **凭据绝对隔离**：所有推送密钥（`sendKey`、`deviceKey`、`webhookUrl`、`botToken`、`token`、`authHeader`）**只能**存放在本机隔离文件 `~/.gemini/antigravity/plugin_data/agy-claude-studio/notify.json`（权限 `0600`）。
-2. **严禁泄露**：绝不允许把任何推送 Key/Webhook 写入 `config.json`、代码仓库、Git 提交记录或注入到渲染进程 JS；在回复中展示已保存凭据时必须打码（仅保留前 4 位与后 4 位）。
+2. **严禁泄露**：绝不允许把任何推送 Key/Webhook 写入 `config.json`、代码仓库、Git 提交记录或注入到渲染进程 JS；只汇报凭据是否已配置，不展示密钥或完整 Webhook 地址。
 3. **Server酱全文推送范围**：28KB 完整 Markdown 正文推送（`channels.serverchan.fullMarkdown`，带 64 字卡片预览与 `noip: 1`）**仅适用于 Server酱通道**，其余 7 个通道保持精简摘要。
 
 ## 场景 A：首次配置向导
@@ -22,9 +22,7 @@ description: >-
    - `跨平台免费推送 → ntfy`（iOS / Android 均支持）
    - `办公群机器人 → 飞书 / 钉钉 / 企业微信`
    - `其他 → Telegram Bot / 自定义 Webhook`
-2. 告知用户最稳妥的填写方式：
-   - **方式 1（推荐）**：直接在右侧栏 **Claude Studio → 设置 → 手机推送** 填入凭据、勾选「开启手机推送」并点击「发送测试」（后续也可在 **工具** 页的折叠卡片里一键开关与改阈值）；
-   - **方式 2（对话代填）**：若用户愿意直接发凭据给你，由你通过 `src/notify-core.js` 的 `writeNotifyConfig` 安全写入 `PLUGIN_DATA/notify.json`，并调用 `deliverNotification` 立即发一条真实测试消息验证通路。
+2. 请用户在右侧栏 **Claude Studio → 设置 → 手机推送** 填入凭据、勾选「开启手机推送」。不要让用户在对话中粘贴密钥。需要验证通路时，可由用户点击「发送测试」；这会向所选渠道发送一条真实消息。
 3. 顺手确认 3 个实用项：
    - **最短耗时门槛**（`minDurationSec`，默认 `180` 秒 / 3 分钟，短对话不打扰）；
    - **防打扰过滤**：是否仅在后台全空闲时推送（`onlyFullyIdle`，默认开启）、异常报错立即推送（`notifyOnError`，默认开启）、手动停止时不推送（`skipUserCanceled`，默认开启）；
@@ -36,7 +34,10 @@ description: >-
 1. 检查 `~/.gemini/antigravity/plugin_data/agy-claude-studio/notify.json` 是否存在、`enabled` 是否为 `true`、所选通道凭据是否非空。
 2. 检查 `~/.gemini/config/plugins/agy-claude-studio/hooks.json` 是否正确指向 `scripts/notify-stop.mjs`。
 3. 检查是否命中静默过滤条件：
+   - `suppressChildNotifications`（仅推送主会话）默认开启，旧配置缺省也生效。子代理、蜂群工作节点和浏览器子会话命中该过滤时，即使报错也不推送。只有用户确实想接收这些通知时才建议关闭。
    - 本轮任务耗时是否小于 `minDurationSec`（默认 `180s` / 3 分钟）？
    - 是否开启了 `onlyFullyIdle` 而此时仍有子代理或后台任务在运行？
    - 是否为用户手动点击停止（命中 `skipUserCanceled`）或处于 `cooldownSec`（默认 20s）冷却窗口内？
-4. 查看 `PLUGIN_DATA/notify-state.json` 中的最近一次投递状态，或直接触发一次测试推送定位 HTTP 状态码与接口返回信息，给出明确修复建议。若推送 Telegram / 海外 Webhook 在 Windows 非 TUN 环境下超时，提示补齐 `HTTP_PROXY`、`HTTPS_PROXY`、`NODE_USE_ENV_PROXY=1` 与 `NO_PROXY=localhost,127.0.0.1,::1`（或开启 TUN 模式）。
+4. `PLUGIN_DATA/notify-state.json` 的时间戳用于冷却，在后台投递前写入，不能证明手机已收到。需要确认通路时，请用户在设置中发送测试并核对是否收到；不要自动发送真实通知。若推送 Telegram / 海外 Webhook 在 Windows 非 TUN 环境下超时，提示补齐 `HTTP_PROXY`、`HTTPS_PROXY`、`NODE_USE_ENV_PROXY=1` 与 `NO_PROXY=localhost,127.0.0.1,::1`（或开启 TUN 模式）。
+
+完成配置或排障时，附上 [Claude Studio](sidecar://agy-claude-studio/studio/) 控制室入口（设置 → 手机推送）。告诉用户下次可输入 `@Claude Studio`（`@[plugin:agy-claude-studio]`）再说要配置的渠道或没收到推送的情况。

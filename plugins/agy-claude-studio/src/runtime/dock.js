@@ -5,8 +5,7 @@
   const {
     getEffectivePalette, setTimeout, clearTimeout, requestAnimationFrame, cancelAnimationFrame,
     saveSetting, getLang, detectHostTheme, invalidateEffortCutCache, applyRootAttrs,
-    sameCascadeId, normalizeCascadeId, resolveCascadeId, findHostReduxStore,
-    findVisibleConversationView, resolveActiveConversationIdForHost,
+    sameCascadeId, normalizeCascadeId, findVisibleConversationView, foregroundConversationId,
   } = runtime;
 
   const RIGHT_PANE_TARGETS = {
@@ -20,6 +19,7 @@
   };
   let lastPinnedPaneConvoKey = null;
   let lastPinnedPaneTarget = 'off';
+  let homeTabRequest = null;
 
   function getEffectivePinRightPane() {
     if (runtime.cfg.pinRightPane === 'off' || runtime.cfg.pinRightPane === 'usage-monitor') {
@@ -35,7 +35,7 @@
   }
 
   function findSidecarLinkBridge() {
-    const activeCid = getActiveConversationIdFast();
+    const activeCid = foregroundConversationId();
     let fallback = null;
     try {
       const searchFiber = (start, limit) => {
@@ -51,8 +51,10 @@
             if (activeCid && bridgeCid === activeCid) {
               return v;
             }
-            if (!fallback) fallback = v;
-            if (!activeCid) return v;
+            // A bridge scoped to a different conversation would open that
+            // background pane. Only an unscoped bridge is a safe fallback.
+            if (!bridgeCid && !fallback) fallback = v;
+            if (!activeCid && !bridgeCid) return v;
           }
           if (f?.child) queue.push(f.child);
           if (f?.sibling) queue.push(f.sibling);
@@ -92,6 +94,7 @@
   function findRightSidecarTabButton(strip, spec) {
     if (!strip || !spec) return null;
     for (const btn of strip.querySelectorAll('button')) {
+      if (btn.getAttribute('data-tab-id') === spec.tabId) return btn;
       const aria = btn.getAttribute('aria-label') || '';
       const hasTabIdAttr = btn.hasAttribute('data-tab-id');
       if (aria && !hasTabIdAttr) continue;
@@ -188,6 +191,7 @@
       lastPinnedPaneConvoKey = key;
       return;
     }
+    if (waitForStudioRemount()) return;
     const res = openRightSidecarPane(target, { forceSwitch: true });
     if (res.ok) {
       lastPinnedPaneTarget = target;
@@ -198,9 +202,8 @@
   // ── Persistent 3-Column Claude Studio Dock ────────────────────────────────
   const DOCK_WIDTH_KEY = 'agCsPinnedDockWidth';
   const DOCK_COLLAPSED_KEY = 'agCsPinnedDockCollapsed';
-  const DOCK_DEFAULT_WIDTH = 310;
-  const DOCK_MIN_WIDTH = 250;
-  const DOCK_MAX_WIDTH = 480;
+  const { DOCK_DEFAULT_WIDTH, DOCK_FALLBACK_MIN, DOCK_MAX_MIN, DOCK_MAX_WIDTH, clampPinnedDockWidth, dockWidthTargetOrigin } =
+    globalThis.__agCsSidecarCore || require('../sidecar-core');
   const DOCK_MIN_SPLIT_WIDTH = 900;
   const DOCK_MIN_SOLO_SPLIT_WIDTH = 560;
   const DOCK_COLLAPSED_WIDTH = 28;
@@ -218,8 +221,10 @@
     splitEl: null,
     slotEl: null,
     hiddenSlotEl: null,
+    hiddenIframeEl: null,
     overlayEl: null,
     resizeObserver: null,
+    observedOverlay: null,
     posRaf: 0,
     trackRaf: 0,
     trackUntil: 0,
@@ -249,7 +254,7 @@
 
   try {
     const savedW = Number(localStorage.getItem(DOCK_WIDTH_KEY));
-    if (Number.isFinite(savedW) && savedW >= DOCK_MIN_WIDTH && savedW <= DOCK_MAX_WIDTH) {
+    if (Number.isFinite(savedW) && savedW >= DOCK_FALLBACK_MIN && savedW <= DOCK_MAX_WIDTH) {
       pinnedDock.width = Math.round(savedW);
     }
     pinnedDock.collapsed = localStorage.getItem(DOCK_COLLAPSED_KEY) === '1';
@@ -271,12 +276,76 @@
     return { badge: '常驻', collapseTitle: '收起常驻 Claude Studio', expandTitle: '展开常驻 Claude Studio', railLabel: 'Studio' };
   }
 
-  function clampPinnedDockWidth(rawWidth, splitWidth, soloMode = false) {
-    const reservedOther = soloMode ? 340 : 340 + 308;
-    const maxAllowed = Number.isFinite(splitWidth) && splitWidth > 0
-      ? Math.max(DOCK_MIN_WIDTH, Math.min(DOCK_MAX_WIDTH, Math.floor(splitWidth - reservedOther)))
-      : DOCK_MAX_WIDTH;
-    return Math.max(DOCK_MIN_WIDTH, Math.min(maxAllowed, Math.round(rawWidth || DOCK_DEFAULT_WIDTH)));
+  const widthCleanupKey = Symbol.for('ag-cs.dock-width-cleanup');
+  let widthBinding = null;
+  // A generation rejects queued reports after iframe reload/rebind. Identity
+  // comes from the exact WindowProxy and serialized origin, not this number.
+  let widthGeneration = Math.floor(Math.random() * 2 ** 40);
+
+  function bindingMatches(frame, slot) {
+    const b = widthBinding;
+    return b && b.frame === frame && b.slot === slot && b.win === frame.contentWindow &&
+      b.src === frame.getAttribute('src') && b.url === slot.getAttribute('data-sidecar-url') &&
+      b.id === slot.getAttribute('data-sidecar-id');
+  }
+
+  function releaseDockWidth() {
+    const b = widthBinding;
+    if (!b) return;
+    widthBinding = null;
+    window.removeEventListener?.('message', onDockWidthReport);
+    b.frame.removeEventListener?.('load', b.onLoad);
+    try { b.win.postMessage({ type: 'ag-cs:release-dock-min-width', requestId: b.requestId }, b.origin); } catch {}
+    if (globalThis[widthCleanupKey] === releaseDockWidth) delete globalThis[widthCleanupKey];
+  }
+
+  function onDockWidthReport(ev) {
+    const b = widthBinding;
+    const msg = ev?.data;
+    if (!b || runtime.destroyed || ev?.source !== b.win || ev.origin !== b.origin ||
+        !msg || typeof msg !== 'object' || Array.isArray(msg) || msg.type !== 'ag-cs:dock-min-width' ||
+        msg.requestId !== b.requestId || !Number.isFinite(msg.minWidth) || msg.minWidth <= 0 ||
+        Object.keys(msg).length !== 3 || !['type', 'requestId', 'minWidth'].every(k => Object.hasOwn(msg, k))) return;
+    if (!b.frame.isConnected || pinnedDock.iframeEl !== b.frame || pinnedDock.slotEl !== b.slot ||
+        !bindingMatches(b.frame, b.slot) || b.frame.closest('[data-testid="sidecar-iframe-slot"]') !== b.slot) return;
+    const measured = Math.min(DOCK_MAX_MIN, Math.ceil(msg.minWidth));
+    if (measured === b.measured) return;
+    b.measured = measured;
+    scheduleDockPositionSync(); // Re-select the active frame before writing any layout.
+  }
+
+  function bindDockWidth(frame, slot) {
+    if (bindingMatches(frame, slot)) return;
+    releaseDockWidth();
+    const src = frame.getAttribute('src'), url = slot.getAttribute('data-sidecar-url'), id = slot.getAttribute('data-sidecar-id');
+    const origin = dockWidthTargetOrigin(src, url, id);
+    const win = frame.contentWindow;
+    if (!origin || !win || typeof win.postMessage !== 'function') return;
+    const requestId = ++widthGeneration;
+    const onLoad = () => {
+      if (widthBinding?.requestId !== requestId) return;
+      releaseDockWidth();
+      scheduleDockPositionSync(); // Revalidate after navigation, even with a surviving WindowProxy.
+    };
+    widthBinding = { frame, slot, win, src, url, id, origin, requestId, onLoad, measured: null };
+    globalThis[widthCleanupKey] = releaseDockWidth;
+    frame.addEventListener?.('load', onLoad);
+    window.addEventListener?.('message', onDockWidthReport);
+    try { win.postMessage({ type: 'ag-cs:request-dock-min-width', requestId }, origin); } catch { releaseDockWidth(); }
+  }
+
+  function tooNarrowForDock(splitWidth, soloMode, requirePositive = false) {
+    const minRequired = soloMode ? DOCK_MIN_SOLO_SPLIT_WIDTH : DOCK_MIN_SPLIT_WIDTH;
+    return requirePositive ? !(splitWidth >= minRequired) : splitWidth > 0 && splitWidth < minRequired;
+  }
+
+  function renderedDockWidth(splitWidth, preferred = pinnedDock.width) {
+    const measured = widthBinding?.measured;
+    // Inset mode adds card padding and body borders outside the iframe. Read
+    // from our own Dock only, during layout, never inside a message handler.
+    const inner = measured && pinnedDock.bodyEl?.clientWidth;
+    const chrome = inner > 0 ? Math.max(0, pinnedDock.el.offsetWidth - inner) : 0;
+    return clampPinnedDockWidth(preferred, splitWidth, pinnedDock.soloMode, measured, chrome);
   }
 
   function findFloatingTopRightCluster(scope = null) {
@@ -356,7 +425,7 @@
   function syncDockSplitMetrics(split) {
     if (!split) return { splitW: 0, insetTop: 0, insetChanged: false };
     const splitRect = typeof split.getBoundingClientRect === 'function' ? split.getBoundingClientRect() : null;
-    const splitW = splitRect && Number.isFinite(splitRect.width) && splitRect.width > 0 ? Math.round(splitRect.width) : 0;
+    const splitW = splitRect && Number.isFinite(splitRect.width) && splitRect.width > 0 ? Math.floor(splitRect.width) : 0;
     const insetTop = measureDockInsetTop(split);
     const wasInset = split.getAttribute?.('data-ag-cs-dock-inset') === '1';
     const prevInsetVal = split.style?.getPropertyValue?.('--ag-cs-dock-inset-top') || '';
@@ -458,6 +527,7 @@
   }
 
   function releaseDockedStudioSlot({ keepHidden = false } = {}) {
+    releaseDockWidth();
     if (pinnedDock.iframeEl) {
       detachConvoSyncIframe(pinnedDock.iframeEl);
       detachThemeSyncIframe(pinnedDock.iframeEl);
@@ -475,6 +545,7 @@
         pinnedDock.hiddenSlotEl.removeAttribute('data-ag-cs-dock-hidden');
       } catch {}
       pinnedDock.hiddenSlotEl = null;
+      pinnedDock.hiddenIframeEl = null;
     }
     if (pinnedDock.overlayEl) {
       try {
@@ -489,11 +560,13 @@
 
   function hideStudioSlotWhileCollapsed(preFound = null) {
     const found = preFound || findLiveStudioSlot();
+    releaseDockedStudioSlot({ keepHidden: true });
     if (pinnedDock.hiddenSlotEl && pinnedDock.hiddenSlotEl !== found?.slot) {
       try {
         pinnedDock.hiddenSlotEl.removeAttribute('data-ag-cs-dock-hidden');
       } catch {}
       pinnedDock.hiddenSlotEl = null;
+      pinnedDock.hiddenIframeEl = null;
     }
     if (found?.slot) {
       try {
@@ -502,6 +575,7 @@
         }
       } catch {}
       pinnedDock.hiddenSlotEl = found.slot;
+      pinnedDock.hiddenIframeEl = found.iframe;
     }
   }
 
@@ -522,7 +596,8 @@
 
   function stopDockTracking() {
     if (pinnedDock.posRaf) {
-      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(pinnedDock.posRaf);
+      if (typeof requestAnimationFrame === 'function') cancelAnimationFrame?.(pinnedDock.posRaf);
+      else clearTimeout(pinnedDock.posRaf);
       pinnedDock.posRaf = 0;
     }
     if (pinnedDock.trackRaf) {
@@ -538,6 +613,7 @@
         pinnedDock.resizeObserver.disconnect();
       } catch {}
       pinnedDock.resizeObserver = null;
+      pinnedDock.observedOverlay = null;
     }
     if (pinnedDock.splitEl) {
       if (pinnedDock.splitTransitionStart) {
@@ -601,7 +677,32 @@
     }
   }
 
+  // React may remove the old iframe and insert its replacement in separate
+  // commits. Retain only our shell for that gap; never move or navigate a slot.
+  const SLOT_REMOUNT_GRACE_MS = 200;
+  let slotGapTimer = 0;
+  let slotGapExpired = false;
+
+  function finishSlotGap() {
+    if (slotGapTimer) clearTimeout(slotGapTimer);
+    slotGapTimer = 0;
+    slotGapExpired = false;
+  }
+
+  function waitForStudioRemount() {
+    if (!pinnedDock.slotEl || slotGapExpired) return false;
+    if (!slotGapTimer) {
+      slotGapTimer = setTimeout(() => {
+        slotGapTimer = 0;
+        slotGapExpired = true;
+        if (!runtime.destroyed) runtime.scheduleSync();
+      }, SLOT_REMOUNT_GRACE_MS);
+    }
+    return true;
+  }
+
   function teardownPinnedStudioDock() {
+    finishSlotGap();
     const shouldNotifyAux = Boolean(
       !runtime.destroyed &&
         pinnedDock.splitEl &&
@@ -663,25 +764,10 @@
     return '';
   }
 
-  function getActiveConversationIdFast() {
-    try {
-      const cv = findVisibleConversationView();
-      if (cv) {
-        const attrId = normalizeCascadeId(cv.getAttribute?.('data-cascade-id'));
-        if (attrId) return attrId;
-        const box = cv.querySelector?.('[data-testid="agent-input-box"]');
-        const boxId = box ? resolveCascadeId(box, { viewScopedOnly: true }) : '';
-        if (boxId) return boxId;
-        return '';
-      }
-    } catch {}
-    try {
-      const m = String(location?.pathname || '').match(/\/c\/([0-9a-f-]{8,})/i);
-      if (m && m[1]) return normalizeCascadeId(m[1]) || m[1];
-    } catch {}
-    return resolveActiveConversationIdForHost('', findHostReduxStore());
+  function getDockSurface() {
+    const view = findVisibleConversationView();
+    return { view, home: view ? null : runtime.findHomeRoot() };
   }
-
   function resolveStudioIframeTargetOrigin(iframe, slot) {
     const sidecarId = slot?.getAttribute?.('data-sidecar-id') || '';
     if (sidecarId && sidecarId !== 'agy-claude-studio/studio') return null;
@@ -1073,6 +1159,79 @@
     return posted;
   }
 
+  let lastActivityHintRunning = null;
+  let lastActivityHintAt = 0;
+  let lastDomRunningHint = null;
+
+  function postStudioIframeActivityHint(iframe, hint) {
+    if (runtime.destroyed || !iframe) return false;
+    try {
+      const slot = iframe.closest?.('[data-testid="sidecar-iframe-slot"]');
+      if (!slot || (slot.hasAttribute?.('data-sidecar-id') && slot.getAttribute('data-sidecar-id') !== 'agy-claude-studio/studio')) return false;
+      const targetOrigin = resolveStudioIframeTargetOrigin(iframe, slot);
+      const win = iframe.contentWindow;
+      if (!targetOrigin || !win || typeof win.postMessage !== 'function') return false;
+      win.postMessage({
+        type: 'ag-cs:activity-hint',
+        running: Boolean(hint?.running),
+        reason: String(hint?.reason || ''),
+      }, targetOrigin);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function notifyStudioIframesActivityHint(hint) {
+    if (runtime.destroyed) return 0;
+    const running = Boolean(hint?.running);
+    const now = Date.now();
+    if (lastActivityHintRunning === running && now - lastActivityHintAt < 800) return 0;
+    const iframes = findAllStudioSidecarIframes();
+    if (!iframes.length) return 0;
+    let posted = 0;
+    for (const iframe of iframes) {
+      if (postStudioIframeActivityHint(iframe, hint)) posted += 1;
+    }
+    if (posted > 0) {
+      lastActivityHintRunning = running;
+      lastActivityHintAt = now;
+    }
+    return posted;
+  }
+
+  function syncStudioActivityDomHint() {
+    if (runtime.destroyed) return;
+    if (!findAllStudioSidecarIframes().length) return;
+    let domRunning = false;
+    const views = document.querySelectorAll?.('[data-testid="conversation-view"]');
+    if (views && views.length) {
+      for (let v = 0; v < views.length && !domRunning; v += 1) {
+        const view = views[v];
+        if (!view || !view.isConnected) continue;
+        if (typeof isElementVisibleForDock === 'function' && !isElementVisibleForDock(view)) continue;
+        const nodes = view.querySelectorAll?.(
+          '[data-testid="agent-loading"], [data-testid="stop-button"], [data-testid="input-cancel-button"]'
+        );
+        if (!nodes || !nodes.length) continue;
+        for (let i = 0; i < nodes.length; i += 1) {
+          const el = nodes[i];
+          if (!el || el.disabled || el.getAttribute?.('aria-disabled') === 'true') continue;
+          domRunning = true;
+          break;
+        }
+      }
+    }
+    if (lastDomRunningHint === null) {
+      lastDomRunningHint = domRunning;
+      return;
+    }
+    if (domRunning !== lastDomRunningHint) {
+      lastDomRunningHint = domRunning;
+      notifyStudioIframesActivityHint({ running: domRunning, reason: 'dom' });
+    }
+  }
+
   function onWindowHostThemeMessage(ev) {
     if (runtime.destroyed || !ev || !ev.data || typeof ev.data !== 'object') return;
     if (ev.data.type !== 'ag-cs:request-host-theme') return;
@@ -1109,14 +1268,15 @@
           if (runtime.destroyed || !iframe.isConnected || pinnedDock.iframeEl !== iframe) return;
           iframe._agCsPostedCid = '';
           iframe._agCsPostedState = '';
-          const liveCid = getActiveConversationIdFast();
-          syncDockedIframeConversation(iframe, liveCid || '');
+          const liveCid = foregroundConversationId();
+          syncDockedIframeConversation(iframe, liveCid);
         };
         iframe._agCsConvoSyncLoadBound = true;
         iframe._agCsConvoSyncLoadHandler = onLoad;
         boundConvoSyncIframes.add(iframe);
         iframe.addEventListener('load', onLoad);
       }
+      if (activeCid == null) return; // Incomplete host transition: keep the last binding.
       const nextCid = activeCid ? (normalizeCascadeId(activeCid) || String(activeCid).trim()) : '';
       const stateKey = nextCid ? `cid:${nextCid}` : 'unbound';
       if (iframe._agCsPostedState === stateKey) return;
@@ -1129,32 +1289,59 @@
     } catch {}
   }
 
-  function findLiveStudioSlot() {
-    const iframes = Array.from(document.querySelectorAll('iframe[src*="agy-claude-studio--studio"]'));
+  function findLiveStudioSlot(surface = getDockSurface()) {
+    const { view, home } = surface;
+    if (!view && !home) return null;
+    // A loopback Studio URL need not contain the slug when the host identifies the slot.
+    const iframes = document.querySelectorAll(
+      'iframe[src*="agy-claude-studio--studio"], [data-testid="sidecar-iframe-slot"] > iframe'
+    );
     if (!iframes.length) return null;
+    const homeSheet = home?.closest?.('.agy-sheet');
     const candidates = [];
     for (const iframe of iframes) {
       const slot = typeof iframe.closest === 'function' ? iframe.closest('[data-testid="sidecar-iframe-slot"]') : null;
       const overlay = slot?.parentElement || null;
-      if (!slot || !overlay) continue;
-      const url = iframe.getAttribute?.('src') || iframe.src || slot.getAttribute?.('data-sidecar-url') || '';
-      const slotCid = extractConversationIdFromUrl(url);
+      if (!slot || !overlay || overlay.getAttribute?.('data-testid') === 'sidecar-iframe-slot') continue;
+      const url = iframe.getAttribute?.('src') || iframe.src;
+      if (!url || !resolveStudioIframeTargetOrigin(iframe, slot)) continue;
+      const frameCid = extractConversationIdFromUrl(url);
+      const owner = extractConversationIdFromUrl(slot.getAttribute?.('data-sidecar-url'));
+      if (owner && frameCid && !sameCascadeId(frameCid, owner)) continue;
+      const slotCid = frameCid || owner;
+      if (home) {
+        const sheet = slot.closest?.('.agy-sheet');
+        if (sheet && sheet !== homeSheet) continue;
+      }
       const isVisible = slot.getAttribute?.('data-visible') === 'true';
       candidates.push({ iframe, slot, overlay, slotCid, isVisible });
     }
     if (!candidates.length) return null;
-    const activeCid = getActiveConversationIdFast();
+    if (home) {
+      // Never guess the last cached session on Home. The host-selected slot, a unique
+      // sessionless slot, or the slot already owned by this dock can be explicitly unbound.
+      const visible = candidates.filter((c) => c.isVisible);
+      const unbound = candidates.filter((c) => !c.slotCid);
+      const eligible = visible.length ? visible : unbound.length ? unbound :
+        candidates.filter((c) => (c.slot === pinnedDock.slotEl && c.iframe === pinnedDock.iframeEl) ||
+          (c.slot === pinnedDock.hiddenSlotEl && c.iframe === pinnedDock.hiddenIframeEl));
+      return eligible.length === 1 ? { ...eligible[0], activeCid: '', matched: false } : null;
+    }
+    const activeCid = foregroundConversationId();
+    const current = candidates.find((c) => c.iframe === pinnedDock.iframeEl);
     let chosen = null;
     let matched = false;
     if (activeCid) {
       const exact = candidates.filter((c) => c.slotCid && sameCascadeId(c.slotCid, activeCid));
       if (exact.length > 0) {
-        chosen = exact.find((c) => c.isVisible) || exact[exact.length - 1];
+        chosen = exact.find((c) => c === current) || exact.find((c) => c.isVisible) || exact[exact.length - 1];
         matched = true;
       }
     }
     if (!chosen) {
-      chosen =
+      // Rebind the existing document instead of swapping in a different cached
+      // frame just because the host toggled data-visible or reordered its slots.
+      chosen = current ||
         candidates.find((c) => c.isVisible) ||
         candidates.find((c) => !c.slotCid) ||
         candidates[candidates.length - 1];
@@ -1187,20 +1374,31 @@
 
   function syncPinnedStudioDockPosition(preFound = null) {
     if (runtime.destroyed || !pinnedDock.el || !pinnedDock.el.isConnected) return;
-    if (pinnedDock.splitEl) {
-      syncDockSplitMetrics(pinnedDock.splitEl);
+    const { splitW } = syncDockSplitMetrics(pinnedDock.splitEl);
+    if (tooNarrowForDock(splitW, pinnedDock.soloMode)) {
+      teardownPinnedStudioDock(); // A split can shrink without a window resize.
+      return;
     }
     if (pinnedDock.collapsed || pinnedDock.auxMaximized || isAuxPaneMaximized(pinnedDock.splitEl)) {
-      releaseDockedStudioSlot({ keepHidden: true });
       hideStudioSlotWhileCollapsed(preFound);
       return;
     }
     const found = preFound || findLiveStudioSlot();
+    if (widthBinding && (!found || !bindingMatches(found.iframe, found.slot))) releaseDockWidth();
+    // This also re-clamps on ResizeObserver-only split changes, without writing
+    // the user's persistent drag preference or relying on a window resize.
+    const nextWidth = renderedDockWidth(splitW);
+    if (setStylePropIfChanged(pinnedDock.splitEl?.style, '--ag-cs-dock-w', nextWidth + 'px')) {
+      invalidateEffortCutCache();
+      if (!pinnedDock.soloMode) notifyHostAuxReposition();
+    }
     if (!found) {
+      if (waitForStudioRemount()) return;
       releaseDockedStudioSlot();
       return;
     }
-    if (pinnedDock.slotEl && pinnedDock.slotEl !== found.slot) {
+    finishSlotGap();
+    if (pinnedDock.slotEl && (pinnedDock.slotEl !== found.slot || pinnedDock.overlayEl !== found.overlay)) {
       releaseDockedStudioSlot();
     }
     if (pinnedDock.iframeEl && pinnedDock.iframeEl !== found.iframe) {
@@ -1211,6 +1409,7 @@
         pinnedDock.hiddenSlotEl.removeAttribute('data-ag-cs-dock-hidden');
       } catch {}
       pinnedDock.hiddenSlotEl = null;
+      pinnedDock.hiddenIframeEl = null;
     }
     const bodyRect = typeof pinnedDock.bodyEl?.getBoundingClientRect === 'function'
       ? pinnedDock.bodyEl.getBoundingClientRect()
@@ -1240,26 +1439,25 @@
       found.slot.removeAttribute('data-ag-cs-dock-hidden');
     }
     pinnedDock.hiddenSlotEl = null;
+    pinnedDock.hiddenIframeEl = null;
     if (found.slot.getAttribute('data-ag-cs-docked-slot') !== '1') {
       found.slot.setAttribute('data-ag-cs-docked-slot', '1');
     }
     pinnedDock.slotEl = found.slot;
     pinnedDock.iframeEl = found.iframe;
     pinnedDock.overlayEl = found.overlay;
-    syncDockedIframeConversation(found.iframe, found.activeCid || '');
+    bindDockWidth(found.iframe, found.slot);
+    syncDockedIframeConversation(found.iframe, found.activeCid);
     syncStudioIframeHostTheme(found.iframe);
   }
 
   function scheduleDockPositionSync() {
     if (runtime.destroyed || pinnedDock.posRaf) return;
-    if (typeof requestAnimationFrame === 'function') {
-      pinnedDock.posRaf = requestAnimationFrame(() => {
-        pinnedDock.posRaf = 0;
-        syncPinnedStudioDockPosition();
-      });
-    } else {
+    const sync = () => {
+      pinnedDock.posRaf = 0;
       syncPinnedStudioDockPosition();
-    }
+    };
+    pinnedDock.posRaf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(sync) : setTimeout(sync, 16);
   }
 
   function trackDockTransition(durationMs = 620) {
@@ -1520,7 +1718,9 @@
     const cfgObj = scCfg && typeof scCfg === 'object' ? scCfg : {};
     const views = Array.isArray(cfgObj.uiConfig?.views) ? cfgObj.uiConfig.views : [];
     const view = views.find((v) => v && v.entrypoint === 1) || views[0] || null;
-    const rawPath = typeof view?.path === 'string' && view.path.trim() ? view.path.trim() : '/';
+    const rawViewPath = view && typeof view.path === 'string' ? view.path.trim() : '';
+    const hasDeclaredView = Boolean(rawViewPath);
+    const rawPath = hasDeclaredView ? rawViewPath : '/';
     const viewPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
     const title = String(
       view?.title || cfgObj.uiConfig?.displayName || cfgObj.displayName || fallbackTitle || id
@@ -1530,6 +1730,8 @@
       pluginName: String(extra?.pluginName || id.split('/')[0] || ''),
       title,
       viewPath,
+      rawViewPath,
+      hasDeclaredView,
       targetPath: `${id}${viewPath}`,
     };
     if (extra && typeof extra.isBundled === 'boolean') {
@@ -1551,6 +1753,8 @@
             pluginName: id.split('/')[0] || '',
             title,
             viewPath: '/',
+            rawViewPath: '/',
+            hasDeclaredView: true,
             targetPath: `${id}/`,
             isBundled: true,
           };
@@ -1620,13 +1824,13 @@
                 for (const p of val.plugins) {
                   if (!p || typeof p !== 'object' || !Array.isArray(p.sidecars)) continue;
                   matchedSidecars = true;
-                  const pluginDisabled = Boolean(p.disabled || p.forceDisabled);
+                  const pluginDisabled = Boolean(p.disabled || p.forceDisabled || p.enabled === false || p.userConfig?.enabled === false);
                   for (const sc of p.sidecars) {
                     const id = normalizeToolbarSidecarId(sc?.sidecarId);
                     if (!id) continue;
                     localKnown.push(id);
                     const scCfg = sc?.config || {};
-                    if (pluginDisabled || scCfg.disabled || scCfg.hasWebUi === false) {
+                    if (pluginDisabled || scCfg.disabled || scCfg.hasWebUi === false || sc?.userConfig?.enabled === false) {
                       localDisabled.push(id);
                       continue;
                     }
@@ -1842,12 +2046,17 @@
     return false;
   }
 
-  function togglePinnedSidecarPlugin(sidecarId) {
+  function openSidebarSidecar(id) {
+    return togglePinnedSidecarPlugin(id, { openOnly: true });
+  }
+
+  function togglePinnedSidecarPlugin(sidecarId, { openOnly = false } = {}) {
     const id = normalizeToolbarSidecarId(sidecarId);
     if (!id) return { ok: false, status: 'invalid_sidecar' };
+    if (openOnly && isSidecarCurrentlyActive(id)) return { ok: true, status: 'already_open' };
 
     if (
-      id === RIGHT_PANE_TARGETS.studio.sidecarId &&
+      !openOnly && id === RIGHT_PANE_TARGETS.studio.sidecarId &&
       getEffectivePinRightPane() === 'studio' &&
       ((pinnedDock.el && pinnedDock.el.isConnected) || findLiveStudioSlot())
     ) {
@@ -1865,7 +2074,7 @@
     const strip = document.querySelector('[data-side-panel-strip]');
     const isAuxOpen = auxPane ? auxPane.getAttribute('data-aux-pane-open') === 'true' : Boolean(strip);
 
-    if (isAuxOpen && isSidecarCurrentlyActive(id)) {
+    if (!openOnly && isAuxOpen && isSidecarCurrentlyActive(id)) {
       const toggleBtn = document.querySelector('[data-testid="toggle-aux-sidebar"]');
       if (toggleBtn && typeof toggleBtn.click === 'function') {
         pinnedDock.userToggledAuxAt = Date.now();
@@ -2238,7 +2447,7 @@
     pinnedDock.toolbarCollapsed = Boolean(pinnedDock.collapsed && useToolbarCollapsed);
     const activeWidth = pinnedDock.collapsed
       ? (useToolbarCollapsed ? 0 : DOCK_COLLAPSED_WIDTH)
-      : clampPinnedDockWidth(pinnedDock.width, splitW, pinnedDock.soloMode);
+      : renderedDockWidth(splitW);
 
     const wasOpen = pinnedDock.splitEl.getAttribute?.('data-ag-cs-dock-open') === '1';
     const wasSolo = pinnedDock.splitEl.getAttribute?.('data-ag-cs-dock-solo') === '1';
@@ -2305,7 +2514,6 @@
     }
 
     if (pinnedDock.collapsed || pinnedDock.auxMaximized) {
-      releaseDockedStudioSlot({ keepHidden: true });
       hideStudioSlotWhileCollapsed(opts.preFound || null);
       if (stateChanged && !pinnedDock.soloMode && !pinnedDock.auxMaximized) {
         notifyHostAuxReposition();
@@ -2343,19 +2551,19 @@
       ev.preventDefault?.();
       ev.stopPropagation?.();
       const startX = Number(ev.clientX || 0);
-      const startW = pinnedDock.width;
-      const splitRect = typeof pinnedDock.splitEl?.getBoundingClientRect === 'function'
-        ? pinnedDock.splitEl.getBoundingClientRect()
-        : null;
-      const splitW = splitRect?.width || 0;
+      const splitWidth = () => pinnedDock.splitEl?.getBoundingClientRect?.().width;
+      const startW = renderedDockWidth(splitWidth());
+      let moved = false;
       pinnedDock.dragging = true;
       document.documentElement?.setAttribute('data-ag-cs-dock-dragging', '1');
 
       pinnedDock.dragMove = (moveEv) => {
         if (!pinnedDock.dragging) return;
         const delta = startX - Number(moveEv.clientX || 0);
-        const nextW = clampPinnedDockWidth(startW + delta, splitW, pinnedDock.soloMode);
-        if (nextW !== pinnedDock.width) {
+        const splitW = splitWidth();
+        const nextW = renderedDockWidth(splitW, startW + delta);
+        if (nextW !== renderedDockWidth(splitW) && nextW >= DOCK_FALLBACK_MIN) {
+          moved = true;
           pinnedDock.width = nextW;
           pinnedDock.splitEl?.style?.setProperty?.('--ag-cs-dock-w', `${nextW}px`);
         }
@@ -2364,7 +2572,7 @@
       pinnedDock.dragUp = () => {
         stopDockDrag();
         try {
-          localStorage.setItem(DOCK_WIDTH_KEY, String(pinnedDock.width));
+          if (moved) localStorage.setItem(DOCK_WIDTH_KEY, String(pinnedDock.width));
         } catch {}
         syncPinnedStudioDockPosition();
         if (!pinnedDock.soloMode && !pinnedDock.auxMaximized) notifyHostAuxReposition();
@@ -2431,28 +2639,71 @@
     return dock;
   }
 
+  function findDockAuxToggle(split, home) {
+    const selector = '[data-testid="toggle-aux-sidebar"]';
+    if (!home) return document.querySelector(selector);
+    const local = split.querySelectorAll(selector);
+    if (local.length === 1) return local[0];
+    // Floating titlebar controls may be outside the split. No guessing between shells.
+    if (local.length || document.querySelectorAll('[data-testid="aux-pane-split"]').length !== 1) return null;
+    const all = document.querySelectorAll(selector);
+    return all.length === 1 ? all[0] : null;
+  }
+
   function syncPinnedStudioDock() {
     if (runtime.destroyed) return;
     if (getEffectivePinRightPane() !== 'studio') {
+      homeTabRequest = null;
       teardownPinnedStudioDock();
       return;
     }
-    const inConvo = Boolean(document.querySelector('[data-testid="conversation-view"]'));
-    const split = document.querySelector('[data-testid="aux-pane-split"]');
-    const auxPane = document.querySelector('[data-aux-pane-open]');
-    const strip = document.querySelector('[data-side-panel-strip]');
+    const surface = getDockSurface();
+    const { view, home } = surface;
+    const splitSel = '[data-testid="aux-pane-split"]';
+    let split;
+    if (home) {
+      split = home.closest?.(splitSel);
+      if (!split) {
+        const scope = home.closest?.('.agy-sheet') || home;
+        const splits = scope.querySelectorAll(splitSel);
+        if (splits.length === 1) split = splits[0];
+      }
+    } else if (view) {
+      split = view.closest?.(splitSel) || document.querySelector(splitSel);
+    }
+    if (homeTabRequest && (homeTabRequest.home !== home || homeTabRequest.split !== split)) homeTabRequest = null;
+    if (!split) {
+      if (!view && !home && pinnedDock.splitEl?.isConnected && waitForStudioRemount()) return;
+      teardownPinnedStudioDock();
+      return;
+    }
+    const scope = home ? split : document;
+    const auxPane = scope.querySelector('[data-aux-pane-open]');
+    const strip = scope.querySelector('[data-side-panel-strip]');
     const isAuxOpen = auxPane ? auxPane.getAttribute('data-aux-pane-open') === 'true' : false;
     const activeTabId = strip?.getAttribute('data-active-tab-id') || '';
     const isStudioActiveTab = activeTabId === RIGHT_PANE_TARGETS.studio.tabId;
 
-    if (!inConvo || !split) {
-      teardownPinnedStudioDock();
-      return;
-    }
-
-    const found = findLiveStudioSlot();
+    const found = findLiveStudioSlot(surface);
     if (!found) {
+      if (waitForStudioRemount()) return;
       teardownPinnedStudioDock();
+      // Cold Home has no conversation key to trigger syncPinRightPane. Request an
+      // existing native Studio tab once; never search unrelated conversation providers.
+      if (home && !homeTabRequest && strip && !(isAuxOpen && isStudioActiveTab)) {
+        const tab = findRightSidecarTabButton(strip, RIGHT_PANE_TARGETS.studio);
+        const width = split.getBoundingClientRect?.().width || 0;
+        if (tab && width >= (isAuxOpen ? DOCK_MIN_SPLIT_WIDTH : DOCK_MIN_SOLO_SPLIT_WIDTH)) {
+          const toggle = !isAuxOpen && findDockAuxToggle(split, home);
+          if (isAuxOpen || toggle) {
+            homeTabRequest = { home, split };
+            pinnedDock.prevAuxOpen = isAuxOpen;
+            if (isAuxOpen && activeTabId) pinnedDock.lastNonStudioTabId = activeTabId;
+            if (toggle) toggle.click();
+            if (!isStudioActiveTab) tab.click();
+          }
+        }
+      }
       return;
     }
 
@@ -2532,9 +2783,8 @@
       }
     }
 
-    const minRequiredWidth = expectedSoloMode ? DOCK_MIN_SOLO_SPLIT_WIDTH : DOCK_MIN_SPLIT_WIDTH;
     const splitRect = typeof split.getBoundingClientRect === 'function' ? split.getBoundingClientRect() : null;
-    if (splitRect && splitRect.width > 0 && splitRect.width < minRequiredWidth) {
+    if (tooNarrowForDock(splitRect?.width, expectedSoloMode, Boolean(home))) {
       teardownPinnedStudioDock();
       return;
     }
@@ -2548,7 +2798,7 @@
       if (plannedHostOp === 'close_aux') {
         // Right sidebar was CLOSED and user clicked Plugins -> Claude Studio (or only redundant Studio tab remains):
         // stay in pinned solo mode and quietly close the native right sidebar back so it does not pop open.
-        const toggleBtn = document.querySelector('[data-testid="toggle-aux-sidebar"]');
+        const toggleBtn = findDockAuxToggle(split, home);
         if (toggleBtn && typeof toggleBtn.click === 'function' && !pinnedDock.auxCloseAttempted) {
           pinnedDock.auxCloseAttempted = true;
           pinnedDock.pendingHostAction = { type: 'close_aux', startedAt: now };
@@ -2635,10 +2885,16 @@
           ro.observe(split);
           if (split.firstElementChild) ro.observe(split.firstElementChild);
           ro.observe(pinnedDock.bodyEl);
-          ro.observe(found.overlay);
           pinnedDock.resizeObserver = ro;
         } catch {}
       }
+    }
+
+    // React can replace the overlay without replacing the split on route changes.
+    if (pinnedDock.resizeObserver && pinnedDock.observedOverlay !== found.overlay) {
+      if (pinnedDock.observedOverlay) pinnedDock.resizeObserver.unobserve?.(pinnedDock.observedOverlay);
+      pinnedDock.resizeObserver.observe(found.overlay);
+      pinnedDock.observedOverlay = found.overlay;
     }
 
     if (dockEl.parentElement !== split) {
@@ -2659,8 +2915,9 @@
   return {
     openRightSidecarPane, openStudioPane, syncPinRightPane, pinnedDock,
     detachAllThemeSyncIframes, detachAllConvoSyncIframes, teardownPinnedStudioDock,
-    syncAllStudioIframesHostTheme, syncAllStudioIframesHostFocus, ensureHostThemeBodyObserved, ensureHostThemeObserver,
+    syncAllStudioIframesHostTheme, syncAllStudioIframesHostFocus, notifyStudioIframesActivityHint, syncStudioActivityDomHint, ensureHostThemeBodyObserved, ensureHostThemeObserver,
     teardownHostThemeObserver, onWindowHostThemeMessage, invalidateHostSidecarPluginsCache,
+    discoverHostSidecarPlugins, isSidecarCurrentlyActive, openSidebarSidecar,
     getPinnedToolbarPlugins, hydrateToolbarPluginIcons, togglePinnedSidecarPlugin,
     toggleToolbarPluginPin, syncPluginsSubmenuPinButtons, findActiveTitlebarToolbar,
     teardownToolbarPinnedPlugins, syncToolbarPinnedPlugins, setPinnedDockCollapsed,

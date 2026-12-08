@@ -4,10 +4,10 @@
 })(function createMascotAndBadges(runtime) {
   const {
     usageCore, mascotCore, crabAssets, isUsageStatsEnabled, setTimeout, clearTimeout, getLang,
-    uiText, fmtBucketReset, sameCascadeId, motionReduced, activeTrajCache,
+    uiText, fmtBucketReset, fmtBucketResetCompact, sameCascadeId, motionReduced, activeTrajCache,
     getKnownMaxContextForCard, createEmptyConvoData, resolveCardConvoData, closeContextPopover,
     formatCompactK, escapeHtml, getRingTelemetryForCard, fillCompactCommand, ringDasharray,
-    singleRingSvg, dualRingSvg, quotaTag, compactQuotaHtml, openContextPopover,
+    singleRingSvg, dualRingSvg, quotaTag, quotaBucketLabelHtml, compactQuotaHtml, openContextPopover,
     getDomConvoSignal, scheduleSync,
   } = runtime;
 
@@ -18,6 +18,7 @@
     strip: null,
     stage: mascotCore.freshStage(Date.now()),
     wasRunning: false,
+    cascadeId: '',
     anchor: null,
   };
 
@@ -257,9 +258,19 @@
     } catch {}
   }
 
+  function resetCrabStage() {
+    const stage = crabState.stage;
+    if (stage.timer) clearTimeout(stage.timer);
+    if (stage.animation) stage.animation.cancel();
+    if (stage.press) {
+      try { crabState.root?.querySelector('.ag-cs-crab-hit')?.releasePointerCapture?.(stage.press.id); } catch {}
+    }
+    crabState.wasRunning = false;
+    crabState.stage = mascotCore.freshStage(Date.now());
+  }
+
   function unmountCrab() {
-    if (crabState.stage.timer) clearTimeout(crabState.stage.timer);
-    if (crabState.stage.animation) crabState.stage.animation.cancel();
+    resetCrabStage();
     if (crabState.root && crabState.root.parentElement) crabState.root.parentElement.removeChild(crabState.root);
     if (crabState.anchor) {
       crabState.anchor.removeAttribute('data-ag-cs-crab-anchor');
@@ -271,14 +282,37 @@
     crabState.sprite = null;
     crabState.strip = null;
     crabState.anchor = null;
-    crabState.stage = mascotCore.freshStage(Date.now());
+    crabState.cascadeId = '';
   }
 
-  function syncCrab(activeCard, activeInfo) {
+  function hasComposerRunControl(card) {
+    const boxSelector = '[data-testid="agent-input-box"]';
+    const viewSelector = '[data-testid="conversation-view"]';
+    const excluded = '[hidden], [inert], [aria-hidden="true"], [data-visible="false"], .hidden, [contenteditable="true"]';
+    const inputBox = card.closest(boxSelector);
+    if (!card.isConnected || !inputBox || (!card.closest(viewSelector) && card.closest('.agy-home')) ||
+        card.closest(excluded) || runtime.isOwnPluginNode(card)) return false;
+
+    // A native stop in this card is positive evidence; a generic cancel label,
+    // a descendant running-items panel, or a historical response isn't.
+    for (const btn of card.querySelectorAll('button[data-testid="input-cancel-button"], button[data-testid="stop-button"]')) {
+      if (btn.closest(boxSelector) === inputBox && btn.closest('.surface-composer-card') === card &&
+          !runtime.isOwnPluginNode(btn) && !btn.closest(excluded) &&
+          !btn.closest('fieldset[disabled]') && !btn.disabled &&
+          btn.getAttribute('aria-disabled') !== 'true') return true;
+    }
+    return false;
+  }
+
+  function syncCrab(activeCard, activeInfo, cascadeId = '') {
     if (runtime.cfg.mascot !== 'crab' || !activeCard) {
       unmountCrab();
       return;
     }
+    if (crabState.root && (crabState.anchor !== activeCard || crabState.cascadeId !== cascadeId)) {
+      resetCrabStage();
+    }
+    crabState.cascadeId = cascadeId;
     syncConvoCrabAttr(activeCard);
     let needsStep = false;
     if (!crabState.root) {
@@ -296,13 +330,18 @@
       needsStep = true;
     }
     const now = Date.now();
+    const domRunning =
+      !activeInfo?.hasError && !activeInfo?.isRunning && !activeInfo?.isThinking && hasComposerRunControl(activeCard);
+    const effectiveInfo = mascotCore.resolveEffectiveActiveInfo(activeInfo, domRunning);
+    // Removing a stop control also happens on cancel/navigation. Only the existing
+    // trajectory-driven running edge can trigger the completion moment.
     const isRunning = Boolean(activeInfo?.isRunning);
     if (crabState.wasRunning && !isRunning) {
-      mascotCore.takeMoment(crabState.stage, activeInfo?.hasError ? 'error' : 'attention', now);
+      mascotCore.takeMoment(crabState.stage, effectiveInfo?.hasError ? 'error' : 'attention', now);
       needsStep = true;
     }
     crabState.wasRunning = isRunning;
-    const nextLevel = mascotCore.levelFromActiveInfo(activeInfo);
+    const nextLevel = mascotCore.levelFromActiveInfo(effectiveInfo);
     if (!crabState.stage.level || crabState.stage.level.state !== nextLevel.state) {
       crabState.stage.level = nextLevel;
       needsStep = true;
@@ -887,7 +926,21 @@
     return bar;
   }
 
-  function syncTopQuota(hud, card, buckets, windows, ui, key) {
+  function isQuotaPillIntact(btn, buckets, quotaLabelMode) {
+    const arcs = btn.querySelectorAll('circle[data-quota-level]');
+    const labels = btn.querySelectorAll('span[data-quota-level]');
+    if (arcs.length !== buckets.length || labels.length !== buckets.length) return false;
+    for (let i = 0; i < buckets.length; i++) {
+      const b = buckets[i];
+      const label = labels[i];
+      if (quotaLabelMode === 'reset' && b.resetCompact) {
+        if (!label.querySelector('.ag-cs-quota-reset') || label.firstChild?.nodeType !== 3) return false;
+      }
+    }
+    return true;
+  }
+
+  function syncTopQuota(hud, card, buckets, windows, ui, quotaLabelMode, key) {
     let btn = hud.quota;
     if (!buckets.length) {
       if (btn) {
@@ -918,19 +971,25 @@
       hud.row.insertBefore(btn, hud.compact);
       hud.row.setAttribute('data-hud-quota', '1');
     }
-    if (btn._agCsQuotaKey === key) return;
-    btn._agCsQuotaKey = key;
+    const ringStyle = runtime.cfg?.quotaRingStyle === 'apple' ? 'apple' : 'claude';
+    const fullKey = `${key}|${ringStyle}|${quotaLabelMode}`;
+    const intact = isQuotaPillIntact(btn, buckets, quotaLabelMode);
+    if (btn._agCsQuotaKey === fullKey && intact) return;
     const tip = buckets.map(b => ui.quotaTipRow(b)).join('\n');
     btn.setAttribute('data-quota-tip', tip);
     btn.setAttribute('aria-label', ui.tabQuotas + ': ' + tip);
     if (runtime.quotaTipOwner === btn && runtime.quotaTip.textContent !== tip) runtime.quotaTip.textContent = tip;
-    if (btn._agCsRingCount !== buckets.length) {
-      btn._agCsRingCount = buckets.length;
+    const ringSig = `${buckets.length}|${ringStyle}`;
+    const arcs = btn.querySelectorAll('circle[data-quota-level]');
+    const labels = btn.querySelectorAll('span[data-quota-level]');
+    if (btn._agCsRingCount !== ringSig || arcs.length !== buckets.length || labels.length !== buckets.length) {
+      btn._agCsRingCount = ringSig;
       btn.innerHTML = (windows?.isDual ? dualRingSvg(windows) : singleRingSvg(buckets[0].remainingPct, buckets[0].color, buckets[0]))
-        + `<span>${compactQuotaHtml(buckets, ui)}</span>`;
+        + `<span>${compactQuotaHtml(buckets, ui, quotaLabelMode)}</span>`;
+      btn._agCsQuotaKey = fullKey;
       return;
     }
-    btn.querySelectorAll('circle[data-quota-level]').forEach((arc, i) => {
+    arcs.forEach((arc, i) => {
       const b = buckets[buckets.length - 1 - i]; // SVG paints weekly first; labels start with 5h.
       arc.setAttribute('stroke', b.color);
       arc.setAttribute('stroke-opacity', b.remainingPct > 0 ? '1' : '0');
@@ -938,10 +997,24 @@
       arc.setAttribute('data-quota-level', b.level);
       arc.setAttribute('data-ring-window', b.window);
     });
-    btn.querySelectorAll('span[data-quota-level]').forEach((label, i) => {
-      label.setAttribute('data-quota-level', buckets[i].level);
-      label.textContent = quotaTag(buckets[i], ui) + ' ' + Math.round(buckets[i].remainingPct) + '%';
+    labels.forEach((label, i) => {
+      const b = buckets[i];
+      runtime.setAttrIfChanged(label, 'data-quota-level', b.level);
+      const em = label.querySelector('.ag-cs-quota-reset');
+      const pct = Math.round(b.remainingPct) + '%';
+      if (quotaLabelMode === 'reset' && b.resetCompact) {
+        if (!em || label.firstChild?.nodeType !== 3) {
+          label.innerHTML = quotaBucketLabelHtml(b, ui, quotaLabelMode);
+        } else {
+          if (label.firstChild.data !== pct + ' ') label.firstChild.data = pct + ' ';
+          if (em.textContent !== b.resetCompact) em.textContent = b.resetCompact;
+        }
+      } else {
+        const text = quotaTag(b, ui) + ' ' + pct;
+        if (em || label.textContent !== text) label.textContent = text;
+      }
     });
+    btn._agCsQuotaKey = fullKey;
   }
 
   function syncSurroundHud(card, footer, data, precomputedTelemetry = null) {
@@ -981,8 +1054,8 @@
       const ctxUsedPctRound = Math.round(ring.contextUsedPct);
       const isLowCtx = Boolean((d.calls > 0 || ring.usedTokens > 0) && ring.contextRemainingPct <= 20);
       const lowCtxAttr = isLowCtx ? (ring.contextRemainingPct <= 10 ? 'danger' : 'warn') : '';
-      if (lowCtxAttr) topBar.setAttribute('data-ctx-low', lowCtxAttr);
-      else topBar.removeAttribute('data-ctx-low');
+      if (lowCtxAttr) runtime.setAttrIfChanged(topBar, 'data-ctx-low', lowCtxAttr);
+      else runtime.removeAttrIfPresent(topBar, 'data-ctx-low');
       const ctxColor = ctxRemPctRound <= 10 ? '#dc3c3d' : ctxRemPctRound <= 30 ? 'var(--ag-cs-warn-fg, #9a5b13)' : '#257de0';
       const windows = ring.dualQuota;
       const buckets = [];
@@ -992,13 +1065,16 @@
         if (windows?.outer) buckets.push(windows.outer);
         if (!buckets.length) {
           const level = remaining <= 10 ? 'danger' : remaining <= 30 ? 'warn' : 'ok';
+          const source = { resetSeconds: activeQuota.effectiveResetSeconds };
           buckets.push({ window: 'unknown', remainingPct: remaining, level,
             color: level === 'danger' ? '#dc3c3d' : level === 'warn' ? '#fbb315' : '#257de0',
-            resetIn: fmtBucketReset(activeQuota.bWeek, lang) });
+            resetIn: fmtBucketReset(source, lang), resetCompact: fmtBucketResetCompact(source) });
         }
       }
-      const quotaKey = buckets.map(b => `${b.window}:${b.remainingPct}:${b.resetIn}`).join('|');
-      const topKey = `${topBarMode}|${ctxRemPctRound}|${ctxUsedPctRound}|${lowCtxAttr}|${ring.remainingTokens}|${totalW}|${ring.usedTokens}|${d.sysTokens || 0}|${d.toolsTokens || 0}|${chatMsgs}|${d.toolResultsTokens || 0}|${d.overheadTokens || 0}|${draftEst.tokens}|${Math.round(d.cacheHitPct || 0)}|${topSpeed}|${lang}|${runtime.cfg.hudTopBarQuota}|${remaining}|${quotaKey}`;
+      const quotaLabelMode = runtime.cfg?.hudTopBarQuotaLabel === 'reset' ? 'reset' : 'window';
+      const quotaKey = buckets.map(b => `${b.window}:${b.remainingPct}:${b.resetIn}:${b.resetCompact}`).join('|');
+      const ringStyle = runtime.cfg.quotaRingStyle === 'apple' ? 'apple' : 'claude';
+      const topKey = `${topBarMode}|${ctxRemPctRound}|${ctxUsedPctRound}|${lowCtxAttr}|${ring.remainingTokens}|${totalW}|${ring.usedTokens}|${d.sysTokens || 0}|${d.toolsTokens || 0}|${chatMsgs}|${d.toolResultsTokens || 0}|${d.overheadTokens || 0}|${draftEst.tokens}|${Math.round(d.cacheHitPct || 0)}|${topSpeed}|${lang}|${runtime.cfg.hudTopBarQuota}|${remaining}|${quotaKey}|${ringStyle}|${quotaLabelMode}`;
       if (topBar.getAttribute('data-ag-cs-top-key') !== topKey) {
         topBar.setAttribute('data-ag-cs-top-key', topKey);
         const hud = topBar._agCsHud;
@@ -1016,9 +1092,11 @@
         [d.sysTokens, d.toolsTokens, chatMsgs, d.toolResultsTokens, d.overheadTokens, draftEst.tokens].forEach((value, i) => {
           hud.segments[i].style.width = pctOf(value) + '%';
         });
-        if (lowCtxAttr) hud.compact.setAttribute('data-ctx-low', lowCtxAttr);
-        else hud.compact.removeAttribute('data-ctx-low');
-        syncTopQuota(hud, card, buckets, windows, ui, lang + '|' + quotaKey);
+        if (lowCtxAttr) runtime.setAttrIfChanged(hud.compact, 'data-ctx-low', lowCtxAttr);
+        else runtime.removeAttrIfPresent(hud.compact, 'data-ctx-low');
+        syncTopQuota(hud, card, buckets, windows, ui, quotaLabelMode, lang + '|' + quotaKey);
+      } else if (buckets.length > 0 && topBar._agCsHud?.quota && !isQuotaPillIntact(topBar._agCsHud.quota, buckets, quotaLabelMode)) {
+        syncTopQuota(topBar._agCsHud, card, buckets, windows, ui, quotaLabelMode, lang + '|' + quotaKey);
       }
     } else if (topBar) {
       topBar.remove();
@@ -1063,8 +1141,10 @@
     let rimBar = card.querySelector('.ag-cs-hud-rim-progress');
     if (runtime.cfg.hudRimProgress === true) {
       if (composerShell) {
-        composerShell.setAttribute('data-ag-cs-rim', '1');
-        composerShell.style.setProperty('--ag-cs-rim-color', ring.color);
+        runtime.setAttrIfChanged(composerShell, 'data-ag-cs-rim', '1');
+        if (composerShell.style.getPropertyValue('--ag-cs-rim-color') !== ring.color) {
+          composerShell.style.setProperty('--ag-cs-rim-color', ring.color);
+        }
       }
       const rimHost = card.querySelector(':scope > div.relative.w-full') || card;
       if (rimHost) {

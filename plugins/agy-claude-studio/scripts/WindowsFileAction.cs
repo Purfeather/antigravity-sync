@@ -10,7 +10,7 @@ using System.Threading;
 
 namespace AgyClaudeStudio
 {
-    // Shared by the compiled watcher and the Node watcher (Windows PowerShell Add-Type).
+    // Used by the Node runtime via the cached native helper or Windows PowerShell Add-Type.
     public static class WindowsFileAction
     {
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -49,34 +49,51 @@ namespace AgyClaudeStudio
             ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".zip", ".tar", ".gz", ".7z"
         };
 
-        public static string Validate(string raw, string mode)
+        public static int ValidateDetailed(string raw, string mode, out string validatedPath)
         {
+            validatedPath = null;
             try
             {
                 if (mode != "open" && mode != "reveal" || raw == null || raw.Length > 4096 ||
                     !raw.StartsWith("file:///", StringComparison.OrdinalIgnoreCase) || raw.StartsWith("file:////") ||
-                    Regex.IsMatch(raw, @"[\x00-\x1f\x7f""\\]")) return null;
+                    Regex.IsMatch(raw, @"[\x00-\x1f\x7f""\\]")) return 1;
                 Uri uri = new Uri(raw, UriKind.Absolute);
-                if (!uri.IsFile || uri.IsUnc || uri.Host.Length != 0) return null;
+                if (!uri.IsFile || uri.IsUnc || uri.Host.Length != 0) return 1;
                 // Decode once, including drive letters encoded by the chat renderer.
                 string path = Uri.UnescapeDataString(raw.Substring(8).Split('#', '?')[0]).Replace('/', '\\');
-                if (!Regex.IsMatch(path, @"^[a-zA-Z]:\\") || Regex.IsMatch(path.Substring(2), @"[:\x00-\x1f\x7f""<>|?*]")) return null;
+                if (!Regex.IsMatch(path, @"^[a-zA-Z]:\\") || Regex.IsMatch(path.Substring(2), @"[:\x00-\x1f\x7f""<>|?*]")) return 1;
                 string root = Path.GetPathRoot(path);
                 DriveType drive = new DriveInfo(root).DriveType;
-                if (drive != DriveType.Fixed && drive != DriveType.Removable && drive != DriveType.CDRom && drive != DriveType.Ram) return null;
+                if (drive != DriveType.Fixed && drive != DriveType.Removable && drive != DriveType.CDRom && drive != DriveType.Ram) return 1;
                 string current = root;
                 FileAttributes attrs = File.GetAttributes(root);
+                if ((attrs & FileAttributes.ReparsePoint) != 0) return 1;
                 foreach (string part in path.Substring(root.Length).Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries))
                 {
-                    if (part.EndsWith(".") || part.EndsWith(" ") || Regex.IsMatch(part, @"^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)", RegexOptions.IgnoreCase)) return null;
+                    if (part.EndsWith(".") || part.EndsWith(" ") || Regex.IsMatch(part, @"^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)", RegexOptions.IgnoreCase)) return 1;
                     current = Path.Combine(current, part);
                     attrs = File.GetAttributes(current);
-                    if ((attrs & FileAttributes.ReparsePoint) != 0) return null;
+                    if ((attrs & FileAttributes.ReparsePoint) != 0) return 1;
                 }
-                if (mode == "open" && (attrs & FileAttributes.Directory) == 0 && !Allowed.Contains(Path.GetExtension(current))) return null;
-                return current;
+                if (mode == "open" && (attrs & FileAttributes.Directory) == 0 && !Allowed.Contains(Path.GetExtension(current))) return 1;
+                validatedPath = current;
+                return 0;
             }
-            catch { return null; }
+            catch (FileNotFoundException) { return 2; }
+            catch (DirectoryNotFoundException) { return 2; }
+            catch { return 1; }
+        }
+
+        public static string Validate(string raw, string mode)
+        {
+            string validatedPath;
+            return ValidateDetailed(raw, mode, out validatedPath) == 0 ? validatedPath : null;
+        }
+
+        public static int ValidateCode(string raw, string mode)
+        {
+            string validatedPath;
+            return ValidateDetailed(raw, mode, out validatedPath);
         }
 
         private static string NormalizeDirForCompare(string dirPath)

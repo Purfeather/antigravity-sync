@@ -33,6 +33,7 @@ import {
   getAiTranslateConfigApi,
   saveAiTranslateConfigApi,
   testAiTranslateApi,
+  listOpenAiModelsApi,
 } from './server/integrations.mjs';
 import { getLiveTasksApi } from './server/live-tasks.mjs';
 import {
@@ -40,6 +41,7 @@ import {
   openInspectorFileApi,
   performEnvironmentActionApi,
 } from './server/workspace-inspector.mjs';
+import { performFileMenuAction } from './server/file-menu.mjs';
 import { readStudioHtml } from './server/html-bundle.mjs';
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, no-cache, must-revalidate', 'Referrer-Policy': 'no-referrer' };
@@ -80,16 +82,19 @@ function registerStudioApis(app, ResponseClass = globalThis.Response) {
   api('/api/ai-translate/read', () => getAiTranslateConfigApi());
   api('/api/ai-translate/save', async (data) => saveAiTranslateConfigApi(data));
   api('/api/ai-translate/test', async (data) => testAiTranslateApi(data));
+  api('/api/ai-translate/models', async (data) => listOpenAiModelsApi(data));
   api('/api/live-tasks', async (data) =>
     getLiveTasksApi({
       conversationId: String(data?.conversationId || '').trim(),
       unbound: Boolean(data?.unbound),
+      fresh: Boolean(data?.fresh),
     })
   );
   api('/api/side-question/open', async (data) => openSideQuestionInHost(data));
   api('/api/conversation-inspector', async (data) => {
     return getConversationInspectorApi({ conversationId: String(data?.conversationId || '').trim() });
   });
+  api('/api/file-menu/action', (data) => performFileMenuAction(data));
   api('/api/open-file', async (data) => openInspectorFileApi(data));
   api('/api/env/action', async (data) => performEnvironmentActionApi(data));
   api('/api/scripts/list', () => getScriptsApi());
@@ -113,12 +118,15 @@ async function startStudioSidecar() {
   if (!process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN?.trim()) {
     throw new Error('Missing Antigravity sidecar UI token');
   }
+  // Module-relative assets and absolute state paths have been resolved by now.
+  // Do not change the cwd (or the proxy environment) just by importing this API.
+  cdp.prepareBackgroundProcess();
   try {
     lifecycle.cleanupLegacyFlatRootFiles(PLUGIN_ROOT_DIR);
   } catch {}
   const { Response, SidecarApp } = await import('sidecar_sdk');
   const app = new SidecarApp();
-  app.page('/', () => new Response(readStudioHtml(), {
+  app.page('/', () => new Response(readStudioHtml(cdp.readConfig().palette), {
     status: 200,
     contentType: 'text/html; charset=utf-8',
     headers: NO_STORE_HEADERS,
@@ -194,7 +202,6 @@ function isSameEntryPath(a, b) {
 const invokedPath = process.argv[1] ? safeRealpath(process.argv[1]) : '';
 const currentPath = safeRealpath(fileURLToPath(import.meta.url));
 if (isSameEntryPath(invokedPath, currentPath)) {
-  cdp.prepareBackgroundProcess();
   startStudioSidecar().catch((err) => {
     console.error('[agy-claude-studio sidecar] failed:', err?.message || err);
     process.exit(1);
@@ -234,6 +241,7 @@ export {
   getAiTranslateConfigApi,
   saveAiTranslateConfigApi,
   testAiTranslateApi,
+  listOpenAiModelsApi,
   getScriptsApi,
   upsertScriptApi,
   deleteScriptApi,

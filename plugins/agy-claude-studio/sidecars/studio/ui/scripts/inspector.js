@@ -21,6 +21,8 @@
     let isConversationUnbound = false;
     let chatSelectionVersion = 0;
     let chatPollTimer = null;
+    let inspectorPollTimer = null;
+    let pendingWakeConfirm = false;
     // A newly mounted dock may not own the keyboard (the host editor does).
     // Do not mistake that for a blurred window until an actual host blur event.
     let chatFrameFocused = window.parent !== window || document.hasFocus?.() !== false;
@@ -39,8 +41,17 @@
       if (msg.type === 'ag-cs:host-focus' && typeof msg.focused === 'boolean') {
         if (msg.focused === chatFrameFocused) return;
         chatFrameFocused = msg.focused;
-        if (chatFrameFocused) refreshChatData();
-        else scheduleChatPoll();
+        if (chatFrameFocused) refreshChatData({ fresh: true });
+        else scheduleChatPoll({ rescheduleInspector: true });
+        return;
+      }
+      if (msg.type === 'ag-cs:activity-hint') {
+        if (!isChatVisible()) return;
+        pendingWakeConfirm = msg.running === true;
+        void loadLiveTasks({ fresh: true });
+        if (msg.running === false) {
+          void loadConversationInspector();
+        }
         return;
       }
       if (msg.type !== 'ag-cs:active-conversation') return;
@@ -60,7 +71,9 @@
       chatSelectionVersion += 1;
       closeEnvPopover();
       hideBranchTooltip();
-      inspectorState = null;
+      // The first host binding can confirm the same conversation already
+      // resolved by CDP. Do not tear down that valid snapshot.
+      if (nextUnbound || inspectorState?.conversationId !== nextCid) inspectorState = null;
       renderConversationInspector();
       liveTasksState = {
         ...liveTasksState,
@@ -72,6 +85,7 @@
     });
 
     let inspectorState = null;
+    let lastInspectorRender = '';
     const inspectorExpanded = { mcp: false, skills: false, connectors: false };
 
     function getInspectorCopy(lang) {
@@ -548,10 +562,33 @@
       pop.style.top = `${Math.round(top)}px`;
     }
 
+    // Project only what the inspector renders, in a fixed order. Wall-clock
+    // checks, summary revisions and object key insertion order are not UI.
+    function inspectorRenderKey(data, lang, pending, contextPending) {
+      const env = data?.environment || {};
+      const ctx = data?.context || {};
+      return JSON.stringify([
+        lang, pending, contextPending, data?.conversationId, inspectorExpanded,
+        env.workspaceName, env.parentPath, env.fullPath, env.branch, env.isWorktree, env.inferredRecent,
+        env.worktreePath, env.repoWebUrl, env.platform, env.isGitHub,
+        env.worktrees?.map(w => [w.path, w.branch, w.active, w.inferredRecent, w.relPath, w.name]),
+        ctx.available, ctx.modelName, ctx.usedTokens, ctx.maxTokens, ctx.usedPct, ctx.freeTokens, ctx.freePct,
+        ctx.segments?.map(s => [s.key, s.tokens, s.pct]),
+        data?.mcpTools?.map(t => [t.name, t.server]),
+        data?.skills?.map(s => s.name), data?.rules?.map(r => r.name),
+        data?.connectors?.map(c => [c.name, c.toolCount]),
+      ]);
+    }
+
     function renderConversationInspector() {
       const lang = currentConfig?.language || 'zh-CN';
-      const ic = getInspectorCopy(lang);
       const data = inspectorState;
+      const pending = !data && !isConversationUnbound;
+      const contextPending = !isConversationUnbound && !data?.unbound && !data?.contextEmpty && !data?.context?.available;
+      const key = inspectorRenderKey(data, lang, pending, contextPending);
+      if (key === lastInspectorRender) return;
+      lastInspectorRender = key;
+      const ic = getInspectorCopy(lang);
 
       const setText = (id, val) => {
         const el = document.getElementById(id);
@@ -699,14 +736,14 @@
         }
       } else {
         if (pctEl) pctEl.textContent = '—';
-        if (ratioEl) ratioEl.textContent = ic.noContext;
+        if (ratioEl) ratioEl.textContent = contextPending ? '…' : ic.noContext;
         if (barEl) barEl.innerHTML = '';
         if (rowsEl) rowsEl.innerHTML = '';
       }
 
       // Expandable MCP tools list
       const mcpTools = Array.isArray(data?.mcpTools) ? data.mcpTools : [];
-      setText('cd-mcp-count', String(mcpTools.length));
+      setText('cd-mcp-count', pending ? '…' : String(mcpTools.length));
       const mcpBtn = document.getElementById('cd-mcp-toggle');
       const mcpList = document.getElementById('cd-mcp-list');
       if (mcpBtn && mcpList) {
@@ -740,7 +777,7 @@
       // Expandable Skills & Rules list
       const skills = Array.isArray(data?.skills) ? data.skills : [];
       const rules = Array.isArray(data?.rules) ? data.rules : [];
-      setText('cd-skills-count', String(skills.length + rules.length));
+      setText('cd-skills-count', pending ? '…' : String(skills.length + rules.length));
       const skBtn = document.getElementById('cd-skills-toggle');
       const skList = document.getElementById('cd-skills-list');
       if (skBtn && skList) {
@@ -786,7 +823,7 @@
 
       // Connectors
       const connectors = Array.isArray(data?.connectors) ? data.connectors : [];
-      setText('cd-conn-count', ic.connectedCount(connectors.length));
+      setText('cd-conn-count', pending ? '…' : ic.connectedCount(connectors.length));
       const connBtn = document.getElementById('cd-conn-toggle');
       const connList = document.getElementById('cd-conn-list');
       if (connBtn && connList) {
@@ -823,36 +860,67 @@
     // intermediate one. The version also handles A -> B -> A and unbinding.
     function createChatLoader(path, makeBody, accept, boundOnly = false) {
       let pending = null;
-      return function () {
-        if (!pending) {
-          pending = Promise.resolve().then(async () => {
-            try {
-              while (isChatVisible() && !(boundOnly && isConversationUnbound)) {
-                const version = chatSelectionVersion;
-                try {
-                  const res = await apiFetch(path, { body: JSON.stringify(makeBody()) });
-                  const data = res.ok ? await res.json() : null;
-                  if (version === chatSelectionVersion && data?.ok) accept(data);
-                } catch {}
-                if (version === chatSelectionVersion) break;
-              }
-            } finally {
-              pending = null;
-            }
-          });
+      let rerun = false;
+      let nextFresh = false;
+      return function (opts) {
+        const wantsFresh = Boolean(opts?.fresh);
+        if (wantsFresh) nextFresh = true;
+        if (pending) {
+          if (wantsFresh) rerun = true;
+          return pending;
         }
+        pending = Promise.resolve().then(async () => {
+          try {
+            while (isChatVisible() && !(boundOnly && isConversationUnbound)) {
+              const version = chatSelectionVersion;
+              const fresh = nextFresh;
+              nextFresh = false;
+              rerun = false;
+              try {
+                const res = await apiFetch(path, { body: JSON.stringify(makeBody({ fresh })) });
+                const data = res.ok ? await res.json() : null;
+                if (version === chatSelectionVersion && data?.ok) accept(data);
+              } catch {}
+              if (version === chatSelectionVersion && !rerun) break;
+            }
+          } finally {
+            pending = null;
+          }
+        });
         return pending;
       };
     }
 
-    const loadConversationInspector = createChatLoader('/api/conversation-inspector',
-      () => ({ conversationId: activeConversationId }),
-      (data) => {
-        inspectorState = data;
-        renderConversationInspector();
-      }, true);
+    function acceptInspectorSnapshot(data) {
+      const id = data.conversationId || '';
+      if (isConversationUnbound || (activeConversationId && id !== activeConversationId)) return;
+      const previous = inspectorState;
+      if (previous?.conversationId && !id && !data.unbound) return; // foreground lookup temporarily unavailable
+      if (id && previous?.conversationId === id) {
+        if (data.available === false) return;
+        // The index can omit the workspace even when other sections succeed.
+        // An explicit [] workspace list is authoritative; a missing field isn't.
+        if (data.workspaceKnown === false && previous.environment?.fullPath) {
+          const workspaceRules = previous.rules?.filter(rule => rule.scope === 'workspace') || [];
+          data = { ...data, environment: previous.environment,
+            rules: data.rules ? [...data.rules.filter(rule => rule.scope !== 'workspace'), ...workspaceRules] : previous.rules };
+        }
+        if (previous.context?.available && !(data.context?.available && data.context.maxTokens > 0) && !data.contextEmpty) {
+          data = { ...data, context: previous.context };
+        }
+        data = { ...previous, ...data }; // Other omitted sections are not a request to clear them.
+      } else if (previous?.conversationId) {
+        closeEnvPopover();
+        hideBranchTooltip();
+      }
+      inspectorState = data;
+      renderConversationInspector();
+    }
 
-    document.getElementById('btn-inspector-refresh')?.addEventListener('click', refreshChatData);
+    const loadConversationInspector = createChatLoader('/api/conversation-inspector',
+      () => ({ conversationId: activeConversationId }), acceptInspectorSnapshot, true);
+
+    document.getElementById('btn-inspector-refresh')?.addEventListener('click', () => refreshChatData({ fresh: true }));
     document.getElementById('cd-env-ws-row')?.addEventListener('click', (e) => {
       e.stopPropagation();
       openEnvPopover('workspace', e.currentTarget);
@@ -946,7 +1014,7 @@
     if (scriptsSecEl && scriptsHeadEl) {
       scriptsHeadEl.addEventListener('click', () => toggleGroupCollapse('scripts', scriptsSecEl, scriptsHeadEl));
     }
-    document.getElementById('btn-live-tasks-refresh')?.addEventListener('click', () => void loadLiveTasks());
+    document.getElementById('btn-live-tasks-refresh')?.addEventListener('click', () => void loadLiveTasks({ fresh: true }));
     document.getElementById('btn-script-add')?.addEventListener('click', () => openScriptForm(null));
     document.getElementById('btn-script-cancel')?.addEventListener('click', closeScriptForm);
     document.getElementById('btn-script-save')?.addEventListener('click', () => void triggerSaveScript());
@@ -976,31 +1044,79 @@
 
     let chatFrameVisible = isStudioFrameVisible();
 
-    function scheduleChatPoll() {
-      clearTimeout(chatPollTimer);
-      chatPollTimer = null;
+    function isWaitingFirstToken(runningList) {
+      return Array.isArray(runningList) && runningList.some((item) => {
+        const act = item?.activity;
+        return act?.kind === 'waiting_ttft' || (act?.kind === 'thinking' && !act?.detail);
+      });
+    }
+
+    function scheduleInspectorPoll() {
+      clearTimeout(inspectorPollTimer);
+      inspectorPollTimer = null;
       if (!isChatVisible()) return;
       const running = liveTasksState.running?.length > 0;
       const delay = running
-        ? (chatFrameFocused ? 5000 : 15000)
+        ? (chatFrameFocused ? 6000 : 20000)
         : (chatFrameFocused ? 20000 : 60000);
-      chatPollTimer = setTimeout(refreshChatData, delay);
+      inspectorPollTimer = setTimeout(() => {
+        inspectorPollTimer = null;
+        if (!isChatVisible()) return;
+        Promise.resolve(loadConversationInspector()).finally(() => {
+          if (isChatVisible() && !inspectorPollTimer) scheduleInspectorPoll();
+        });
+      }, delay);
     }
 
-    function refreshChatData() {
+    function scheduleChatPoll(opts) {
       clearTimeout(chatPollTimer);
       chatPollTimer = null;
+      if (!isChatVisible()) {
+        clearTimeout(inspectorPollTimer);
+        inspectorPollTimer = null;
+        return;
+      }
+      const runningList = Array.isArray(liveTasksState.running) ? liveTasksState.running : [];
+      const running = runningList.length > 0;
+      const waitingTtft = isWaitingFirstToken(runningList);
+      const overrideDelay = Number(opts?.liveDelayMs || 0);
+      const delay = overrideDelay > 0
+        ? overrideDelay
+        : waitingTtft
+        ? (chatFrameFocused ? 1500 : 4000)
+        : running
+        ? (chatFrameFocused ? 2500 : 8000)
+        : (chatFrameFocused ? 20000 : 60000);
+      const nextFresh = Boolean(opts?.liveFresh || waitingTtft);
+      chatPollTimer = setTimeout(() => {
+        chatPollTimer = null;
+        if (!isChatVisible()) return;
+        void loadLiveTasks(nextFresh ? { fresh: true } : undefined);
+      }, delay);
+      if (!inspectorPollTimer || opts?.rescheduleInspector) {
+        scheduleInspectorPoll();
+      }
+    }
+
+    function refreshChatData(opts) {
+      clearTimeout(chatPollTimer);
+      chatPollTimer = null;
+      clearTimeout(inspectorPollTimer);
+      inspectorPollTimer = null;
       if (!isChatVisible()) return;
-      void loadConversationInspector();
-      void loadLiveTasks(); // Reschedules the single chat poll after the read settles.
+      const freshOpts = opts?.fresh ? { fresh: true } : undefined;
+      Promise.resolve(loadConversationInspector()).finally(() => {
+        if (isChatVisible() && !inspectorPollTimer) scheduleInspectorPoll();
+      });
+      void loadLiveTasks(freshOpts); // Reschedules the live-tasks poll after the read settles.
     }
 
     function onChatFrameVisibilityChange() {
       const visible = isStudioFrameVisible();
       if (visible === chatFrameVisible) return;
       chatFrameVisible = visible;
-      if (visible) refreshChatData();
-      else scheduleChatPoll(); // Cancel the timer; visibility/resize will resume it.
+      if (visible) refreshChatData({ fresh: true });
+      else scheduleChatPoll(); // Cancel the timers; visibility/resize will resume them.
     }
     document.addEventListener('visibilitychange', onChatFrameVisibilityChange);
     // In an embedded sidecar iframe, clicking back into the Antigravity chat box
@@ -1010,12 +1126,12 @@
     if (window.parent === window) {
       window.addEventListener('blur', () => {
         chatFrameFocused = false;
-        scheduleChatPoll();
+        scheduleChatPoll({ rescheduleInspector: true });
       });
     }
     window.addEventListener('focus', () => {
       if (chatFrameFocused) return;
       chatFrameFocused = true;
-      refreshChatData();
+      refreshChatData({ fresh: true });
     });
     refreshChatData();

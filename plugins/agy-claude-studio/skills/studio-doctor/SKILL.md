@@ -12,6 +12,8 @@ description: >-
 
 按顺序执行只读排查，定位真正病因后再动手修复：
 
+如果只是看不到思考摘要的翻译按钮，先看 Antigravity 的「设置 → 外观 → 对话」是否为「详细」（Detailed）。翻译按钮依附在宿主可展开的思考块上；没有思考块时，不必先查 API Key 或测试连接。
+
 1. **检查安装与配置完整性**：
    - 确认插件目录（`~/.gemini/config/plugins/agy-claude-studio`）关键文件齐全（`plugin.json`、`src/cdp.js`、`src/inject.js`、`src/ui-runtime.js`、`src/style.css`、`src/i18n-core.js`、`src/i18n-locales.js`、`sidecars/studio/main.mjs`）。
    - 检查 `~/.gemini/antigravity/plugin_data/agy-claude-studio/config.json` 是否为合法 JSON，必要时用 `src/cdp.js` 的 `sanitizeConfig` 检查字段合法性（切勿丢失用户配置）。
@@ -25,17 +27,11 @@ description: >-
    - 若用户反馈「在插件管理中禁用 Claude Studio 后重启依然被注入」，先排查是否来自旧版目录进程或未升级至 `v2.2.1+` 的独立安装版；**仅更新插件源码或安装到新目录不会替换旧目录中运行的旧进程**，向用户说明后在确认前提下引导运行旧版卸载入口关闭自启并停止旧进程。
 4. **检查侧边栏（Studio Sidecar）同步问题**：
    - 若用户反馈「改了新开关没保存 / 看不到新功能」，提示可能是 Antigravity 更新插件文件后 sidecar 进程尚未重启，引导用户在插件管理中重载 `Claude Studio` 或重启一次 Antigravity 即可。
-5. **检查 Windows 免 TUN / 非 TUN 进程级代理环境（遇到免 TUN 配置需求、检查更新/词库/元素周期表同步超时或重启后白屏时）**：
-   - 只读检查当前进程与 Windows 用户/系统环境变量中的 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`、`NODE_USE_ENV_PROXY`（注意若值含认证信息须打码，切勿明文输出密码）。
-   - 向用户清晰说明底层原因：在 Windows 下若仅开启系统代理、未开启 TUN 模式，Antigravity 的 Go 内核（`language_server.exe`）和侧栏的 Node.js 22+ `fetch` 默认不读取 Windows 系统代理。
-   - 给出两条干净方案供用户选择：
-     1. **最省心**：在代理客户端中开启 **TUN 模式**；
-     2. **坚持不开 TUN**：通过本地代理启动脚本（支持 `%*` 透传 `--remote-debugging-port=0`）或 Windows 用户环境变量为 Antigravity 进程树配置（以本地端口 `127.0.0.1:7890` 为例）：
-        - `HTTP_PROXY=http://127.0.0.1:7890` 与 `HTTPS_PROXY=http://127.0.0.1:7890`（如需 SOCKS5 可加 `ALL_PROXY`）
-        - `NODE_USE_ENV_PROXY=1`（确保侧栏检查更新、词库更新与元素周期表同步正常联网）
-        - `NO_PROXY=localhost,127.0.0.1,::1`（确保本地 CDP 端口与 `language_server` 回环通信保持直连）
-     - 同步告知用户：从右侧 Claude Studio 面板触发重启时，插件已支持自动安全透传这 5 项白名单代理环境变量，重启后不会丢失代理。
-6. **验证并简明汇报**：给出「问题原因 + 已执行动作 + 当前状态」三行清晰结论。
+5. **Windows 不开 TUN，更新超时或重启后白屏**：
+   - 先只读检查进程与 Windows 用户环境变量中的代理配置。若确认检测到可用本地端口，只用一句话告诉用户；把用户名、密码等凭据打码，不复述代理探测过程。
+   - 优先建议在 Windows「编辑账户的环境变量」直接设置用户变量。按代理客户端的实际端口填写（如 `HTTP_PROXY=http://127.0.0.1:7890` 和 `HTTPS_PROXY=http://127.0.0.1:7890`），支持环境代理的 Node 版本可加 `NODE_USE_ENV_PROXY=1`；在现有 `NO_PROXY` 中补上 `localhost,127.0.0.1,::1`，让本机控制室和调试连接保持直连。让用户完全退出 Antigravity（包括托盘）再打开，不替用户擅自重启。
+   - 如果已经有专用启动脚本，可保留它并透传原有参数；**绝不擅自添加 `--proxy-server` 启动参数**。用户愿意开 TUN 时才把它作为备选。
+6. **验证并简明汇报**：简洁说明原因、已执行动作和当前状态，收尾放一个可直接点开的 [Claude Studio](sidecar://agy-claude-studio/studio/) 控制室链接。
 
 ## 场景 B：自然语言快捷改配置
 
@@ -43,3 +39,5 @@ description: >-
 1. 对照插件目录 `src/cdp.js` 中的 `DEFAULT_CONFIG` 与 `CONFIG_VALIDATORS` 确认合法键名与取值（如 `palette` 取 `claude` / `claude-dark` / `obsidian` / `obsidian-dark` / `host`、`glassEffect`、`language`、`pluginPageTranslate`、`fileLinkContextMenu`、`pinRightPane` 取 `studio` / `off`、`toolbarPluginPin`、`composerRestyle`、`effortSliderStyle` 取 `chatgpt` / `claude` / `off`、`orchestratorSwitch`、`periodicSelector`、`compactPreset`、`compactCustomText`、`mascot`、`geminiLoader`、`smoothCaret`、`homeRipple`、`usageStatsEnabled`、`receivePrerelease` 等）。
 2. 通过 `src/cdp.js` 的 `updateConfigSetting` 安全写入 `config.json`。
 3. 运行 `node src/inject.js` 立即热生效，并告知用户已生效（随时可撤销）。
+
+下次可直接输入 `@Claude Studio`（`@[plugin:agy-claude-studio]`）再描述症状。自然语言修改设置也同样适用；无论走诊断还是调参，收尾都附上 [Claude Studio](sidecar://agy-claude-studio/studio/) 控制室入口。

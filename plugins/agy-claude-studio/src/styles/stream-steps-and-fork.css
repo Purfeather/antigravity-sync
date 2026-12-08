@@ -162,6 +162,11 @@ html[data-ag-cs-style][data-ag-cs-step-timeline="card"] [data-ag-cs-step-body="t
   border-left: 1px solid color-mix(in srgb, var(--muted-foreground, currentColor) 16%, transparent);
 }
 
+/* Release only the native final-turn placeholder after its Worked-for block is closed. */
+html[data-ag-cs-style]:is([data-ag-cs-step-timeline="guide"], [data-ag-cs-step-timeline="card"]) [data-ag-cs-collapsed-last-turn="1"]:last-child {
+  min-height: 0 !important;
+}
+
 /* Worked-for collapsible lightweight summary (::after mount, zero DOM mutation) */
 html[data-ag-cs-style][data-ag-cs-wf-summary="on"] button[data-testid="worked-for-collapsible"][data-ag-cs-wf-text]::after {
   content: attr(data-ag-cs-wf-text);
@@ -185,6 +190,13 @@ html[data-ag-cs-style][data-ag-cs-wf-summary="on"] button[data-testid="worked-fo
   opacity: 0.9;
 }
 
+/* Known flex layout: label span, generated summary, then the trailing chevron.
+   Unknown layouts retain native order; no React child is inserted or moved. */
+html[data-ag-cs-style][data-ag-cs-wf-summary="on"] button[data-testid="worked-for-collapsible"][data-ag-cs-wf-text] > span + svg:last-child {
+  order: 1;
+}
+
+html[data-ag-cs-style][data-ag-cs-wf-summary="on"] button[data-testid="tool-group-collapsible"][data-ag-cs-tool-counts]::after,
 html[data-ag-cs-style][data-ag-cs-wf-summary="on"] [data-ag-cs-wf-row-summary]::after {
   content: attr(data-ag-cs-wf-row-summary);
   display: inline-block;
@@ -204,6 +216,13 @@ html[data-ag-cs-style][data-ag-cs-wf-summary="on"] [data-ag-cs-wf-row-summary]::
   transition: opacity 140ms ease;
 }
 
+html[data-ag-cs-style][data-ag-cs-wf-summary="on"] button[data-testid="tool-group-collapsible"][data-ag-cs-tool-counts]::after {
+  content: attr(data-ag-cs-tool-counts);
+  margin-inline-start: auto;
+  padding-inline-start: 8px;
+}
+
+html[data-ag-cs-style][data-ag-cs-wf-summary="on"] button[data-testid="tool-group-collapsible"][data-ag-cs-tool-counts]:hover::after,
 html[data-ag-cs-style][data-ag-cs-wf-summary="on"] [data-ag-cs-wf-row-summary]:hover::after {
   opacity: 0.9;
 }
@@ -212,6 +231,7 @@ html[data-ag-cs-style][data-ag-cs-wf-summary="on"] [data-ag-cs-wf-row-summary]:h
   html[data-ag-cs-style][data-ag-cs-step-timeline="guide"] [data-ag-cs-step-icon]::before,
   html[data-ag-cs-style][data-ag-cs-step-timeline="card"] [data-ag-cs-step-icon]::before,
   html[data-ag-cs-style][data-ag-cs-wf-summary="on"] button[data-testid="worked-for-collapsible"][data-ag-cs-wf-text]::after,
+  html[data-ag-cs-style][data-ag-cs-wf-summary="on"] button[data-testid="tool-group-collapsible"][data-ag-cs-tool-counts]::after,
   html[data-ag-cs-style][data-ag-cs-wf-summary="on"] [data-ag-cs-wf-row-summary]::after {
     transition: none;
   }

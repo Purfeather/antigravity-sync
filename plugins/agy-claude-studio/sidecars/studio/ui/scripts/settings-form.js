@@ -6,7 +6,388 @@
       });
     }
 
-    function renderForm(cfg, { force = false } = {}) {
+    function isContainedIn(root, node) {
+      if (!root || !node) return false;
+      if (typeof root.contains === 'function') return root.contains(node);
+      let cur = node;
+      while (cur) {
+        if (cur === root) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+
+    function closestRowKey(node) {
+      if (!node) return '';
+      if (typeof node.closest === 'function') {
+        return node.closest('[data-row-key]')?.getAttribute?.('data-row-key') || '';
+      }
+      let cur = node;
+      while (cur) {
+        const rk = cur.getAttribute?.('data-row-key');
+        if (rk) return rk;
+        cur = cur.parentElement;
+      }
+      return '';
+    }
+
+    function createClusterWrapper(parentKey) {
+      const cluster = document.createElement('div');
+      cluster.className = 'setting-cluster';
+      cluster.setAttribute('data-cluster-parent', parentKey);
+      return cluster;
+    }
+
+    function toggleClusterExpanded(clusterKey) {
+      if (expandedClusters.has(clusterKey)) expandedClusters.delete(clusterKey);
+      else expandedClusters.add(clusterKey);
+      const latestCfg = typeof getEffectiveConfig === 'function' ? getEffectiveConfig() : currentConfig;
+      renderForm(latestCfg, { force: true, preserveCompactDraft: true });
+    }
+
+    function buildClusterSummaryBtn(clusterKey, summaryText, isOpen, actionLabel, collapseLabel) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cluster-summary-btn' + (isOpen ? ' is-open' : '');
+      btn.setAttribute('data-cluster-key', clusterKey);
+      btn.setAttribute('aria-expanded', String(isOpen));
+      const txt = document.createElement('span');
+      txt.className = 'cluster-summary-text';
+      txt.textContent = summaryText;
+      const right = document.createElement('span');
+      right.className = 'cluster-summary-right';
+      const lbl = document.createElement('span');
+      lbl.textContent = isOpen ? collapseLabel : actionLabel;
+      const chev = document.createElement('span');
+      chev.className = 'cluster-summary-chev';
+      chev.setAttribute('aria-hidden', 'true');
+      chev.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+      right.append(lbl, chev);
+      btn.append(txt, right);
+      btn.addEventListener('click', () => toggleClusterExpanded(clusterKey));
+      return btn;
+    }
+
+    function buildSubSegControl(key, options, currentVal, ariaLabel) {
+      const wrap = document.createElement('div');
+      wrap.className = 'sub-seg-control';
+      wrap.setAttribute('role', 'group');
+      if (ariaLabel) wrap.setAttribute('aria-label', ariaLabel);
+      for (const [val, label] of options) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isActive = currentVal === val;
+        btn.className = 'sub-seg-btn' + (isActive ? ' is-active' : '');
+        btn.setAttribute('data-seg-key', key);
+        btn.setAttribute('data-seg-val', val);
+        btn.setAttribute('aria-pressed', String(isActive));
+        btn.title = label;
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          const latestCfg = typeof getEffectiveConfig === 'function' ? getEffectiveConfig() : currentConfig;
+          if ((latestCfg?.[key] ?? currentVal) === val) return;
+          void saveOne(key, val);
+        });
+        wrap.appendChild(btn);
+      }
+      return wrap;
+    }
+
+    function formatInlineStatsSummary(cfg, t) {
+      const subT = t.subCluster || {};
+      const ringMode = ['quota', 'quota-used', 'context', 'context-used', 'off'].includes(cfg?.ringMode) ? cfg.ringMode : 'quota';
+      const parts = [subT.ringModeShort?.[ringMode] || getOptionLabel(t.items, 'ringMode', ringMode)];
+      if (ringMode === 'quota' || ringMode === 'quota-used') {
+        const qStyle = cfg?.quotaRingStyle === 'apple' ? 'apple' : 'claude';
+        parts.push(subT.quotaStyleShort?.[qStyle] || getOptionLabel(t.items, 'quotaRingStyle', qStyle));
+      }
+      if (ringMode !== 'off' && cfg?.nativeContextRing !== 'hide' && cfg?.nativeContextRing !== false) {
+        parts.push(subT.nativeRingShort || t.items?.nativeContextRing?.[0] || 'Native Ring');
+      }
+      return parts.filter(Boolean).join(' · ');
+    }
+
+    function formatCompactPresetSummary(cfg, t) {
+      const subT = t.subCluster || {};
+      const presetMode = cfg?.compactPreset || 'clean';
+      const presetLabel = getOptionLabel(t.items, 'compactPreset', presetMode);
+      return `${subT.presetPrefix || ''}${presetLabel}`;
+    }
+
+    function buildSwitchControl(key, checked, disabled, { small = false, ariaLabel = '', onChange = null } = {}) {
+      const sw = document.createElement('label');
+      sw.className = small ? 'switch is-sub-sm' : 'switch';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = Boolean(checked);
+      cb.disabled = Boolean(disabled);
+      if (ariaLabel) cb.setAttribute('aria-label', ariaLabel);
+      cb.addEventListener('change', () => {
+        if (cb.disabled) return;
+        if (typeof onChange === 'function') {
+          onChange(cb);
+          return;
+        }
+        if ((key === 'inlineStats' || key === 'usageStatsEnabled') && !cb.checked) {
+          expandedClusters.delete('inlineStats');
+        }
+        if (key === 'compactEnhance' && !cb.checked) {
+          expandedClusters.delete('compactEnhance');
+          compactDraftDirty = false;
+          compactDraftValue = null;
+        }
+        void saveOne(
+          key,
+          key === 'mascot'
+            ? (cb.checked ? 'crab' : 'off')
+            : key === 'pinRightPane'
+            ? (cb.checked ? 'studio' : 'off')
+            : key === 'nativeContextRing'
+            ? (cb.checked ? 'auto' : 'hide')
+            : cb.checked
+        );
+      });
+      const track = document.createElement('span');
+      track.className = 'switch-track';
+      sw.append(cb, track);
+      return sw;
+    }
+
+    function isSwitchChecked(key, cfg, statsOn) {
+      if (
+        key === 'glassEffect' || key === 'orchestratorSwitch' || key === 'pluginPageTranslate' ||
+        key === 'thoughtTranslate' || key === 'toolbarPluginPin' || key === 'workedForSummary' ||
+        key === 'conversationFork' || key === 'quotaAutoRetry' || key === 'compactEnhance' ||
+        key === 'geminiLoader' || key === 'hudTopBarQuota'
+      ) return cfg[key] !== false;
+      if (key === 'mascot') return cfg[key] === 'crab';
+      if (key === 'pinRightPane') return getEffectivePinRightPane(cfg) === 'studio';
+      if (key === 'nativeContextRing') return cfg[key] !== 'hide' && cfg[key] !== false;
+      if (key === 'sidebarExtensionsSection') return false;
+      if (key === 'usageStatsEnabled') return statsOn;
+      return Boolean(cfg[key]);
+    }
+
+    function getSelectCurrentValue(key, cfg) {
+      if (key === 'compactPreset') return cfg.compactPreset || 'clean';
+      if (key === 'stepTimelineStyle') return cfg.stepTimelineStyle || 'card';
+      if (key === 'hudTopBarMode') return cfg.hudTopBarMode || 'remaining';
+      if (key === 'hudTopBarQuotaLabel') return cfg.hudTopBarQuotaLabel === 'reset' ? 'reset' : 'window';
+      if (key === 'ringMode') {
+        return ['quota', 'quota-used', 'context', 'context-used', 'off'].includes(cfg.ringMode) ? cfg.ringMode : 'quota';
+      }
+      if (key === 'quotaRingStyle') return cfg.quotaRingStyle === 'apple' ? 'apple' : 'claude';
+      return cfg[key];
+    }
+
+    function buildStandardRow(key, cfg, t, statsOn, { attached = false, smallSwitch = false, segmented = false, hideDesc = undefined } = {}) {
+      const itemDef = t.items?.[key];
+      if (!itemDef) return null;
+      const [labelText, descText, options] = itemDef;
+      const dimmed = isRowDimmed(key, cfg);
+      const shouldHideDesc = typeof hideDesc === 'boolean' ? hideDesc : HIDE_DESC_KEYS.has(key);
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.setAttribute('data-row-key', key);
+      if (SUB_ROW_KEYS.has(key)) row.classList.add('is-sub-row');
+      if (attached || ATTACHED_SUB_KEYS.has(key)) row.classList.add('is-attached-sub');
+      if (shouldHideDesc || !descText) row.classList.add('is-compact-row');
+      if (dimmed) row.classList.add('is-dimmed');
+
+      const label = document.createElement('div');
+      label.className = 'row-label';
+      const name = document.createElement('div');
+      name.className = 'row-name';
+      name.textContent = labelText;
+      label.appendChild(name);
+      if (descText && !shouldHideDesc) {
+        const desc = document.createElement('div');
+        desc.className = 'row-desc';
+        desc.textContent = descText;
+        label.appendChild(desc);
+      } else if (descText) {
+        label.title = descText;
+      }
+      row.appendChild(label);
+
+      if (key === 'translationDepth') {
+        row.classList.add('is-stacked');
+        row.appendChild(buildDepthControl(options, cfg.translationDepth || 'full', labelText));
+      } else if (segmented && Array.isArray(options)) {
+        row.classList.add('is-stacked');
+        row.appendChild(buildSubSegControl(key, options, getSelectCurrentValue(key, cfg), labelText));
+      } else if (!options) {
+        row.appendChild(buildSwitchControl(key, isSwitchChecked(key, cfg, statsOn), dimmed, { small: smallSwitch }));
+      } else {
+        const sel = document.createElement('select');
+        sel.disabled = dimmed;
+        const currentVal = getSelectCurrentValue(key, cfg);
+        const langPacks = Array.isArray(lastStatus?.i18nPack?.packs) ? lastStatus.i18nPack.packs : [];
+        for (const [val, text] of options) {
+          const opt = document.createElement('option');
+          opt.value = val;
+          const langPackMeta = key === 'language' ? langPacks.find((p) => p.lang === val) : null;
+          const isMissingLangPack = Boolean(key === 'language' && val !== 'en' && langPackMeta && !langPackMeta.installed);
+          if (isMissingLangPack) {
+            opt.textContent = `${text} (${currentConfig.language === 'en' ? 'Download Below' : currentConfig.language === 'ja' ? '未ダウンロード' : '未下载'})`;
+            if (currentVal !== val) opt.disabled = true;
+          } else {
+            opt.textContent = text;
+          }
+          if (currentVal === val) opt.selected = true;
+          sel.appendChild(opt);
+        }
+        sel.addEventListener('change', () => saveOne(key, sel.value));
+        row.appendChild(sel);
+      }
+      return row;
+    }
+
+    function buildSidebarGlassOpacityRow(cfg, t) {
+      const itemDef = t.items?.sidebarGlassOpacity;
+      if (!itemDef) return null;
+      const [labelText, descText] = itemDef;
+      const isLegacyV2Solid =
+        cfg.sidebarGlass === false &&
+        (!Number.isInteger(cfg.configSchemaVersion) || cfg.configSchemaVersion < 3);
+      const rawOp = isLegacyV2Solid ? 100 : Number(cfg.sidebarGlassOpacity);
+      const curOpacity = Number.isInteger(rawOp) ? Math.max(0, Math.min(100, rawOp)) : 100;
+      const shouldHideDesc = HIDE_DESC_KEYS.has('sidebarGlassOpacity');
+      const rangeRow = document.createElement('div');
+      rangeRow.className = 'row is-stacked is-attached-sub' + (shouldHideDesc ? ' is-compact-row' : '');
+      rangeRow.setAttribute('data-row-key', 'sidebarGlassOpacity');
+
+      const rangeLabel = document.createElement('div');
+      rangeLabel.className = 'row-label';
+      const rangeHead = document.createElement('div');
+      rangeHead.className = 'range-head';
+      const rangeName = document.createElement('div');
+      rangeName.className = 'row-name';
+      rangeName.textContent = labelText;
+      const valBadge = document.createElement('span');
+      valBadge.className = 'range-val';
+      valBadge.textContent = `${curOpacity}%`;
+      rangeHead.append(rangeName, valBadge);
+      rangeLabel.appendChild(rangeHead);
+      if (descText && !shouldHideDesc) {
+        const rangeDesc = document.createElement('div');
+        rangeDesc.className = 'row-desc';
+        rangeDesc.textContent = descText;
+        rangeLabel.appendChild(rangeDesc);
+      } else if (descText) {
+        rangeLabel.title = descText;
+      }
+
+      const rangeCtrl = document.createElement('div');
+      rangeCtrl.className = 'range-control';
+      const slider = document.createElement('input');
+      slider.type = 'range';
+      slider.className = 'claude-range';
+      slider.min = '0';
+      slider.max = '100';
+      slider.step = '1';
+      slider.value = String(curOpacity);
+      slider.setAttribute('aria-label', labelText);
+      slider.style.setProperty('--range-pct', `${curOpacity}%`);
+      slider.addEventListener('pointerdown', () => {
+        sidebarGlassDragging = true;
+        sidebarGlassDraftOpacity = Math.max(0, Math.min(100, Math.round(Number(slider.value) || 0)));
+      });
+      slider.addEventListener('pointerup', () => {
+        sidebarGlassDragging = false;
+        const v = Math.max(0, Math.min(100, Math.round(Number(slider.value) || 0)));
+        if (v === curOpacity) sidebarGlassDraftOpacity = null;
+      });
+      slider.addEventListener('pointercancel', () => {
+        sidebarGlassDragging = false;
+        sidebarGlassDraftOpacity = null;
+        valBadge.textContent = `${curOpacity}%`;
+        slider.value = String(curOpacity);
+        slider.style.setProperty('--range-pct', `${curOpacity}%`);
+        syncHostThemeAttr();
+      });
+      slider.addEventListener('blur', () => {
+        if (!sidebarGlassDragging && Math.max(0, Math.min(100, Math.round(Number(slider.value) || 0))) === curOpacity) {
+          sidebarGlassDraftOpacity = null;
+        }
+      });
+      slider.addEventListener('input', () => {
+        const v = Math.max(0, Math.min(100, Math.round(Number(slider.value) || 0)));
+        sidebarGlassDraftOpacity = v;
+        valBadge.textContent = `${v}%`;
+        slider.style.setProperty('--range-pct', `${v}%`);
+        syncHostThemeAttr();
+      });
+      slider.addEventListener('change', () => {
+        sidebarGlassDragging = false;
+        const v = Math.max(0, Math.min(100, Math.round(Number(slider.value) || 0)));
+        sidebarGlassDraftOpacity = v;
+        void saveOne('sidebarGlassOpacity', v);
+      });
+      rangeCtrl.appendChild(slider);
+      rangeRow.append(rangeLabel, rangeCtrl);
+      return rangeRow;
+    }
+
+    function buildCompactPresetBox(cfg) {
+      const presetMode = cfg.compactPreset || 'clean';
+      if (cfg.compactEnhance === false || presetMode === 'empty') return null;
+      const cpCopy = COMPACT_PRESET_COPY[currentConfig.language] || COMPACT_PRESET_COPY['zh-CN'];
+      const initialText =
+        presetMode === 'clean'
+          ? cpCopy.clean
+          : presetMode === 'dev'
+          ? cpCopy.dev
+          : presetMode === 'continue'
+          ? cpCopy.continue
+          : presetMode === 'handoff'
+          ? cpCopy.handoff
+          : String(cfg.compactCustomText || '');
+      const box = document.createElement('div');
+      box.className = 'compact-preset-box';
+      const ta = document.createElement('textarea');
+      ta.className = 'compact-preset-input';
+      ta.rows = 3;
+      ta.maxLength = 600;
+      ta.placeholder = cpCopy.placeholder;
+      ta.value = compactDraftDirty && compactDraftValue !== null ? compactDraftValue : initialText;
+      const foot = document.createElement('div');
+      foot.className = 'compact-preset-foot';
+      const hint = document.createElement('span');
+      hint.className = 'compact-preset-hint';
+      hint.textContent = cpCopy.hint;
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'compact-preset-save';
+      saveBtn.textContent = cpCopy.saveBtn;
+      saveBtn.disabled =
+        (presetMode !== 'custom' && !compactDraftDirty) ||
+        (presetMode === 'custom' && ta.value.trim() === String(cfg.compactCustomText || '').trim());
+      const commitCustom = () => {
+        const nextText = ta.value.trim();
+        if (presetMode === 'custom' && nextText === String(cfg.compactCustomText || '').trim()) return;
+        compactDraftDirty = false;
+        compactDraftValue = null;
+        saveMany({ compactPreset: 'custom', compactCustomText: nextText }, 'compactPreset');
+      };
+      ta.addEventListener('input', () => {
+        compactDraftDirty = ta.value.trim() !== initialText.trim();
+        compactDraftValue = compactDraftDirty ? ta.value : null;
+        saveBtn.disabled = ta.value.trim() === initialText.trim() && presetMode === 'custom';
+      });
+      ta.addEventListener('keydown', (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+          ev.preventDefault();
+          commitCustom();
+        }
+      });
+      saveBtn.addEventListener('click', commitCustom);
+      foot.append(hint, saveBtn);
+      box.append(ta, foot);
+      return box;
+    }
+
+    function renderForm(cfg, { force = false, preserveCompactDraft = false } = {}) {
       document.documentElement.toggleAttribute('data-sidebar-compact', Boolean(cfg?.sidebarCompact));
       const t = getT();
       const statsOn = isUsageStatsOn(cfg);
@@ -25,8 +406,43 @@
           return;
         }
       }
+      const activeEl = document.activeElement;
+      let focusTarget = null;
+      if (activeEl && isContainedIn(container, activeEl)) {
+        const ctxKey = activeEl.getAttribute?.('data-ctx-key');
+        const clusterKey = activeEl.getAttribute?.('data-cluster-key');
+        const subKey = activeEl.getAttribute?.('data-sub-key');
+        const segKey = activeEl.getAttribute?.('data-seg-key');
+        const segVal = activeEl.getAttribute?.('data-seg-val');
+        const clusterParent = activeEl.closest?.('[data-cluster-parent]')?.getAttribute?.('data-cluster-parent') || '';
+        if (ctxKey) {
+          focusTarget = { kind: 'ctx-pill', key: ctxKey };
+        } else if (clusterKey) {
+          focusTarget = { kind: 'cluster-toggle', key: clusterKey };
+        } else if (subKey) {
+          focusTarget = { kind: 'sub-chip', key: subKey, parentKey: clusterParent };
+        } else if (segKey && segVal) {
+          focusTarget = { kind: 'sub-seg', key: segKey, val: segVal, clusterParent };
+        } else {
+          const rowKey = closestRowKey(activeEl);
+          if (rowKey) {
+            focusTarget = { kind: 'row-control', rowKey, tag: activeEl.tagName, clusterParent };
+          }
+        }
+      }
       lastFormRenderKey = nextKey;
-      compactDraftDirty = false;
+      if (!preserveCompactDraft) {
+        compactDraftDirty = false;
+        compactDraftValue = null;
+      }
+      if (!statsOn || cfg?.inlineStats === false) {
+        expandedClusters.delete('inlineStats');
+      }
+      if (cfg?.compactEnhance === false) {
+        expandedClusters.delete('compactEnhance');
+        compactDraftDirty = false;
+        compactDraftValue = null;
+      }
       container.innerHTML = '';
       for (const group of GROUP_DEFS) {
         const isCollapsed = collapsedGroups.has(group.id);
@@ -134,9 +550,17 @@
             ? group.subgroups.map((s) => [s.beforeKey, s.titleKey])
             : []
         );
+        const consumedKeys = new Set();
+        const subT = t.subCluster || {};
 
         for (const key of renderKeys) {
-          if (key === 'thoughtAutoTranslate') continue;
+          if (
+            consumedKeys.has(key) ||
+            key === 'thoughtAutoTranslate' ||
+            key === 'imageContextMenu' ||
+            key === 'pluginCardContextMenu' ||
+            key === 'fileTreeContextMenu'
+          ) continue;
           const itemDef = t.items[key];
           if (!itemDef) continue;
           const subTitleKey = subgroupMap.get(key);
@@ -148,9 +572,8 @@
             body.appendChild(subEl);
           }
           if (isRowCollapsedByParent(key, cfg)) continue;
-          const [labelText, rawDescText, options] = itemDef;
+          const [labelText, rawDescText] = itemDef;
           const descText = rawDescText;
-          const dimmed = isRowDimmed(key, cfg);
 
           if (key === 'thoughtTranslate') {
             const uiLang = currentConfig.language || 'zh-CN';
@@ -164,7 +587,7 @@
                     auto: 'Automatically translate expanded thought summaries',
                   },
                   opts: [['off', 'Off'], ['manual', 'On Demand'], ['auto', 'Auto']],
-                  warn: 'Auto mode sends frequent requests. Adding an AI Studio key below helps avoid rate limits.',
+                  warn: 'In Auto mode, each expanded summary is sent to your translation provider.',
                 }
               : uiLang === 'ja'
               ? {
@@ -175,7 +598,7 @@
                     auto: '展開された思考サマリーを自動で翻訳します',
                   },
                   opts: [['off', 'オフ'], ['manual', '手動'], ['auto', '自動']],
-                  warn: '自動モードはリクエスト頻度が高いため、下の AI Studio Key 設定をおすすめします',
+                  warn: '自動モードでは、展開した思考サマリーを翻訳サービスに送信します。',
                 }
               : uiLang === 'zh-TW'
               ? {
@@ -186,7 +609,7 @@
                     auto: '展開思考過程時自動呈現譯文',
                   },
                   opts: [['off', '關閉'], ['manual', '按需'], ['auto', '自動']],
-                  warn: '自動模式請求較頻繁，建議配置下方 AI Studio Key 以免觸發限流',
+                  warn: '自動模式會將展開的思考摘要送到翻譯服務。',
                 }
               : uiLang === 'yue'
               ? {
@@ -197,7 +620,7 @@
                     auto: '展開思考過程時自動顯示譯文',
                   },
                   opts: [['off', '關閉'], ['manual', '按需'], ['auto', '自動']],
-                  warn: '自動模式請求比較密，建議配置下方 AI Studio Key 以免觸發限流',
+                  warn: '自動模式會將展開咗嘅思考摘要傳去翻譯服務。',
                 }
               : {
                   title: '翻译模式',
@@ -207,7 +630,7 @@
                     auto: '展开思考过程时自动呈现译文',
                   },
                   opts: [['off', '关闭'], ['manual', '按需'], ['auto', '自动']],
-                  warn: '自动模式请求较频繁，建议配置下方 AI Studio Key 以免触发限流',
+                  warn: '自动模式会将展开的思考摘要发送给翻译服务。',
                 };
 
             const segRow = document.createElement('div');
@@ -220,7 +643,7 @@
             segName.textContent = segMeta.title;
             const segDesc = document.createElement('div');
             segDesc.className = 'row-desc';
-            segDesc.textContent = segMeta.descs[mode] || segMeta.descs.manual;
+            segDesc.textContent = [segMeta.descs[mode] || segMeta.descs.manual, descText].join(' · ');
             segLabel.append(segName, segDesc);
 
             const segCtrl = document.createElement('div');
@@ -247,9 +670,11 @@
               segCtrl.appendChild(b);
             }
             segRow.append(segLabel, segCtrl);
-            body.appendChild(segRow);
 
-            if (mode === 'auto') {
+            if (mode === 'auto' && !isRowCollapsedByParent('thoughtAutoExpand', cfg)) {
+              consumedKeys.add('thoughtAutoExpand');
+              const cluster = createClusterWrapper('thoughtTranslate');
+              cluster.appendChild(segRow);
               const warn = document.createElement('div');
               warn.className = 'ai-tr-warn-banner';
               const icon = document.createElement('span');
@@ -259,176 +684,351 @@
               const msg = document.createElement('span');
               msg.textContent = segMeta.warn;
               warn.append(icon, msg);
-              body.appendChild(warn);
+              cluster.appendChild(warn);
+              const subExpandRow = buildStandardRow('thoughtAutoExpand', cfg, t, statsOn, { attached: true, smallSwitch: true });
+              if (subExpandRow) cluster.appendChild(subExpandRow);
+              body.appendChild(cluster);
+            } else {
+              body.appendChild(segRow);
             }
-
             continue;
           }
 
-          if (key === 'sidebarGlassOpacity') {
-            if (cfg.glassEffect === false) continue;
-            const isLegacyV2Solid =
-              cfg.sidebarGlass === false &&
-              (!Number.isInteger(cfg.configSchemaVersion) || cfg.configSchemaVersion < 3);
-            const rawOp = isLegacyV2Solid ? 100 : Number(cfg.sidebarGlassOpacity);
-            const curOpacity = Number.isInteger(rawOp) ? Math.max(0, Math.min(100, rawOp)) : 100;
-            const rangeRow = document.createElement('div');
-            rangeRow.className = 'row is-stacked is-attached-sub';
-            rangeRow.setAttribute('data-row-key', key);
+          if (key === 'fileLinkContextMenu') {
+            const ctxOn = isAnyContextMenuOn(cfg);
+            const ctxItem = t.items?.contextMenus;
+            const ctxTitle = ctxItem?.[0] || labelText;
+            const ctxDesc = ctxItem?.[1] || descText;
 
-            const rangeLabel = document.createElement('div');
-            rangeLabel.className = 'row-label';
-            const rangeHead = document.createElement('div');
-            rangeHead.className = 'range-head';
-            const rangeName = document.createElement('div');
-            rangeName.className = 'row-name';
-            rangeName.textContent = labelText;
-            const valBadge = document.createElement('span');
-            valBadge.className = 'range-val';
-            valBadge.textContent = `${curOpacity}%`;
-            rangeHead.append(rangeName, valBadge);
-            const rangeDesc = document.createElement('div');
-            rangeDesc.className = 'row-desc';
-            rangeDesc.textContent = descText;
-            rangeLabel.append(rangeHead, rangeDesc);
+            const mainRow = document.createElement('div');
+            mainRow.className = 'row' + (ctxOn ? ' is-compact-row' : '');
+            mainRow.setAttribute('data-row-key', 'contextMenus');
 
-            const rangeCtrl = document.createElement('div');
-            rangeCtrl.className = 'range-control';
-            const slider = document.createElement('input');
-            slider.type = 'range';
-            slider.className = 'claude-range';
-            slider.min = '0';
-            slider.max = '100';
-            slider.step = '1';
-            slider.value = String(curOpacity);
-            slider.setAttribute('aria-label', labelText);
-            slider.style.setProperty('--range-pct', `${curOpacity}%`);
-            slider.addEventListener('pointerdown', () => {
-              sidebarGlassDragging = true;
-              sidebarGlassDraftOpacity = Math.max(0, Math.min(100, Math.round(Number(slider.value) || 0)));
+            const mainLabel = document.createElement('div');
+            mainLabel.className = 'row-label';
+            const mainName = document.createElement('div');
+            mainName.className = 'row-name';
+            mainName.textContent = ctxTitle;
+            mainLabel.appendChild(mainName);
+            if (ctxDesc && !ctxOn) {
+              const mainDesc = document.createElement('div');
+              mainDesc.className = 'row-desc';
+              mainDesc.textContent = ctxDesc;
+              mainLabel.appendChild(mainDesc);
+            } else if (ctxDesc) {
+              mainLabel.title = ctxDesc;
+            }
+
+            const sw = buildSwitchControl('contextMenus', ctxOn, false, {
+              ariaLabel: ctxTitle,
+              onChange: (cb) => {
+                const latestCfg = typeof getEffectiveConfig === 'function' ? getEffectiveConfig() : currentConfig;
+                const nextVal = !isAnyContextMenuOn(latestCfg);
+                cb.checked = nextVal;
+                const updates = Object.fromEntries(CONTEXT_MENU_KEYS.map((k) => [k, nextVal]));
+                void saveMany(updates, 'contextMenus');
+              },
             });
-            slider.addEventListener('pointerup', () => {
-              sidebarGlassDragging = false;
-              const v = Math.max(0, Math.min(100, Math.round(Number(slider.value) || 0)));
-              if (v === curOpacity) sidebarGlassDraftOpacity = null;
-            });
-            slider.addEventListener('pointercancel', () => {
-              sidebarGlassDragging = false;
-              sidebarGlassDraftOpacity = null;
-              valBadge.textContent = `${curOpacity}%`;
-              slider.value = String(curOpacity);
-              slider.style.setProperty('--range-pct', `${curOpacity}%`);
-              syncHostThemeAttr();
-            });
-            slider.addEventListener('blur', () => {
-              if (!sidebarGlassDragging && Math.max(0, Math.min(100, Math.round(Number(slider.value) || 0))) === curOpacity) {
-                sidebarGlassDraftOpacity = null;
+            mainRow.append(mainLabel, sw);
+
+            if (ctxOn) {
+              const cluster = createClusterWrapper('contextMenus');
+              cluster.appendChild(mainRow);
+
+              const subRow = document.createElement('div');
+              subRow.className = 'row is-stacked is-attached-sub';
+              subRow.setAttribute('data-row-key', 'contextMenuTypes');
+
+              const grid = document.createElement('div');
+              grid.className = 'ctx-menu-grid';
+              grid.setAttribute('role', 'group');
+              grid.setAttribute('aria-label', ctxTitle);
+
+              for (const subKey of CONTEXT_MENU_KEYS) {
+                const subOn = cfg?.[subKey] !== false;
+                const pillLabel = t.contextMenuPills?.[subKey] || t.items?.[subKey]?.[0] || subKey;
+                const fullLabel = t.items?.[subKey]?.[0] || pillLabel;
+                const pillBtn = document.createElement('button');
+                pillBtn.type = 'button';
+                pillBtn.className = 'ctx-menu-pill' + (subOn ? ' is-on' : '');
+                pillBtn.setAttribute('role', 'switch');
+                pillBtn.setAttribute('aria-checked', String(subOn));
+                pillBtn.setAttribute('data-ctx-key', subKey);
+                pillBtn.title = fullLabel;
+
+                const dot = document.createElement('span');
+                dot.className = 'ctx-menu-pill-dot';
+                dot.setAttribute('aria-hidden', 'true');
+
+                const lbl = document.createElement('span');
+                lbl.className = 'ctx-menu-pill-lbl';
+                lbl.textContent = pillLabel;
+
+                pillBtn.append(dot, lbl);
+                pillBtn.addEventListener('click', () => {
+                  const latestCfg = typeof getEffectiveConfig === 'function' ? getEffectiveConfig() : currentConfig;
+                  const nextSubOn = !(latestCfg?.[subKey] !== false);
+                  void saveOne(subKey, nextSubOn);
+                });
+                grid.appendChild(pillBtn);
               }
-            });
-            slider.addEventListener('input', () => {
-              const v = Math.max(0, Math.min(100, Math.round(Number(slider.value) || 0)));
-              sidebarGlassDraftOpacity = v;
-              valBadge.textContent = `${v}%`;
-              slider.style.setProperty('--range-pct', `${v}%`);
-              syncHostThemeAttr();
-            });
-            slider.addEventListener('change', () => {
-              sidebarGlassDragging = false;
-              const v = Math.max(0, Math.min(100, Math.round(Number(slider.value) || 0)));
-              sidebarGlassDraftOpacity = v;
-              void saveOne('sidebarGlassOpacity', v);
-            });
-            rangeCtrl.appendChild(slider);
-            rangeRow.append(rangeLabel, rangeCtrl);
-            body.appendChild(rangeRow);
+              subRow.appendChild(grid);
+              cluster.appendChild(subRow);
+              body.appendChild(cluster);
+            } else {
+              body.appendChild(mainRow);
+            }
             continue;
           }
 
-          const row = document.createElement('div');
-          row.className = 'row';
-          row.setAttribute('data-row-key', key);
-          if (SUB_ROW_KEYS.has(key)) row.classList.add('is-sub-row');
-          if (ATTACHED_SUB_KEYS.has(key)) row.classList.add('is-attached-sub');
-          if (dimmed) row.classList.add('is-dimmed');
-
-          const label = document.createElement('div');
-          label.className = 'row-label';
-          const name = document.createElement('div');
-          name.className = 'row-name';
-          name.textContent = labelText;
-          const desc = document.createElement('div');
-          desc.className = 'row-desc';
-          desc.textContent = descText;
-          label.appendChild(name);
-          label.appendChild(desc);
-          row.appendChild(label);
-
-          if (!options) {
-            const sw = document.createElement('label');
-            sw.className = 'switch';
-            const cb = document.createElement('input');
-            cb.type = 'checkbox';
-            cb.checked =
-              key === 'glassEffect' || key === 'orchestratorSwitch' || key === 'pluginPageTranslate' || key === 'thoughtTranslate' || key === 'fileLinkContextMenu' || key === 'toolbarPluginPin' || key === 'workedForSummary' || key === 'conversationFork' || key === 'quotaAutoRetry' || key === 'compactEnhance' || key === 'geminiLoader' || key === 'hudTopBarQuota'
-                ? cfg[key] !== false
-                : key === 'mascot'
-                ? cfg[key] === 'crab'
-                : key === 'pinRightPane'
-                ? getEffectivePinRightPane(cfg) === 'studio'
-                : key === 'nativeContextRing'
-                ? cfg[key] !== 'hide' && cfg[key] !== false
-                : key === 'usageStatsEnabled'
-                ? statsOn
-                : Boolean(cfg[key]);
-            cb.disabled = dimmed;
-            cb.addEventListener('change', () =>
-              saveOne(
-                key,
-                key === 'mascot'
-                  ? (cb.checked ? 'crab' : 'off')
-                  : key === 'pinRightPane'
-                  ? (cb.checked ? 'studio' : 'off')
-                  : key === 'nativeContextRing'
-                  ? (cb.checked ? 'auto' : 'hide')
-                  : cb.checked
-              )
-            );
-            const track = document.createElement('span');
-            track.className = 'switch-track';
-            sw.appendChild(cb);
-            sw.appendChild(track);
-            row.appendChild(sw);
-          } else {
-            const sel = document.createElement('select');
-            sel.disabled = dimmed;
-            const currentVal =
-              key === 'compactPreset'
-                ? cfg.compactPreset || 'clean'
-                : key === 'stepTimelineStyle'
-                ? cfg.stepTimelineStyle || 'card'
-                : key === 'hudTopBarMode'
-                ? cfg.hudTopBarMode || 'remaining'
-                : key === 'ringMode'
-                ? (['quota', 'quota-used', 'context', 'context-used', 'off'].includes(cfg.ringMode) ? cfg.ringMode : 'quota')
-                : cfg[key];
-            for (const [val, text] of options) {
-              const opt = document.createElement('option');
-              opt.value = val;
-              const langPacks = Array.isArray(lastStatus?.i18nPack?.packs) ? lastStatus.i18nPack.packs : [];
-              const langPackMeta = key === 'language' ? langPacks.find((p) => p.lang === val) : null;
-              const isMissingLangPack = Boolean(key === 'language' && val !== 'en' && langPackMeta && !langPackMeta.installed);
-              if (isMissingLangPack) {
-                opt.textContent = `${text} (${currentConfig.language === 'en' ? 'Download Below' : currentConfig.language === 'ja' ? '未ダウンロード' : '未下载'})`;
-                if (currentVal !== val) opt.disabled = true;
-              } else {
-                opt.textContent = text;
-              }
-              if (currentVal === val) opt.selected = true;
-              sel.appendChild(opt);
+          if (key === 'glassEffect') {
+            consumedKeys.add('sidebarGlassOpacity');
+            const mainRow = buildStandardRow('glassEffect', cfg, t, statsOn);
+            if (cfg.glassEffect !== false) {
+              const cluster = createClusterWrapper('glassEffect');
+              if (mainRow) cluster.appendChild(mainRow);
+              const opacityRow = buildSidebarGlassOpacityRow(cfg, t);
+              if (opacityRow) cluster.appendChild(opacityRow);
+              body.appendChild(cluster);
+            } else if (mainRow) {
+              body.appendChild(mainRow);
             }
-            sel.addEventListener('change', () => saveOne(key, sel.value));
-            row.appendChild(sel);
+            continue;
           }
+
+          if (key === 'composerRestyle') {
+            consumedKeys.add('placeholderStyle');
+            const mainRow = buildStandardRow('composerRestyle', cfg, t, statsOn);
+            if (Boolean(cfg.composerRestyle)) {
+              const cluster = createClusterWrapper('composerRestyle');
+              if (mainRow) cluster.appendChild(mainRow);
+              const subRow = buildStandardRow('placeholderStyle', cfg, t, statsOn, { attached: true, segmented: true });
+              if (subRow) cluster.appendChild(subRow);
+              body.appendChild(cluster);
+            } else if (mainRow) {
+              body.appendChild(mainRow);
+            }
+            continue;
+          }
+
+          if (key === 'effortSliderStyle') {
+            consumedKeys.add('effortAccent');
+            const mainRow = buildStandardRow('effortSliderStyle', cfg, t, statsOn);
+            if (cfg.effortSliderStyle === 'claude') {
+              const cluster = createClusterWrapper('effortSliderStyle');
+              if (mainRow) cluster.appendChild(mainRow);
+              const accentRow = buildStandardRow('effortAccent', cfg, t, statsOn, { attached: true, smallSwitch: true });
+              if (accentRow) cluster.appendChild(accentRow);
+              body.appendChild(cluster);
+            } else if (mainRow) {
+              body.appendChild(mainRow);
+            }
+            continue;
+          }
+
+          if (key === 'compactEnhance') {
+            consumedKeys.add('compactPreset');
+            const mainRow = buildStandardRow('compactEnhance', cfg, t, statsOn);
+            if (cfg.compactEnhance !== false) {
+              const isOpen = expandedClusters.has('compactEnhance');
+              const cluster = createClusterWrapper('compactEnhance');
+              if (mainRow) {
+                const lbl = mainRow.querySelector('.row-label');
+                if (lbl) {
+                  lbl.classList.add('cluster-parent-trigger');
+                  lbl.addEventListener('click', () => toggleClusterExpanded('compactEnhance'));
+                }
+                cluster.appendChild(mainRow);
+              }
+              cluster.appendChild(
+                buildClusterSummaryBtn(
+                  'compactEnhance',
+                  formatCompactPresetSummary(cfg, t),
+                  isOpen,
+                  subT.edit || '编辑',
+                  subT.collapse || '收起'
+                )
+              );
+              if (isOpen) {
+                const drawer = document.createElement('div');
+                drawer.className = 'cluster-drawer';
+                const presetRow = buildStandardRow('compactPreset', cfg, t, statsOn, { attached: true });
+                if (presetRow) drawer.appendChild(presetRow);
+                const presetBox = buildCompactPresetBox(cfg);
+                if (presetBox) drawer.appendChild(presetBox);
+                cluster.appendChild(drawer);
+              }
+              body.appendChild(cluster);
+            } else {
+              expandedClusters.delete('compactEnhance');
+              if (mainRow) body.appendChild(mainRow);
+            }
+            continue;
+          }
+
+          if (key === 'inlineStats') {
+            consumedKeys.add('ringMode');
+            consumedKeys.add('quotaRingStyle');
+            consumedKeys.add('nativeContextRing');
+            const mainRow = buildStandardRow('inlineStats', cfg, t, statsOn);
+            if (cfg.inlineStats !== false) {
+              const isOpen = expandedClusters.has('inlineStats');
+              const cluster = createClusterWrapper('inlineStats');
+              if (mainRow) {
+                const lbl = mainRow.querySelector('.row-label');
+                if (lbl) {
+                  lbl.classList.add('cluster-parent-trigger');
+                  lbl.addEventListener('click', () => toggleClusterExpanded('inlineStats'));
+                }
+                cluster.appendChild(mainRow);
+              }
+              cluster.appendChild(
+                buildClusterSummaryBtn(
+                  'inlineStats',
+                  formatInlineStatsSummary(cfg, t),
+                  isOpen,
+                  subT.configure || '配置',
+                  subT.collapse || '收起'
+                )
+              );
+              if (isOpen) {
+                const drawer = document.createElement('div');
+                drawer.className = 'cluster-drawer';
+                const ringRow = buildStandardRow('ringMode', cfg, t, statsOn, { attached: true });
+                if (ringRow) drawer.appendChild(ringRow);
+                if (!isRowCollapsedByParent('quotaRingStyle', cfg)) {
+                  const styleRow = buildStandardRow('quotaRingStyle', cfg, t, statsOn, { attached: true, segmented: true });
+                  if (styleRow) drawer.appendChild(styleRow);
+                }
+                if (!isRowCollapsedByParent('nativeContextRing', cfg)) {
+                  const nativeRow = buildStandardRow('nativeContextRing', cfg, t, statsOn, { attached: true, smallSwitch: true });
+                  if (nativeRow) drawer.appendChild(nativeRow);
+                }
+                cluster.appendChild(drawer);
+              }
+              body.appendChild(cluster);
+            } else {
+              expandedClusters.delete('inlineStats');
+              if (mainRow) body.appendChild(mainRow);
+            }
+            continue;
+          }
+
+          if (key === 'hudTopBar') {
+            consumedKeys.add('hudTopBarMode');
+            consumedKeys.add('hudTopBarQuota');
+            consumedKeys.add('hudTopBarQuotaLabel');
+            const mainRow = buildStandardRow('hudTopBar', cfg, t, statsOn);
+            if (cfg.hudTopBar === true) {
+              const cluster = createClusterWrapper('hudTopBar');
+              if (mainRow) cluster.appendChild(mainRow);
+
+              const subRow = document.createElement('div');
+              subRow.className = 'row is-stacked is-attached-sub';
+              subRow.setAttribute('data-row-key', 'hudTopBarControls');
+
+              const chipRow = document.createElement('div');
+              chipRow.className = 'sub-chip-row';
+              chipRow.setAttribute('role', 'group');
+              chipRow.setAttribute('aria-label', labelText);
+
+              // Chip 1: Cycle hudTopBarMode (remaining <-> used)
+              const curMode = cfg.hudTopBarMode === 'used' ? 'used' : 'remaining';
+              const modeDef = t.items?.hudTopBarMode;
+              const modeTitle = modeDef?.[0] || 'hudTopBarMode';
+              const modeDesc = modeDef?.[1] || '';
+              const modeBtn = document.createElement('button');
+              modeBtn.type = 'button';
+              modeBtn.className = 'sub-chip-btn is-cycle';
+              modeBtn.setAttribute('data-sub-key', 'hudTopBarMode');
+              modeBtn.setAttribute('aria-label', `${modeTitle}: ${getOptionLabel(t.items, 'hudTopBarMode', curMode)}`);
+              modeBtn.title = modeDesc ? `${modeTitle} — ${modeDesc}` : modeTitle;
+              const modeLbl = document.createElement('span');
+              modeLbl.className = 'sub-chip-lbl';
+              modeLbl.textContent = subT.topBarModeShort?.[curMode] || getOptionLabel(t.items, 'hudTopBarMode', curMode);
+              modeBtn.appendChild(modeLbl);
+              const modeIcon = document.createElement('span');
+              modeIcon.setAttribute('aria-hidden', 'true');
+              modeIcon.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+              modeBtn.appendChild(modeIcon);
+              modeBtn.addEventListener('click', () => {
+                const latestCfg = typeof getEffectiveConfig === 'function' ? getEffectiveConfig() : currentConfig;
+                const latestMode = latestCfg?.hudTopBarMode === 'used' ? 'used' : 'remaining';
+                void saveOne('hudTopBarMode', latestMode === 'used' ? 'remaining' : 'used');
+              });
+              chipRow.appendChild(modeBtn);
+
+              // Chip 2: Toggle hudTopBarQuota
+              const quotaOn = cfg.hudTopBarQuota !== false;
+              const quotaDef = t.items?.hudTopBarQuota;
+              const quotaTitle = quotaDef?.[0] || 'hudTopBarQuota';
+              const quotaDesc = quotaDef?.[1] || '';
+              const quotaBtn = document.createElement('button');
+              quotaBtn.type = 'button';
+              quotaBtn.className = 'sub-chip-btn is-toggle' + (quotaOn ? ' is-on' : '');
+              quotaBtn.setAttribute('role', 'switch');
+              quotaBtn.setAttribute('aria-checked', String(quotaOn));
+              quotaBtn.setAttribute('data-sub-key', 'hudTopBarQuota');
+              quotaBtn.title = quotaDesc ? `${quotaTitle} — ${quotaDesc}` : quotaTitle;
+              const qDot = document.createElement('span');
+              qDot.className = 'sub-chip-dot';
+              qDot.setAttribute('aria-hidden', 'true');
+              const qLbl = document.createElement('span');
+              qLbl.className = 'sub-chip-lbl';
+              qLbl.textContent = subT.topBarQuotaShort || quotaTitle;
+              quotaBtn.append(qDot, qLbl);
+              quotaBtn.addEventListener('click', () => {
+                const latestCfg = typeof getEffectiveConfig === 'function' ? getEffectiveConfig() : currentConfig;
+                const nextQuotaOn = !(latestCfg?.hudTopBarQuota !== false);
+                void saveOne('hudTopBarQuota', nextQuotaOn);
+              });
+              chipRow.appendChild(quotaBtn);
+
+              // Chip 3: Cycle hudTopBarQuotaLabel (window <-> reset) when top bar quota is enabled
+              if (!isRowCollapsedByParent('hudTopBarQuotaLabel', cfg)) {
+                const curLabel = cfg.hudTopBarQuotaLabel === 'reset' ? 'reset' : 'window';
+                const labelDef = t.items?.hudTopBarQuotaLabel;
+                const labelTitle = labelDef?.[0] || 'hudTopBarQuotaLabel';
+                const labelDesc = labelDef?.[1] || '';
+                const labelBtn = document.createElement('button');
+                labelBtn.type = 'button';
+                labelBtn.className = 'sub-chip-btn is-cycle';
+                labelBtn.setAttribute('data-sub-key', 'hudTopBarQuotaLabel');
+                labelBtn.setAttribute('aria-label', `${labelTitle}: ${getOptionLabel(t.items, 'hudTopBarQuotaLabel', curLabel)}`);
+                labelBtn.title = labelDesc ? `${labelTitle} — ${labelDesc}` : labelTitle;
+                const qLabelSpan = document.createElement('span');
+                qLabelSpan.className = 'sub-chip-lbl';
+                qLabelSpan.textContent = subT.topBarQuotaLabelShort?.[curLabel] || getOptionLabel(t.items, 'hudTopBarQuotaLabel', curLabel);
+                labelBtn.appendChild(qLabelSpan);
+                const qLabelIcon = document.createElement('span');
+                qLabelIcon.setAttribute('aria-hidden', 'true');
+                qLabelIcon.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+                labelBtn.appendChild(qLabelIcon);
+                labelBtn.addEventListener('click', () => {
+                  const latestCfg = typeof getEffectiveConfig === 'function' ? getEffectiveConfig() : currentConfig;
+                  const latestLabel = latestCfg?.hudTopBarQuotaLabel === 'reset' ? 'reset' : 'window';
+                  void saveOne('hudTopBarQuotaLabel', latestLabel === 'reset' ? 'window' : 'reset');
+                });
+                chipRow.appendChild(labelBtn);
+              }
+
+              subRow.appendChild(chipRow);
+              cluster.appendChild(subRow);
+              body.appendChild(cluster);
+            } else if (mainRow) {
+              body.appendChild(mainRow);
+            }
+            continue;
+          }
+
+          const row = buildStandardRow(
+            key,
+            cfg,
+            t,
+            statsOn,
+            key === 'usageStatsEnabled' ? { hideDesc: statsOn } : {}
+          );
+          if (!row) continue;
           body.appendChild(row);
 
           if (key === 'language' && Array.isArray(lastStatus?.i18nPack?.packs) && lastStatus.i18nPack.packs.length) {
@@ -575,60 +1175,6 @@
             box.appendChild(listEl);
             body.appendChild(box);
           }
-
-          if (key === 'compactPreset') {
-            const presetMode = cfg.compactPreset || 'clean';
-            if (cfg.compactEnhance !== false && presetMode !== 'empty') {
-              const cpCopy = COMPACT_PRESET_COPY[currentConfig.language] || COMPACT_PRESET_COPY['zh-CN'];
-              const initialText =
-                presetMode === 'clean'
-                  ? cpCopy.clean
-                  : presetMode === 'dev'
-                  ? cpCopy.dev
-                  : presetMode === 'continue'
-                  ? cpCopy.continue
-                  : String(cfg.compactCustomText || '');
-              const box = document.createElement('div');
-              box.className = 'compact-preset-box';
-              const ta = document.createElement('textarea');
-              ta.className = 'compact-preset-input';
-              ta.rows = 3;
-              ta.maxLength = 600;
-              ta.placeholder = cpCopy.placeholder;
-              ta.value = initialText;
-              const foot = document.createElement('div');
-              foot.className = 'compact-preset-foot';
-              const hint = document.createElement('span');
-              hint.className = 'compact-preset-hint';
-              hint.textContent = cpCopy.hint;
-              const saveBtn = document.createElement('button');
-              saveBtn.type = 'button';
-              saveBtn.className = 'compact-preset-save';
-              saveBtn.textContent = cpCopy.saveBtn;
-              saveBtn.disabled = presetMode !== 'custom' || ta.value.trim() === String(cfg.compactCustomText || '').trim();
-              const commitCustom = () => {
-                const nextText = ta.value.trim();
-                if (presetMode === 'custom' && nextText === String(cfg.compactCustomText || '').trim()) return;
-                saveMany({ compactPreset: 'custom', compactCustomText: nextText }, 'compactPreset');
-              };
-              ta.addEventListener('input', () => {
-                compactDraftDirty = ta.value.trim() !== initialText.trim();
-                saveBtn.disabled = ta.value.trim() === initialText.trim() && presetMode === 'custom';
-              });
-              ta.addEventListener('keydown', (ev) => {
-                if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
-                  ev.preventDefault();
-                  commitCustom();
-                }
-              });
-              saveBtn.addEventListener('click', commitCustom);
-              foot.appendChild(hint);
-              foot.appendChild(saveBtn);
-              box.appendChild(ta);
-              box.appendChild(foot);
-              body.appendChild(box);
-            }
-          }
         }
         if (group.id === 'thought') {
           if (cfg.thoughtTranslate !== false) {
@@ -639,6 +1185,44 @@
         }
         sec.appendChild(body);
         container.appendChild(sec);
+      }
+      if (focusTarget) {
+        let restoreEl = null;
+        if (focusTarget.kind === 'ctx-pill') {
+          restoreEl = container.querySelector?.(`button.ctx-menu-pill[data-ctx-key="${focusTarget.key}"]`)
+            || container.querySelector?.('[data-row-key="contextMenus"] input[type="checkbox"]')
+            || container.querySelector?.('[data-row-key="contextMenus"] input');
+        } else if (focusTarget.kind === 'cluster-toggle') {
+          restoreEl = container.querySelector?.(`button.cluster-summary-btn[data-cluster-key="${focusTarget.key}"]`)
+            || container.querySelector?.(`[data-row-key="${focusTarget.key}"] input`);
+        } else if (focusTarget.kind === 'sub-chip') {
+          restoreEl = container.querySelector?.(`button.sub-chip-btn[data-sub-key="${focusTarget.key}"]`)
+            || (focusTarget.key === 'hudTopBarQuotaLabel' ? container.querySelector?.('button.sub-chip-btn[data-sub-key="hudTopBarQuota"]') : null)
+            || (focusTarget.parentKey ? container.querySelector?.(`[data-row-key="${focusTarget.parentKey}"] input`) : null);
+        } else if (focusTarget.kind === 'sub-seg') {
+          restoreEl = container.querySelector?.(`button.sub-seg-btn[data-seg-key="${focusTarget.key}"][data-seg-val="${focusTarget.val}"]`)
+            || container.querySelector?.(`[data-row-key="${focusTarget.key}"] button.sub-seg-btn`)
+            || (focusTarget.clusterParent
+              ? (container.querySelector?.(`button.cluster-summary-btn[data-cluster-key="${focusTarget.clusterParent}"]`)
+                || container.querySelector?.(`[data-row-key="${focusTarget.clusterParent}"] input, [data-row-key="${focusTarget.clusterParent}"] select`))
+              : null);
+        } else if (focusTarget.kind === 'row-control') {
+          const rowNode = container.querySelector?.(`[data-row-key="${focusTarget.rowKey}"]`);
+          if (rowNode) {
+            const tagSel = focusTarget.tag === 'SELECT' ? 'select' : focusTarget.tag === 'BUTTON' ? 'button' : 'input';
+            restoreEl = rowNode.querySelector?.(tagSel) || rowNode.querySelector?.('input, select, button');
+          } else if (focusTarget.clusterParent) {
+            restoreEl = container.querySelector?.(`button.cluster-summary-btn[data-cluster-key="${focusTarget.clusterParent}"]`)
+              || container.querySelector?.(`[data-row-key="${focusTarget.clusterParent}"] input, [data-row-key="${focusTarget.clusterParent}"] select`);
+          }
+        }
+        if (restoreEl && typeof restoreEl.focus === 'function') {
+          try {
+            restoreEl.focus({ preventScroll: true });
+          } catch {
+            restoreEl.focus();
+          }
+        }
       }
       renderNotifySection({ rebuildCreds: !notifyDirty });
       renderSettingsRail();

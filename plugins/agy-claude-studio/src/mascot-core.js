@@ -49,6 +49,14 @@
     return true;
   }
 
+  function resolveEffectiveActiveInfo(activeInfo, domRunning) {
+    if (activeInfo?.hasError || activeInfo?.isRunning || activeInfo?.isThinking) return activeInfo;
+    if (domRunning) {
+      return { ...(activeInfo || {}), isRunning: true, isThinking: true, hasError: false };
+    }
+    return activeInfo || null;
+  }
+
   function levelFromActiveInfo(info) {
     if (!info) return { state: 'idle', animation: 'idle', priority: 1 };
     if (info.hasError) return { state: 'error', animation: 'error', priority: 8 };
@@ -147,6 +155,7 @@
     MOMENTS,
     freshStage,
     takeMoment,
+    resolveEffectiveActiveInfo,
     levelFromActiveInfo,
     decideStage,
     finishStage,

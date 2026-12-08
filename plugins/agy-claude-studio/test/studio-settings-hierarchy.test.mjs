@@ -1,0 +1,633 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import cdp from '../src/cdp.js';
+import { readStudioHtml } from '../sidecars/studio/main.mjs';
+import { matchesSelector } from './helpers/mock-dom.mjs';
+
+const ROOT_DIR = path.resolve(import.meta.dirname, '..');
+
+function readUiFile(...segments) {
+  return fs.readFileSync(path.join(ROOT_DIR, 'sidecars/studio/ui', ...segments), 'utf8');
+}
+
+function createStudioSettingsHarness(initialCfg = {}) {
+  const focusCalls = [];
+  const apiCalls = [];
+  let storedCfg = { ...cdp.DEFAULT_CONFIG, language: 'zh-CN', ...initialCfg };
+
+  const makeEl = (tag) => {
+    const attrs = new Map();
+    const classes = new Set();
+    const listeners = new Map();
+    const el = {
+      nodeType: 1,
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      attrs,
+      style: { setProperty() {} },
+      hasAttribute(k) { return attrs.has(k); },
+      classList: {
+        add(...cs) { cs.forEach((c) => classes.add(c)); },
+        remove(...cs) { cs.forEach((c) => classes.delete(c)); },
+        toggle(c, force) { if (force === undefined ? !classes.has(c) : force) classes.add(c); else classes.delete(c); },
+        contains(c) { return classes.has(c); },
+      },
+      get className() { return Array.from(classes).join(' '); },
+      set className(v) { classes.clear(); for (const c of String(v || '').split(/\s+/).filter(Boolean)) classes.add(c); },
+      get type() { return attrs.get('type') || ''; },
+      set type(v) { attrs.set('type', String(v)); },
+      get childElementCount() { return this.children.length; },
+      set innerHTML(v) {
+        if (v === '') {
+          for (const c of this.children) c.parentElement = null;
+          this.children = [];
+        } else {
+          this._html = String(v);
+        }
+      },
+      get innerHTML() { return this._html || ''; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      focus(opts) {
+        docRef.activeElement = this;
+        focusCalls.push({ node: this, opts });
+      },
+      contains(target) {
+        let cur = target;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      },
+      closest(sel) {
+        let cur = this;
+        while (cur) {
+          if (matchesSelector(cur, sel)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      append(...nodes) { for (const n of nodes) this.appendChild(n); },
+      appendChild(n) {
+        if (n && typeof n === 'object') {
+          n.parentElement = this;
+          this.children.push(n);
+        }
+        return n;
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) || [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      fire(type, ev = {}) {
+        const event = { preventDefault() {}, stopPropagation() {}, ...ev };
+        for (const fn of listeners.get(type) || []) fn(event);
+      },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children || []) {
+            if (matchesSelector(c, sel)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      },
+    };
+    return el;
+  };
+
+  const sectionsEl = makeEl('div');
+  const toastEl = makeEl('div');
+  const docEl = makeEl('html');
+  docEl.toggleAttribute = (k, f) => {
+    if (f) docEl.setAttribute(k, '');
+    else docEl.attrs.delete(k);
+  };
+  const dummyIds = new Map();
+  const docRef = {
+    documentElement: docEl,
+    activeElement: null,
+    createElement: makeEl,
+    createTextNode: (txt) => ({ nodeType: 3, textContent: String(txt || '') }),
+    getElementById: (id) => {
+      if (id === 'sections') return sectionsEl;
+      if (id === 'toast') return toastEl;
+      if (!dummyIds.has(id)) dummyIds.set(id, makeEl('div'));
+      return dummyIds.get(id);
+    },
+  };
+
+  let customFetchHandler = null;
+  const storageMap = new Map();
+  const ctx = vm.createContext({
+    Set, Array, Object, Map, JSON, Math, Number, String, Boolean,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    document: docRef,
+    window: {
+      localStorage: {
+        getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+        setItem: (k, v) => storageMap.set(k, String(v)),
+        removeItem: (k) => storageMap.delete(k),
+      },
+      addEventListener() {},
+      sidecar: {
+        async fetch(url, opts) {
+          if (customFetchHandler) return customFetchHandler(url, opts);
+          const payload = JSON.parse(opts.body);
+          apiCalls.push({ url, payload });
+          if (url === '/api/config') {
+            const updates = payload.updates || { [payload.key]: payload.value };
+            storedCfg = { ...storedCfg, ...updates };
+            return { ok: true, json: async () => ({ ok: true, config: { ...storedCfg } }) };
+          }
+          if (url === '/api/status') {
+            return { ok: true, json: async () => ({ ok: true, config: { ...storedCfg } }) };
+          }
+          return { ok: true, json: async () => ({ ok: true }) };
+        },
+      },
+    },
+    aiTrState: { loaded: true, dirty: true },
+    loadNotifyConfig() {},
+    loadAiTranslateConfig() {},
+    syncHostThemeAttr() {},
+    requestHostThemeFromParent() {},
+    renderStaticChrome() {},
+    renderNotifySection() {},
+    renderSettingsRail() {},
+    buildDepthControl: () => makeEl('div'),
+    buildAiTranslateCard: () => makeEl('div'),
+    hasClearableAiTrKey: () => false,
+    buildAiTranslateClearKeyRow: () => makeEl('div'),
+  });
+
+  const actionsSrc = readUiFile('scripts', 'actions.js');
+  const postActionIdx = actionsSrc.indexOf('    async function postAction(');
+  assert.ok(postActionIdx > 0);
+  vm.runInContext(
+    [
+      ...['localization.js', 'settings-state.js', 'tabs.js', 'theme.js', 'settings-options.js', 'settings-form.js']
+        .map((f) => readUiFile('scripts', f)),
+      actionsSrc.slice(0, postActionIdx),
+    ].join('\n'),
+    ctx,
+  );
+  vm.runInContext('notifyLoaded = true;', ctx);
+  ctx.__initCfg = { ...storedCfg };
+  vm.runInContext('currentConfig = __initCfg; renderForm(currentConfig, { force: true });', ctx);
+
+  return {
+    ctx,
+    sectionsEl,
+    docRef,
+    focusCalls,
+    apiCalls,
+    setCustomFetchHandler: (fn) => { customFetchHandler = fn; },
+    flush: () => new Promise(setImmediate),
+  };
+}
+
+test('Studio settings hierarchy wraps parent-child clusters cleanly across Appearance, Efficiency, Telemetry, and Thought', async () => {
+  const { ctx, sectionsEl, apiCalls, flush } = createStudioSettingsHarness({
+    glassEffect: true,
+    composerRestyle: true,
+    placeholderStyle: 'studio',
+    effortSliderStyle: 'claude',
+    effortAccent: true,
+    usageStatsEnabled: true,
+    inlineStats: true,
+    hudTopBar: true,
+    hudTopBarMode: 'remaining',
+    hudTopBarQuota: true,
+    thoughtTranslate: true,
+    thoughtAutoTranslate: true,
+    thoughtAutoExpand: true,
+    compactEnhance: true,
+  });
+
+  const q = (sel) => sectionsEl.querySelector(sel);
+
+  // Appearance clusters when active
+  assert.ok(q('[data-cluster-parent="glassEffect"] [data-row-key="sidebarGlassOpacity"]'));
+  assert.ok(q('[data-cluster-parent="composerRestyle"] [data-row-key="placeholderStyle"] .sub-seg-control'));
+  assert.ok(q('[data-cluster-parent="effortSliderStyle"] [data-row-key="effortAccent"] .switch.is-sub-sm'));
+
+  // Efficiency clusters
+  assert.ok(q('[data-cluster-parent="contextMenus"] [data-row-key="contextMenuTypes"]'));
+  assert.ok(q('[data-cluster-parent="compactEnhance"] button.cluster-summary-btn[data-cluster-key="compactEnhance"]'));
+
+  // Telemetry clusters
+  assert.ok(q('[data-cluster-parent="inlineStats"] button.cluster-summary-btn[data-cluster-key="inlineStats"]'));
+  assert.ok(q('[data-cluster-parent="hudTopBar"] [data-row-key="hudTopBarControls"] .sub-chip-row'));
+
+  // Thought auto mode cluster
+  assert.ok(q('[data-cluster-parent="thoughtTranslate"] .ai-tr-warn-banner'));
+  assert.ok(q('[data-cluster-parent="thoughtTranslate"] [data-row-key="thoughtAutoExpand"] .switch.is-sub-sm'));
+
+  // Turning parents OFF unwraps clusters cleanly back to flat rows
+  await ctx.saveMany({
+    glassEffect: false,
+    composerRestyle: false,
+    effortSliderStyle: 'chatgpt',
+    hudTopBar: false,
+    thoughtAutoTranslate: false,
+  }, 'glassEffect');
+  await flush();
+
+  assert.equal(q('[data-cluster-parent="glassEffect"]'), null);
+  assert.equal(q('[data-row-key="sidebarGlassOpacity"]'), null);
+  assert.equal(q('[data-cluster-parent="composerRestyle"]'), null);
+  assert.equal(q('[data-row-key="placeholderStyle"]'), null);
+  assert.equal(q('[data-cluster-parent="effortSliderStyle"]'), null);
+  assert.equal(q('[data-row-key="effortAccent"]'), null);
+  assert.equal(q('[data-cluster-parent="hudTopBar"]'), null);
+  assert.equal(q('[data-row-key="hudTopBarControls"]'), null);
+  assert.equal(q('[data-cluster-parent="thoughtTranslate"]'), null);
+  assert.ok(q('[data-row-key="glassEffect"]'));
+  assert.ok(q('[data-row-key="composerRestyle"]'));
+  assert.ok(q('[data-row-key="hudTopBar"]'));
+  assert.ok(q('[data-row-key="thoughtTranslate"]'));
+});
+
+test('inlineStats & compactEnhance collapsible summaries stay collapsed by default, preserve expansion across child saves, and reset on parent OFF', async () => {
+  const { ctx, sectionsEl, docRef, apiCalls, flush } = createStudioSettingsHarness({
+    usageStatsEnabled: true,
+    inlineStats: true,
+    ringMode: 'quota',
+    quotaRingStyle: 'claude',
+    nativeContextRing: 'auto',
+    compactEnhance: true,
+    compactPreset: 'clean',
+  });
+
+  const inlineCluster = () => sectionsEl.querySelector('[data-cluster-parent="inlineStats"]');
+  const inlineSummary = () => inlineCluster()?.querySelector('button.cluster-summary-btn[data-cluster-key="inlineStats"]');
+  const inlineDrawer = () => inlineCluster()?.querySelector('.cluster-drawer');
+
+  // 1. Collapsed by default with live summary
+  assert.equal(inlineSummary().getAttribute('aria-expanded'), 'false');
+  assert.equal(inlineDrawer(), null);
+  const initialSummaryText = inlineSummary().querySelector('.cluster-summary-text').textContent;
+  assert.ok(initialSummaryText.includes('配额剩余') && initialSummaryText.includes('暖调 18px') && initialSummaryText.includes('原生环'));
+
+  // 2. Click summary button -> expands drawer & restores focus to summary button
+  inlineSummary().focus();
+  inlineSummary().fire('click');
+  assert.equal(inlineSummary().getAttribute('aria-expanded'), 'true');
+  assert.ok(inlineDrawer());
+  assert.equal(docRef.activeElement, inlineSummary());
+  assert.ok(inlineDrawer().querySelector('[data-row-key="ringMode"] select'));
+  assert.ok(inlineDrawer().querySelector('[data-row-key="quotaRingStyle"] .sub-seg-control'));
+  assert.ok(inlineDrawer().querySelector('[data-row-key="nativeContextRing"] .switch.is-sub-sm'));
+  assert.ok(
+    inlineDrawer().querySelector('[data-row-key="nativeContextRing"] .row-desc').textContent.includes('→'),
+    'expanded drawer keeps full nativeContextRing host path hint'
+  );
+
+  // 3. Click quotaRingStyle segmented pill -> saves, keeps drawer open, updates summary, restores focus to pill
+  const applePill = inlineDrawer().querySelector('button.sub-seg-btn[data-seg-key="quotaRingStyle"][data-seg-val="apple"]');
+  assert.equal(applePill.getAttribute('aria-pressed'), 'false');
+  applePill.focus();
+  applePill.fire('click');
+  await flush();
+
+  assert.deepEqual(apiCalls.at(-1).payload, { key: 'quotaRingStyle', value: 'apple' });
+  assert.ok(inlineDrawer(), 'drawer remains expanded after saving child option');
+  const updatedApplePill = inlineDrawer().querySelector('button.sub-seg-btn[data-seg-key="quotaRingStyle"][data-seg-val="apple"]');
+  assert.equal(updatedApplePill.getAttribute('aria-pressed'), 'true');
+  assert.equal(docRef.activeElement, updatedApplePill);
+  assert.ok(inlineSummary().querySelector('.cluster-summary-text').textContent.includes('青蓝 22px'));
+
+  // 4. Turn parent inlineStats OFF -> clears expansion; turning ON starts collapsed again
+  const inlineParentCb = inlineCluster().querySelector('[data-row-key="inlineStats"] input');
+  inlineParentCb.checked = false;
+  inlineParentCb.fire('change');
+  await flush();
+  assert.equal(inlineCluster(), null);
+
+  const restoredParentCb = sectionsEl.querySelector('[data-row-key="inlineStats"] input');
+  restoredParentCb.checked = true;
+  restoredParentCb.fire('change');
+  await flush();
+  assert.equal(inlineSummary().getAttribute('aria-expanded'), 'false');
+  assert.equal(inlineDrawer(), null);
+
+  // 5. compactEnhance collapsible summary & drawer
+  const compactCluster = () => sectionsEl.querySelector('[data-cluster-parent="compactEnhance"]');
+  const compactSummary = () => compactCluster()?.querySelector('button.cluster-summary-btn[data-cluster-key="compactEnhance"]');
+  assert.equal(compactSummary().getAttribute('aria-expanded'), 'false');
+  assert.equal(compactCluster().querySelector('.cluster-drawer'), null);
+  assert.ok(compactSummary().querySelector('.cluster-summary-text').textContent.includes('预设：'));
+
+  compactSummary().fire('click');
+  assert.equal(compactSummary().getAttribute('aria-expanded'), 'true');
+  assert.ok(compactCluster().querySelector('.cluster-drawer [data-row-key="compactPreset"] select'));
+  assert.ok(compactCluster().querySelector('.cluster-drawer .compact-preset-box .compact-preset-input'));
+
+  // 6. resetStudioUiPreferences clears expandedClusters
+  ctx.resetStudioUiPreferences();
+  ctx.renderForm(ctx.getEffectiveConfig(), { force: true });
+  assert.equal(compactSummary().getAttribute('aria-expanded'), 'false');
+});
+
+test('hudTopBar 1-line chips and placeholderStyle 2-state segmented control update state and restore focus', async () => {
+  const { sectionsEl, docRef, apiCalls, flush } = createStudioSettingsHarness({
+    composerRestyle: true,
+    placeholderStyle: 'studio',
+    usageStatsEnabled: true,
+    hudTopBar: true,
+    hudTopBarMode: 'remaining',
+    hudTopBarQuota: true,
+  });
+
+  // 1. hudTopBar cycle chips & toggle chip (including hudTopBarQuotaLabel)
+  const modeChip = () => sectionsEl.querySelector('button.sub-chip-btn[data-sub-key="hudTopBarMode"]');
+  const quotaChip = () => sectionsEl.querySelector('button.sub-chip-btn[data-sub-key="hudTopBarQuota"]');
+  const labelChip = () => sectionsEl.querySelector('button.sub-chip-btn[data-sub-key="hudTopBarQuotaLabel"]');
+
+  assert.equal(modeChip().querySelector('.sub-chip-lbl').textContent, '剩余 %');
+  assert.equal(quotaChip().getAttribute('role'), 'switch');
+  assert.equal(quotaChip().getAttribute('aria-checked'), 'true');
+  assert.equal(quotaChip().classList.contains('is-on'), true);
+  assert.equal(labelChip().querySelector('.sub-chip-lbl').textContent, '周期');
+
+  modeChip().focus();
+  modeChip().fire('click');
+  await flush();
+  assert.deepEqual(apiCalls.at(-1).payload, { key: 'hudTopBarMode', value: 'used' });
+  assert.equal(modeChip().querySelector('.sub-chip-lbl').textContent, '已用 %');
+  assert.equal(docRef.activeElement, modeChip());
+
+  labelChip().focus();
+  labelChip().fire('click');
+  await flush();
+  assert.deepEqual(apiCalls.at(-1).payload, { key: 'hudTopBarQuotaLabel', value: 'reset' });
+  assert.equal(labelChip().querySelector('.sub-chip-lbl').textContent, '倒计时');
+  assert.equal(docRef.activeElement, labelChip());
+
+  quotaChip().focus();
+  quotaChip().fire('click');
+  await flush();
+  assert.deepEqual(apiCalls.at(-1).payload, { key: 'hudTopBarQuota', value: false });
+  assert.equal(quotaChip().getAttribute('aria-checked'), 'false');
+  assert.equal(quotaChip().classList.contains('is-on'), false);
+  assert.equal(labelChip(), null, 'hudTopBarQuotaLabel chip hides when hudTopBarQuota is disabled');
+  assert.equal(docRef.activeElement, quotaChip());
+
+  // 2. placeholderStyle 2-state segmented pill
+  const hostSeg = () => sectionsEl.querySelector('button.sub-seg-btn[data-seg-key="placeholderStyle"][data-seg-val="host"]');
+  const studioSeg = () => sectionsEl.querySelector('button.sub-seg-btn[data-seg-key="placeholderStyle"][data-seg-val="studio"]');
+  assert.equal(studioSeg().getAttribute('aria-pressed'), 'true');
+  assert.equal(hostSeg().getAttribute('aria-pressed'), 'false');
+
+  hostSeg().focus();
+  hostSeg().fire('click');
+  await flush();
+  assert.deepEqual(apiCalls.at(-1).payload, { key: 'placeholderStyle', value: 'host' });
+  assert.equal(hostSeg().getAttribute('aria-pressed'), 'true');
+  assert.equal(studioSeg().getAttribute('aria-pressed'), 'false');
+  assert.equal(docRef.activeElement, hostSeg());
+});
+
+test('All 5 locales define subCluster copy and Studio CSS keeps performance guardrails', async () => {
+  const { ctx, sectionsEl, apiCalls, flush } = createStudioSettingsHarness({
+    usageStatsEnabled: true,
+    inlineStats: true,
+    hudTopBar: true,
+    compactEnhance: true,
+  });
+
+  const expectedSummaries = {
+    'zh-CN': { inline: '配额剩余 · 暖调 18px · 原生环', compact: '预设：精简保留（推荐）' },
+    'zh-TW': { inline: '配額剩餘 · 暖調 18px · 原生環', compact: '預設：精簡保留（推薦）' },
+    yue: { inline: '配額剩餘 · 暖調 18px · 原生環', compact: '預設：精簡保留（推薦）' },
+    en: { inline: 'Quota Left · Warm 18px · Native Ring', compact: 'Preset: Clean Focus (Recommended)' },
+    ja: { inline: 'クォータ残 · 暖色 18px · 標準リング', compact: 'プリセット: 精選保持（おすすめ）' },
+  };
+  const TEXTS = vm.runInContext('TEXTS', ctx);
+  for (const lang of ['zh-CN', 'zh-TW', 'yue', 'en', 'ja']) {
+    const subT = TEXTS[lang]?.subCluster;
+    assert.ok(subT?.configure && subT?.edit && subT?.collapse && subT?.presetPrefix, `${lang} defines subCluster action labels`);
+    assert.ok(subT?.nativeRingShort && subT?.topBarQuotaShort, `${lang} defines subCluster short toggle labels`);
+    for (const rm of ['quota', 'quota-used', 'context', 'context-used', 'off']) {
+      assert.ok(subT.ringModeShort?.[rm], `${lang} defines ringModeShort.${rm}`);
+    }
+    for (const qs of ['claude', 'apple']) {
+      assert.ok(subT.quotaStyleShort?.[qs], `${lang} defines quotaStyleShort.${qs}`);
+    }
+    for (const tm of ['remaining', 'used']) {
+      assert.ok(subT.topBarModeShort?.[tm], `${lang} defines topBarModeShort.${tm}`);
+    }
+    for (const ql of ['window', 'reset']) {
+      assert.ok(subT.topBarQuotaLabelShort?.[ql], `${lang} defines topBarQuotaLabelShort.${ql}`);
+    }
+
+    await ctx.saveOne('language', lang);
+    await flush();
+    const inlineText = sectionsEl.querySelector('button.cluster-summary-btn[data-cluster-key="inlineStats"] .cluster-summary-text').textContent;
+    const compactText = sectionsEl.querySelector('button.cluster-summary-btn[data-cluster-key="compactEnhance"] .cluster-summary-text').textContent;
+    assert.equal(inlineText, expectedSummaries[lang].inline, `${lang} renders expected inlineStats summary`);
+    assert.equal(compactText, expectedSummaries[lang].compact, `${lang} renders expected compactEnhance summary`);
+  }
+
+  const controlsCss = readUiFile('styles', 'settings-controls.css');
+  const themeCss = readUiFile('styles', 'theme.css');
+  const html = readStudioHtml();
+
+  assert.doesNotMatch(controlsCss, /:has\(/i);
+  assert.doesNotMatch(controlsCss, /(?:^|[\s{},>+~])\*\s*(?:,[^{]*)?\{[^{}]*\bscrollbar-width\s*:/im);
+  assert.match(controlsCss, /button\.sub-chip-btn\s*\{[^}]*\bwidth:\s*auto\b/s);
+  assert.equal(html.includes('.row.is-sub-row'), false);
+  for (const token of ['--cluster-bg', '--cluster-border', '--cluster-summary-bg', '--cluster-summary-hover', '--cluster-action-fg']) {
+    assert.ok(themeCss.includes(token), `theme.css defines ${token}`);
+  }
+  assert.ok(html.includes('setting-cluster') && html.includes('cluster-summary-btn') && html.includes('sub-chip-btn'));
+});
+
+test('Unsaved /compact draft survives cluster expand/collapse and clears on compactEnhance OFF; rapid toggles and dormancy clear expandedClusters; missing child falls back focus', async () => {
+  const { ctx, sectionsEl, docRef, setCustomFetchHandler, flush } = createStudioSettingsHarness({
+    usageStatsEnabled: true,
+    inlineStats: true,
+    ringMode: 'quota',
+    quotaRingStyle: 'claude',
+    compactEnhance: true,
+    compactPreset: 'clean',
+  });
+
+  // 1. Expand compactEnhance, type an unsaved draft, collapse & reopen -> draft preserved; toggle inlineStats -> draft preserved
+  const compactSummary = () => sectionsEl.querySelector('button.cluster-summary-btn[data-cluster-key="compactEnhance"]');
+  const compactDrawer = () => sectionsEl.querySelector('[data-cluster-parent="compactEnhance"] .cluster-drawer');
+  const inlineSummary = () => sectionsEl.querySelector('button.cluster-summary-btn[data-cluster-key="inlineStats"]');
+
+  compactSummary().fire('click');
+  const ta = compactDrawer().querySelector('.compact-preset-input');
+  ta.value = 'My unsaved compaction directive';
+  ta.fire('input');
+  assert.equal(compactDrawer().querySelector('.compact-preset-save').disabled, false);
+
+  // Collapse compactEnhance -> drawer hides cleanly (not forced open by dirty flag)
+  compactSummary().fire('click');
+  assert.equal(compactDrawer(), null);
+
+  // Toggle another cluster (inlineStats) -> still doesn't wipe compactDraftValue
+  inlineSummary().fire('click');
+  assert.ok(sectionsEl.querySelector('[data-cluster-parent="inlineStats"] .cluster-drawer'));
+
+  // Reopen compactEnhance -> draft text & enabled save button are preserved!
+  compactSummary().fire('click');
+  const reopenedTa = compactDrawer().querySelector('.compact-preset-input');
+  assert.equal(reopenedTa.value, 'My unsaved compaction directive');
+  assert.equal(compactDrawer().querySelector('.compact-preset-save').disabled, false);
+
+  // Turn compactEnhance OFF -> clears draft & expansion
+  const compactSwitch = sectionsEl.querySelector('[data-row-key="compactEnhance"] input');
+  compactSwitch.checked = false;
+  compactSwitch.fire('change');
+  await flush();
+  assert.equal(compactDrawer(), null);
+
+  const compactSwitchBack = sectionsEl.querySelector('[data-row-key="compactEnhance"] input');
+  compactSwitchBack.checked = true;
+  compactSwitchBack.fire('change');
+  await flush();
+  assert.equal(compactSummary().getAttribute('aria-expanded'), 'false');
+  compactSummary().fire('click');
+  assert.notEqual(compactDrawer().querySelector('.compact-preset-input').value, 'My unsaved compaction directive');
+
+  // 2. Focus fallback when conditional child (quotaRingStyle) disappears upon changing ringMode to 'context'
+  const appleBtn = sectionsEl.querySelector('button.sub-seg-btn[data-seg-key="quotaRingStyle"][data-seg-val="apple"]');
+  appleBtn.focus();
+  await ctx.saveOne('ringMode', 'context');
+  await flush();
+  assert.equal(sectionsEl.querySelector('button.sub-seg-btn[data-seg-key="quotaRingStyle"]'), null);
+  assert.equal(docRef.activeElement, inlineSummary(), 'focus falls back to inlineStats summary button when quotaRingStyle hides');
+
+  // 3. Turning usageStatsEnabled OFF clears expandedClusters for inlineStats
+  const usageMasterCb = sectionsEl.querySelector('[data-row-key="usageStatsEnabled"] input');
+  usageMasterCb.checked = false;
+  usageMasterCb.fire('change');
+  await flush();
+  assert.equal(inlineSummary(), null);
+
+  const usageMasterCbBack = sectionsEl.querySelector('[data-row-key="usageStatsEnabled"] input');
+  usageMasterCbBack.checked = true;
+  usageMasterCbBack.fire('change');
+  await flush();
+  assert.equal(inlineSummary().getAttribute('aria-expanded'), 'false', 'inlineStats starts collapsed after usageStatsEnabled dormancy cycle');
+
+  // 4. Rapid inlineStats OFF -> ON before first /api/config resolves still clears expandedClusters
+  inlineSummary().fire('click');
+  assert.equal(inlineSummary().getAttribute('aria-expanded'), 'true');
+  const pending = [];
+  let liveCfg = { ...cdp.DEFAULT_CONFIG, usageStatsEnabled: true, inlineStats: true, ringMode: 'context' };
+  setCustomFetchHandler((url, opts) => {
+    const payload = JSON.parse(opts.body);
+    return new Promise((resolve) => pending.push({ payload, resolve }));
+  });
+
+  const inlineCbOff = sectionsEl.querySelector('[data-row-key="inlineStats"] input');
+  inlineCbOff.checked = false;
+  inlineCbOff.fire('change');
+  await flush();
+  // Before first save resolves, toggle ON immediately
+  inlineCbOff.checked = true;
+  inlineCbOff.fire('change');
+  await flush();
+
+  assert.equal(pending.length, 1);
+  const first = pending.shift();
+  liveCfg = { ...liveCfg, [first.payload.key]: first.payload.value };
+  first.resolve({ ok: true, json: async () => ({ ok: true, config: { ...liveCfg } }) });
+  await flush();
+
+  assert.equal(pending.length, 1);
+  const second = pending.shift();
+  liveCfg = { ...liveCfg, [second.payload.key]: second.payload.value };
+  second.resolve({ ok: true, json: async () => ({ ok: true, config: { ...liveCfg } }) });
+  await flush();
+
+  assert.equal(inlineSummary().getAttribute('aria-expanded'), 'false', 'rapid OFF->ON clears expandedClusters cleanly');
+});
+
+test('Precise subtitle deduplication hides redundant .row-desc (preserving hover title), keeps guidance hints, and moves sidebarExtensionsSection into Labs', async () => {
+  const { ctx, sectionsEl, apiCalls, flush } = createStudioSettingsHarness({
+    receivePrerelease: false,
+    glassEffect: true,
+    composerRestyle: true,
+    effortSliderStyle: 'claude',
+    usageStatsEnabled: true,
+    inlineStats: true,
+    hudTopBar: true,
+    thoughtTranslate: true,
+    thoughtAutoTranslate: true,
+    fileLinkContextMenu: true,
+  });
+
+  const row = (key) => sectionsEl.querySelector(`[data-row-key="${key}"]`);
+
+  // 1. Self-explanatory / control-duplicating rows omit .row-desc and put desc in title tooltip
+  for (const key of [
+    'pinRightPane', 'palette', 'homeLayout', 'sidebarCompact',
+    'glassEffect', 'sidebarGlassOpacity', 'composerRestyle', 'placeholderStyle',
+    'effortSliderStyle', 'effortAccent', 'language', 'translationDepth',
+    'hudTopBar', 'hudBottomBar', 'hudRimProgress', 'thoughtAutoExpand',
+  ]) {
+    const r = row(key);
+    assert.ok(r, `${key} row exists`);
+    assert.equal(r.classList.contains('is-compact-row'), true, `${key} has is-compact-row class`);
+    assert.equal(r.querySelector('.row-desc'), null, `${key} omits redundant .row-desc`);
+    assert.ok(r.querySelector('.row-label')?.title, `${key} preserves full description as hover title`);
+  }
+
+  // 2. Guidance / location / host-path rows preserve visible .row-desc
+  for (const key of ['sidebarPolish', 'periodicSelector', 'toolbarPluginPin', 'conversationFork', 'inlineStats', 'thoughtTranslate']) {
+    const r = row(key);
+    assert.ok(r?.querySelector('.row-desc')?.textContent, `${key} keeps visible guidance .row-desc`);
+  }
+
+  // 3. Conditional descriptions on contextMenus and usageStatsEnabled: hidden when ON, shown when OFF
+  assert.equal(row('contextMenus').querySelector('.row-desc'), null, 'contextMenus hides .row-desc when ON (pills below)');
+  assert.equal(row('usageStatsEnabled').querySelector('.row-desc'), null, 'usageStatsEnabled hides .row-desc when ON (children below)');
+
+  await ctx.saveMany({
+    fileLinkContextMenu: false,
+    imageContextMenu: false,
+    pluginCardContextMenu: false,
+    fileTreeContextMenu: false,
+    usageStatsEnabled: false,
+  }, 'contextMenus');
+  await flush();
+  assert.ok(row('contextMenus').querySelector('.row-desc')?.textContent, 'contextMenus restores .row-desc when OFF');
+  assert.ok(row('usageStatsEnabled').querySelector('.row-desc')?.textContent, 'usageStatsEnabled restores .row-desc when OFF');
+
+  // 4. sidebarExtensionsSection is moved from appearance into labs (gated by receivePrerelease)
+  assert.equal(sectionsEl.querySelector('[data-group-id="appearance"] [data-row-key="sidebarExtensionsSection"]'), null);
+  assert.equal(sectionsEl.querySelector('[data-group-id="labs"] [data-row-key="sidebarExtensionsSection"]'), null);
+  assert.ok(sectionsEl.querySelector('[data-group-id="labs"] .labs-gate'), 'labs shows prerelease gate when receivePrerelease is false');
+
+  await ctx.saveOne('receivePrerelease', true);
+  await flush();
+  const labsExtRow = sectionsEl.querySelector('[data-group-id="labs"] [data-row-key="sidebarExtensionsSection"]');
+  assert.ok(labsExtRow, 'sidebarExtensionsSection renders inside labs when receivePrerelease is true');
+  assert.equal(labsExtRow.querySelector('.row-name')?.textContent, '侧栏 DEMO');
+  assert.equal(labsExtRow.querySelector('.row-desc')?.textContent, '验证中功能，暂不对外开放');
+  assert.ok(labsExtRow.classList.contains('is-dimmed'), 'sidebar DEMO row is dimmed in labs');
+  const labsCb = labsExtRow.querySelector('input');
+  assert.equal(labsCb.checked, false, 'sidebar DEMO switch stays unchecked');
+  assert.equal(labsCb.disabled, true, 'sidebar DEMO switch is disabled');
+  const savesBefore = apiCalls.length;
+  labsCb.checked = true;
+  labsCb.fire('change');
+  await flush();
+  assert.equal(apiCalls.length, savesBefore, 'disabled sidebar DEMO switch ignores change events');
+});

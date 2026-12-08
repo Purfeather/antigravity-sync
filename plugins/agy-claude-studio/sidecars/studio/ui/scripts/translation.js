@@ -1,3 +1,22 @@
+    function buildDepthControl(options, current, label) {
+      const control = document.createElement('div');
+      control.className = 'seg-control depth-control';
+      control.setAttribute('role', 'group');
+      control.setAttribute('aria-label', label);
+      for (const [value, text] of options) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = text;
+        button.className = 'seg-btn' + (value === current ? ' is-active' : '');
+        button.setAttribute('aria-pressed', String(value === current));
+        button.addEventListener('click', () => {
+          if (value !== current) void saveOne('translationDepth', value);
+        });
+        control.appendChild(button);
+      }
+      return control;
+    }
+
     function getAiTrModelNote(modelId, lang = currentConfig.language || 'zh-CN') {
       const table = {
         'gemma-4-26b-a4b-it': {
@@ -34,15 +53,27 @@
       return entry[lang] || entry['zh-CN'] || '';
     }
 
+    const OPENAI_REASONING_EFFORT_VALUES = ['', 'none', 'minimal', 'low', 'medium', 'high'];
+
     const aiTrState = {
       loaded: false,
+      readFailed: false,
       loading: false,
       open: false,
       saving: false,
       testing: false,
       dirty: false,
-      keyRevealed: false,
+      savedConfig: null,
       apiKeyInput: '',
+      openaiModels: [],
+      openaiModelsUrl: '',
+      openaiModelsOpen: false,
+      openaiModelsFilter: '',
+      fetchingModels: false,
+      fetchModelsSeq: 0,
+      openaiModelsStatus: '',
+      openaiModelsError: '',
+      openaiModelsTruncated: false,
       config: {
         hasKey: false,
         keyMasked: '',
@@ -51,24 +82,78 @@
         fallbackModel: 'gemma-4-31b-it',
         longTextModel: 'gemini-3.5-flash-lite',
         customPrompt: '',
-        autoTranslateThoughts: false,
+        provider: 'ai-studio',
+        openaiBaseUrl: '',
+        openaiModel: '',
+        openaiReasoningEffort: '',
       },
       models: AI_TR_DEFAULT_MODELS.slice(),
       testResult: null,
     };
 
+    function resetOpenaiModelsState() {
+      aiTrState.openaiModels = [];
+      aiTrState.openaiModelsUrl = '';
+      aiTrState.openaiModelsOpen = false;
+      aiTrState.openaiModelsFilter = '';
+      aiTrState.fetchingModels = false;
+      aiTrState.fetchModelsSeq += 1;
+      aiTrState.openaiModelsStatus = '';
+      aiTrState.openaiModelsError = '';
+      aiTrState.openaiModelsTruncated = false;
+    }
+
     function getAiTrCopy(lang = currentConfig.language || 'zh-CN') {
       if (lang === 'en') {
         return {
-          title: 'AI Studio Engine',
+          title: 'Translation provider',
+          customSub: 'Use the model name from your service. A key is only needed if the service requires one.',
+          customProvider: 'OpenAI-compatible',
+          endpoint: 'Base URL or endpoint',
+          customModel: 'Model name',
+          noKey: 'No key',
+          invalidEndpoint: 'Use an HTTPS URL, or HTTP on a local address, without credentials, a query or a fragment.',
+          invalidModel: 'Enter the model name from your service (up to 256 characters).',
+          invalidReasoningEffort: 'Choose one of the listed reasoning effort options.',
+          fetchModels: 'Fetch',
+          fetchingModels: 'Fetching…',
+          refreshModels: 'Refresh models',
+          chooseModels: (n) => `Models (${n})`,
+          hideModels: 'Hide',
+          modelsFilterPlaceholder: 'Filter models…',
+          modelsEmpty: 'No models returned by this endpoint; you can still type a model name manually.',
+          modelsNoMatch: 'No matching models',
+          modelsTruncated: (n) => `Showing first ${n} models; filter or enter any name manually.`,
+          modelsFetchErr: (msg) => `Could not fetch models (${msg}). You can still enter a model name manually.`,
+          modelsNeedUrl: 'Enter a base URL or endpoint first.',
+          modelsErrTimeout: 'timed out',
+          modelsErrNetwork: 'network error',
+          modelsErrInvalidResponse: 'invalid response',
+          errFetchUnavailable: 'Network requests are unavailable in this runtime.',
+          errInvalidTranslateConfig: 'Translation settings are incomplete. Check the endpoint URL and model name.',
+          errEmptyResponse: 'The model returned an empty translation. Check the model name or reasoning effort.',
+          errResponseTooLarge: 'response too large',
+          fallbackLabel: 'Fallback: ',
+          fallbackReasoningNoneToMinimal: 'Endpoint does not support none; fell back to minimal',
+          fallbackReasoningOmitted: 'Endpoint does not support this reasoning level; fell back to default',
+          reasoningEffortLabel: 'Reasoning effort',
+          reasoningEffortHint: 'Optional',
+          reasoningEffortOptions: [
+            ['', 'Default (omit)'],
+            ['none', 'None (none)'],
+            ['minimal', 'Minimal (minimal)'],
+            ['low', 'Low (low)'],
+            ['medium', 'Medium (medium)'],
+            ['high', 'High (high)'],
+          ],
+          reasoningEffortNote: 'Make sure your endpoint and model support this reasoning level; otherwise translation falls back to default automatically.',
+          reasoningEffortToast: (level) => `Reasoning effort set to ${level} — please confirm your endpoint supports it`,
           sub: 'Optional key for higher-quality translation; uses Google Translate when unset',
           pillKey: 'Key Saved',
           pillEnv: 'Env Key',
           pillFallback: 'Google Translate',
           keyLabel: 'API Key',
           keyHint: 'Local only',
-          keyEnvHint: 'Using env key',
-          keyPlaceholderNew: 'AIzaSy...',
           keyPlaceholderSaved: 'Enter new key to replace',
           primaryModel: 'Primary Model',
           fallbackModel: 'Fallback Model',
@@ -91,7 +176,7 @@
           btnSave: 'Save',
           btnSaving: 'Saving...',
           btnClearKey: 'Clear Key',
-          savedToast: 'AI Studio settings saved',
+          savedToast: 'Translation settings saved',
           clearedToast: 'API key cleared',
           saveErr: (msg) => `Save failed: ${msg}`,
           testErr: (msg) => `Test failed: ${msg}`,
@@ -101,15 +186,54 @@
       }
       if (lang === 'ja') {
         return {
-          title: 'AI Studio 精翻エンジン',
+          title: '翻訳サービス',
+          customSub: 'サービス側のモデル名を入力します。認証が不要なら API キーは空欄で使えます。',
+          customProvider: 'OpenAI 互換',
+          endpoint: 'ベース URL またはエンドポイント',
+          customModel: 'モデル名',
+          noKey: 'キーなし',
+          invalidEndpoint: 'HTTPS またはローカルの HTTP URL を入力してください。認証情報、クエリ、フラグメントは使えません。',
+          invalidModel: 'サービス側のモデル名を 256 文字以内で入力してください。',
+          invalidReasoningEffort: '思考の深さの指定が無効です。一覧から選び直してください。',
+          fetchModels: '一覧取得',
+          fetchingModels: '取得中…',
+          refreshModels: 'モデル一覧を再取得',
+          chooseModels: (n) => `選択 (${n})`,
+          hideModels: '閉じる',
+          modelsFilterPlaceholder: 'モデルを絞り込む…',
+          modelsEmpty: '利用可能なモデルが返されませんでした。モデル名は直接入力できます。',
+          modelsNoMatch: '一致するモデルがありません',
+          modelsTruncated: (n) => `先頭 ${n} 件を表示中。絞り込みまたは直接入力できます。`,
+          modelsFetchErr: (msg) => `一覧を取得できませんでした（${msg}）。モデル名は手動入力できます。`,
+          modelsNeedUrl: '先にベース URL またはエンドポイントを入力してください。',
+          modelsErrTimeout: 'タイムアウト',
+          modelsErrNetwork: 'ネットワークエラー',
+          modelsErrInvalidResponse: '応答形式が不正',
+          errFetchUnavailable: '現在の実行環境ではネットワーク通信を利用できません。',
+          errInvalidTranslateConfig: '翻訳設定が不完全です。エンドポイント URL とモデル名をご確認ください。',
+          errEmptyResponse: 'モデルから有効な訳文が返されませんでした。モデル名や思考の深さをご確認ください。',
+          errResponseTooLarge: '応答サイズが大きすぎます',
+          fallbackLabel: 'フォールバック：',
+          fallbackReasoningNoneToMinimal: 'オフ非対応のため最小（minimal）へ自動フォールバックしました',
+          fallbackReasoningOmitted: '選択した思考の深さに非対応のため既定送信へ自動フォールバックしました',
+          reasoningEffortLabel: '思考の深さ',
+          reasoningEffortHint: '任意',
+          reasoningEffortOptions: [
+            ['', '既定（送信しない）'],
+            ['none', 'オフ（none）'],
+            ['minimal', '最小（minimal）'],
+            ['low', '低（low）'],
+            ['medium', '中（medium）'],
+            ['high', '高（high）'],
+          ],
+          reasoningEffortNote: '現在のエンドポイントとモデルがこの推論レベルに対応しているかご確認ください。非対応の場合は既定送信に自動フォールバックします。',
+          reasoningEffortToast: (level) => `思考の深さを ${level} に設定しました。対応状況をご確認ください`,
           sub: '未設定時は Google 翻訳を自動で使用します',
           pillKey: 'Key 設定済',
           pillEnv: '環境変数',
           pillFallback: 'Google 翻訳',
           keyLabel: 'API Key',
           keyHint: 'ローカル保存',
-          keyEnvHint: '環境変数を使用中',
-          keyPlaceholderNew: 'AIzaSy...',
           keyPlaceholderSaved: '新しい Key を入力して更新',
           primaryModel: '主力モデル',
           fallbackModel: '代替モデル',
@@ -132,7 +256,7 @@
           btnSave: '保存',
           btnSaving: '保存中...',
           btnClearKey: 'Key 削除',
-          savedToast: 'AI Studio 設定を保存しました',
+          savedToast: '翻訳設定を保存しました',
           clearedToast: 'API Key を削除しました',
           saveErr: (msg) => `保存失敗: ${msg}`,
           testErr: (msg) => `テスト失敗: ${msg}`,
@@ -140,17 +264,56 @@
           outputPrefix: '訳文: ',
         };
       }
-      if (lang === 'zh-TW' || lang === 'yue') {
+      if (lang === 'zh-TW') {
         return {
-          title: 'AI Studio 精翻引擎',
+          title: '翻譯服務',
+          customSub: '請填寫服務提供的模型名稱。若服務不需驗證，API Key 可留空。',
+          customProvider: 'OpenAI 相容',
+          endpoint: '基礎網址或端點',
+          customModel: '模型名稱',
+          noKey: '無 Key',
+          invalidEndpoint: '請填寫 HTTPS 或本機／區網 HTTP 網址，不含登入資訊、查詢參數或片段。',
+          invalidModel: '請填寫服務提供的模型名稱，最多 256 個字元。',
+          invalidReasoningEffort: '思考強度選項無效，請重新選擇。',
+          fetchModels: '取得列表',
+          fetchingModels: '取得中…',
+          refreshModels: '重新整理模型列表',
+          chooseModels: (n) => `選擇 (${n})`,
+          hideModels: '收起',
+          modelsFilterPlaceholder: '篩選模型…',
+          modelsEmpty: '介面未回傳可用模型，可直接手動輸入模型名稱。',
+          modelsNoMatch: '沒有相符的模型',
+          modelsTruncated: (n) => `僅顯示前 ${n} 項，可輸入關鍵字篩選或直接填寫。`,
+          modelsFetchErr: (msg) => `取得失敗（${msg}），仍可手動輸入模型名稱。`,
+          modelsNeedUrl: '請先填寫基礎網址或端點。',
+          modelsErrTimeout: '請求逾時',
+          modelsErrNetwork: '網路無法連線',
+          modelsErrInvalidResponse: '回應格式異常',
+          errFetchUnavailable: '目前執行環境暫不支援發起網路請求。',
+          errInvalidTranslateConfig: '翻譯服務設定不完整，請檢查介面網址與模型名稱。',
+          errEmptyResponse: '模型未回傳有效譯文，請檢查模型名稱或思考強度設定。',
+          errResponseTooLarge: '回應內容過大',
+          fallbackLabel: '回退：',
+          fallbackReasoningNoneToMinimal: '介面不支援關閉思考，已自動回退為極低（minimal）',
+          fallbackReasoningOmitted: '介面不支援所選思考強度，已自動回退為預設傳送',
+          reasoningEffortLabel: '思考強度',
+          reasoningEffortHint: '可選',
+          reasoningEffortOptions: [
+            ['', '預設（不傳）'],
+            ['none', '關閉（none）'],
+            ['minimal', '極低（minimal）'],
+            ['low', '低（low）'],
+            ['medium', '中（medium）'],
+            ['high', '高（high）'],
+          ],
+          reasoningEffortNote: '請確認目前介面與模型支援此推理等級；若不支援，翻譯時會自動回退為預設傳送。',
+          reasoningEffortToast: (level) => `已選思考強度 ${level}，請確認目前介面與模型支援此推理等級`,
           sub: '未配置時自動使用 Google 翻譯',
           pillKey: '已配置 Key',
           pillEnv: '環境變數',
           pillFallback: 'Google 翻譯',
           keyLabel: 'API Key',
           keyHint: '僅存本機',
-          keyEnvHint: '已使用環境變數',
-          keyPlaceholderNew: 'AIzaSy...',
           keyPlaceholderSaved: '輸入新 Key 以替換',
           primaryModel: '主力模型',
           fallbackModel: '備選模型',
@@ -173,7 +336,87 @@
           btnSave: '儲存',
           btnSaving: '儲存中...',
           btnClearKey: '清除 Key',
-          savedToast: 'AI Studio 設定已儲存',
+          savedToast: '翻譯設定已儲存',
+          clearedToast: '已清除 API Key',
+          saveErr: (msg) => `儲存失敗：${msg}`,
+          testErr: (msg) => `測試失敗：${msg}`,
+          samplePrefix: '範例：',
+          outputPrefix: '譯文：',
+        };
+      }
+      if (lang === 'yue') {
+        return {
+          title: '翻譯服務',
+          customSub: '請填寫服務提供嘅模型名稱。如果服務唔使驗證，API Key 可以留空。',
+          customProvider: 'OpenAI 相容',
+          endpoint: '基礎網址或端點',
+          customModel: '模型名稱',
+          noKey: '無 Key',
+          invalidEndpoint: '請填寫 HTTPS 或本機／區網 HTTP 網址，不含登入資訊、查詢參數或片段。',
+          invalidModel: '請填寫服務提供嘅模型名稱，最多 256 個字元。',
+          invalidReasoningEffort: '思考強度選項無效，請重新揀過。',
+          fetchModels: '獲取列表',
+          fetchingModels: '獲取緊…',
+          refreshModels: '重新整理模型列表',
+          chooseModels: (n) => `選擇 (${n})`,
+          hideModels: '收起',
+          modelsFilterPlaceholder: '篩選模型…',
+          modelsEmpty: '介面未返回可用模型，可以直接手動輸入模型名稱。',
+          modelsNoMatch: '搵唔到相符嘅模型',
+          modelsTruncated: (n) => `只顯示前 ${n} 項，可以輸入關鍵字篩選或者直接填寫。`,
+          modelsFetchErr: (msg) => `獲取失敗（${msg}），仍然可以手動輸入模型名稱。`,
+          modelsNeedUrl: '請先填寫基礎網址或端點。',
+          modelsErrTimeout: '請求超時',
+          modelsErrNetwork: '網絡無法連線',
+          modelsErrInvalidResponse: '回應格式異常',
+          errFetchUnavailable: '目前執行環境暫時唔支援發起網絡請求。',
+          errInvalidTranslateConfig: '翻譯服務設定唔完整，請檢查介面網址同模型名稱。',
+          errEmptyResponse: '模型未返回有效譯文，請檢查模型名稱或者思考強度設定。',
+          errResponseTooLarge: '回應內容過大',
+          fallbackLabel: '回退：',
+          fallbackReasoningNoneToMinimal: '介面唔支援關閉思考，已自動回退做極低（minimal）',
+          fallbackReasoningOmitted: '介面唔支援所揀思考強度，已自動回退做預設發送',
+          reasoningEffortLabel: '思考強度',
+          reasoningEffortHint: '可選',
+          reasoningEffortOptions: [
+            ['', '預設（唔傳）'],
+            ['none', '關閉（none）'],
+            ['minimal', '極低（minimal）'],
+            ['low', '低（low）'],
+            ['medium', '中（medium）'],
+            ['high', '高（high）'],
+          ],
+          reasoningEffortNote: '請確認目前介面同模型支援呢個推理等級；如果唔支援，翻譯時會自動回退做預設發送。',
+          reasoningEffortToast: (level) => `已揀思考強度 ${level}，請確認目前介面同模型支援呢個推理等級`,
+          sub: '未配置時自動使用 Google 翻譯',
+          pillKey: '已配置 Key',
+          pillEnv: '環境變數',
+          pillFallback: 'Google 翻譯',
+          keyLabel: 'API Key',
+          keyHint: '僅存本機',
+          keyPlaceholderSaved: '輸入新 Key 以替換',
+          primaryModel: '主力模型',
+          fallbackModel: '備選模型',
+          fallbackNone: '不設 AI 備選',
+          longTextModel: '長文模型',
+          longTextHint: '更新日誌',
+          chainLabel: '回退順序：',
+          chainGoogle: 'Google 翻譯',
+          customPromptLabel: '風格提示',
+          customPromptHint: '可選',
+          customPromptPlaceholder: '例：簡潔研發口語，保留常見英文技術詞',
+          presetsLabel: '示例：',
+          presets: [
+            ['前端 / UI', '採用簡潔自然的前端與 UI 開發中文表達；DOM、CSS、SVG、元件名、程式碼識別符與常見技術術語保留英文；將視覺層級、留白、互動動效與排版手感譯得貼切地道，避免生硬直譯。'],
+            ['學術科研', '保持嚴謹準確的學術論文風格，專有名詞首次出現可附英文原詞。'],
+            ['輕鬆口語', '用直白好懂的日常口語意譯，避免書面腔和生硬直譯。'],
+          ],
+          btnTest: '測試連接',
+          btnTesting: '測試中...',
+          btnSave: '儲存',
+          btnSaving: '儲存中...',
+          btnClearKey: '清除 Key',
+          savedToast: '翻譯設定已儲存',
           clearedToast: '已清除 API Key',
           saveErr: (msg) => `儲存失敗：${msg}`,
           testErr: (msg) => `測試失敗：${msg}`,
@@ -182,15 +425,54 @@
         };
       }
       return {
-        title: 'AI Studio 精翻引擎',
+        title: '翻译服务',
+        customSub: '填写服务提供的模型名称。如果服务不需要认证，API Key 可留空。',
+        customProvider: 'OpenAI 兼容',
+        endpoint: '基础 URL 或端点',
+        customModel: '模型名称',
+        noKey: '无 Key',
+        invalidEndpoint: '请输入 HTTPS 或本机／局域网 HTTP 地址，不含登录信息、查询参数或片段。',
+        invalidModel: '请输入服务提供的模型名称，最多 256 个字符。',
+        invalidReasoningEffort: '思考强度选项无效，请重新选择。',
+        fetchModels: '获取列表',
+        fetchingModels: '获取中…',
+        refreshModels: '刷新模型列表',
+        chooseModels: (n) => `选择 (${n})`,
+        hideModels: '收起',
+        modelsFilterPlaceholder: '筛选模型…',
+        modelsEmpty: '接口未返回可用模型，可直接手动输入模型名称。',
+        modelsNoMatch: '没有匹配的模型',
+        modelsTruncated: (n) => `仅显示前 ${n} 项，可输入关键词筛选或直接填写。`,
+        modelsFetchErr: (msg) => `获取失败（${msg}），仍可手动输入模型名称。`,
+        modelsNeedUrl: '请先填写基础 URL 或端点。',
+        modelsErrTimeout: '请求超时',
+        modelsErrNetwork: '网络不可达',
+        modelsErrInvalidResponse: '响应格式异常',
+        errFetchUnavailable: '当前运行环境暂不支持发起网络请求。',
+        errInvalidTranslateConfig: '翻译服务配置不完整，请检查接口地址与模型名称。',
+        errEmptyResponse: '模型未返回有效译文，请检查模型名称或思考强度设置。',
+        errResponseTooLarge: '响应内容过大',
+        fallbackLabel: '回退：',
+        fallbackReasoningNoneToMinimal: '接口不支持关闭思考，已自动回退为极低（minimal）',
+        fallbackReasoningOmitted: '接口不支持所选思考强度，已自动回退为默认发送',
+        reasoningEffortLabel: '思考强度',
+        reasoningEffortHint: '可选',
+        reasoningEffortOptions: [
+          ['', '默认（不传）'],
+          ['none', '关闭（none）'],
+          ['minimal', '极低（minimal）'],
+          ['low', '低（low）'],
+          ['medium', '中（medium）'],
+          ['high', '高（high）'],
+        ],
+        reasoningEffortNote: '请确认当前接口与模型支持该推理等级；若不支持，翻译时会自动回退为默认发送。',
+        reasoningEffortToast: (level) => `已选思考强度 ${level}，请确认当前接口与模型支持此推理等级`,
         sub: '未配置时自动使用 Google 翻译',
         pillKey: '已配置 Key',
         pillEnv: '环境变量',
         pillFallback: 'Google 翻译',
         keyLabel: 'API Key',
         keyHint: '仅存本机',
-        keyEnvHint: '已使用环境变量',
-        keyPlaceholderNew: 'AIzaSy...',
         keyPlaceholderSaved: '输入新 Key 以替换',
         primaryModel: '主力模型',
         fallbackModel: '备选模型',
@@ -213,7 +495,7 @@
         btnSave: '保存',
         btnSaving: '保存中...',
         btnClearKey: '清除 Key',
-        savedToast: 'AI Studio 设置已保存',
+        savedToast: '翻译设置已保存',
         clearedToast: '已清除 API Key',
         saveErr: (msg) => `保存失败：${msg}`,
         testErr: (msg) => `测试失败：${msg}`,
@@ -249,20 +531,21 @@
       keyName.textContent = copy.keyLabel;
       const keyDesc = document.createElement('div');
       keyDesc.className = 'row-desc';
-      keyDesc.textContent = aiTrState.config?.keyMasked || copy.statusReady;
+      keyDesc.textContent = (aiTrState.savedConfig || aiTrState.config).keyMasked || copy.pillKey;
       keyLbl.append(keyName, keyDesc);
       const clearBtn = document.createElement('button');
       clearBtn.type = 'button';
       clearBtn.className = 'ai-tr-btn danger';
       clearBtn.disabled = aiTrState.saving || aiTrState.testing;
       clearBtn.textContent = copy.btnClearKey;
-      clearBtn.addEventListener('click', () => void saveAiTranslateConfig({ clearKey: true }));
+      clearBtn.addEventListener('click', () => void saveAiTranslateConfig({ clearKey: true, provider: (aiTrState.savedConfig || aiTrState.config).provider }));
       keyRow.append(keyLbl, clearBtn);
       return keyRow;
     }
 
     function hasClearableAiTrKey() {
-      return Boolean(aiTrState.config?.hasKey && !aiTrState.config?.hasEnvKey);
+      const saved = aiTrState.savedConfig || aiTrState.config;
+      return Boolean(saved?.hasKey && !saved?.hasEnvKey);
     }
 
     function refreshAiTranslateCardInPlace() {
@@ -290,56 +573,259 @@
     async function loadAiTranslateConfig({ silent = true } = {}) {
       if (aiTrState.loading) return;
       aiTrState.loading = true;
+      refreshAiTranslateCardInPlace();
       try {
         const res = await apiFetch('/api/ai-translate/read', { body: '{}' });
         const data = await res.json();
-        if (data && data.config) {
-          aiTrState.config = {
-            ...aiTrState.config,
-            ...data.config,
-          };
+        if (res.ok === false || data?.ok !== true || !['ai-studio', 'openai-compatible'].includes(data.config?.provider)) {
+          throw new Error('read_failed');
+        }
+        const prevModelsUrl = aiTrState.openaiModelsUrl;
+        aiTrState.savedConfig = data.config;
+        aiTrState.config = { ...aiTrState.config, ...data.config };
+        if (!OPENAI_REASONING_EFFORT_VALUES.includes(aiTrState.config.openaiReasoningEffort)) {
+          aiTrState.config.openaiReasoningEffort = '';
+        }
+        if (prevModelsUrl && prevModelsUrl !== String(aiTrState.config.openaiBaseUrl || '').trim()) {
+          resetOpenaiModelsState();
         }
         if (Array.isArray(data?.models) && data.models.length) {
           aiTrState.models = normalizeAiTrModels(data.models);
         }
         aiTrState.loaded = true;
-        refreshAiTranslateCardInPlace();
+        aiTrState.readFailed = false;
       } catch (err) {
+        aiTrState.loaded = false;
+        aiTrState.readFailed = true;
         if (!silent) showToast(getAiTrCopy().saveErr(err.message));
       } finally {
         aiTrState.loading = false;
+        refreshAiTranslateCardInPlace();
       }
     }
 
-    async function saveAiTranslateConfig({ clearKey = false } = {}) {
-      if (aiTrState.saving) return;
+    // Send only the selected provider’s fields. A missing key preserves the stored
+    // credential for that endpoint; only Clear Key deliberately removes one.
+    function buildAiTrPayload() {
+      const cfg = aiTrState.config;
+      const key = aiTrState.apiKeyInput.trim();
+      const payload = { provider: cfg.provider, customPrompt: cfg.customPrompt };
+      if (cfg.provider === 'openai-compatible') {
+        payload.openaiBaseUrl = cfg.openaiBaseUrl.trim();
+        payload.openaiModel = cfg.openaiModel.trim();
+        payload.openaiReasoningEffort = OPENAI_REASONING_EFFORT_VALUES.includes(cfg.openaiReasoningEffort)
+          ? cfg.openaiReasoningEffort
+          : '';
+        if (key) payload.openaiApiKey = key;
+      } else {
+        payload.model = cfg.model;
+        payload.fallbackModel = cfg.fallbackModel;
+        payload.longTextModel = cfg.longTextModel;
+        if (key) payload.apiKey = key;
+      }
+      return payload;
+    }
+
+    function aiTrErrorText(code, copy) {
+      const c = String(code || '').trim();
+      if (c === 'invalid_openai_endpoint') return copy.invalidEndpoint;
+      if (c === 'invalid_openai_model') return copy.invalidModel;
+      if (c === 'invalid_openai_reasoning_effort') return copy.invalidReasoningEffort;
+      if (c === 'fetch_unavailable') return copy.errFetchUnavailable;
+      if (c === 'invalid_translate_config') return copy.errInvalidTranslateConfig;
+      if (c === 'empty_response') return copy.errEmptyResponse;
+      if (c === 'response_too_large') return copy.errResponseTooLarge;
+      if (c === 'timeout') return copy.modelsErrTimeout;
+      if (c === 'network_error') return copy.modelsErrNetwork;
+      if (c === 'invalid_response') return copy.modelsErrInvalidResponse;
+      return c;
+    }
+
+    function aiTrFallbackText(reason, copy) {
+      const raw = String(reason || '').trim();
+      if (!raw) return '';
+      if (raw === 'reasoning_effort:none->minimal') return copy.fallbackReasoningNoneToMinimal;
+      if (raw === 'reasoning_effort_omitted') return copy.fallbackReasoningOmitted;
+      const tokens = raw.split(/\s*;\s*/).filter(Boolean);
+      let hasMapped = false;
+      const mapped = tokens.map((tok) => {
+        if (tok === 'reasoning_effort:none->minimal') {
+          hasMapped = true;
+          return copy.fallbackReasoningNoneToMinimal;
+        }
+        if (tok === 'reasoning_effort_omitted') {
+          hasMapped = true;
+          return copy.fallbackReasoningOmitted;
+        }
+        return tok;
+      });
+      if (hasMapped && mapped.length === 1) return mapped[0];
+      return `${copy.fallbackLabel}${mapped.join('；')}`;
+    }
+
+    function aiTrModelsErrorText(code, copy) {
+      const c = String(code || '').trim();
+      if (c === 'missing_url') return copy.modelsNeedUrl;
+      if (c === 'invalid_openai_endpoint') return copy.invalidEndpoint;
+      if (c === 'fetch_unavailable') return copy.errFetchUnavailable;
+      if (c === 'invalid_translate_config') return copy.errInvalidTranslateConfig;
+      if (c === 'empty_response') return copy.modelsFetchErr(copy.errEmptyResponse);
+      if (c === 'response_too_large') return copy.modelsFetchErr(copy.errResponseTooLarge);
+      if (c === 'timeout') return copy.modelsFetchErr(copy.modelsErrTimeout);
+      if (c === 'network_error') return copy.modelsFetchErr(copy.modelsErrNetwork);
+      if (c === 'invalid_response') return copy.modelsFetchErr(copy.modelsErrInvalidResponse);
+      const httpMatch = /^http_(\d{3})$/.exec(c);
+      if (httpMatch) return copy.modelsFetchErr(`HTTP ${httpMatch[1]}`);
+      return copy.modelsFetchErr(aiTrErrorText(c || 'unknown', copy));
+    }
+
+    async function fetchOpenaiModels(onUiSync) {
+      const baseUrl = String(aiTrState.config.openaiBaseUrl || '').trim();
+      if (!baseUrl) {
+        aiTrState.openaiModelsStatus = 'error';
+        aiTrState.openaiModelsError = 'missing_url';
+        aiTrState.openaiModelsOpen = false;
+        if (typeof onUiSync === 'function') onUiSync({ focusFilterOnOpen: false });
+        return;
+      }
+      if (aiTrState.fetchingModels) return;
+      const seq = ++aiTrState.fetchModelsSeq;
+      let openedList = false;
+      aiTrState.fetchingModels = true;
+      aiTrState.openaiModelsStatus = '';
+      aiTrState.openaiModelsError = '';
+      if (typeof onUiSync === 'function') onUiSync({ focusFilterOnOpen: false });
+      try {
+        const key = aiTrState.apiKeyInput.trim();
+        const payload = { openaiBaseUrl: baseUrl };
+        if (key) payload.openaiApiKey = key;
+        let res;
+        try {
+          res = await apiFetch('/api/ai-translate/models', { body: JSON.stringify(payload) });
+        } catch {
+          if (seq !== aiTrState.fetchModelsSeq) return;
+          aiTrState.openaiModels = [];
+          aiTrState.openaiModelsUrl = '';
+          aiTrState.openaiModelsOpen = false;
+          aiTrState.openaiModelsFilter = '';
+          aiTrState.openaiModelsTruncated = false;
+          aiTrState.openaiModelsStatus = 'error';
+          aiTrState.openaiModelsError = 'network_error';
+          return;
+        }
+        if (seq !== aiTrState.fetchModelsSeq) return;
+        const statusCode = Number(res?.status);
+        const httpErrCode = Number.isInteger(statusCode) && statusCode >= 400 && statusCode <= 599
+          ? `http_${statusCode}`
+          : '';
+        let data = null;
+        try {
+          data = await res.json();
+        } catch {
+          data = null;
+        }
+        if (seq !== aiTrState.fetchModelsSeq) return;
+        if (!data || typeof data !== 'object') {
+          aiTrState.openaiModels = [];
+          aiTrState.openaiModelsUrl = '';
+          aiTrState.openaiModelsOpen = false;
+          aiTrState.openaiModelsFilter = '';
+          aiTrState.openaiModelsTruncated = false;
+          aiTrState.openaiModelsStatus = 'error';
+          aiTrState.openaiModelsError = (res?.ok === false && httpErrCode) ? httpErrCode : 'invalid_response';
+          return;
+        }
+        if (res?.ok === false || data.ok === false) {
+          const errCode = typeof data.error === 'string' && data.error.trim()
+            ? data.error.trim()
+            : (httpErrCode || 'invalid_response');
+          aiTrState.openaiModels = [];
+          aiTrState.openaiModelsUrl = '';
+          aiTrState.openaiModelsOpen = false;
+          aiTrState.openaiModelsFilter = '';
+          aiTrState.openaiModelsTruncated = false;
+          aiTrState.openaiModelsStatus = 'error';
+          aiTrState.openaiModelsError = errCode;
+          return;
+        }
+        if (data.ok !== true) {
+          aiTrState.openaiModels = [];
+          aiTrState.openaiModelsUrl = '';
+          aiTrState.openaiModelsOpen = false;
+          aiTrState.openaiModelsFilter = '';
+          aiTrState.openaiModelsTruncated = false;
+          aiTrState.openaiModelsStatus = 'error';
+          aiTrState.openaiModelsError = 'invalid_response';
+          return;
+        }
+        const rawList = Array.isArray(data.models) ? data.models : [];
+        const models = Array.from(new Set(rawList.map((m) => String(m || '').trim()).filter(Boolean)));
+        aiTrState.openaiModels = models;
+        aiTrState.openaiModelsUrl = baseUrl;
+        aiTrState.openaiModelsFilter = '';
+        aiTrState.openaiModelsTruncated = Boolean(data.truncated);
+        if (models.length === 0) {
+          aiTrState.openaiModelsOpen = false;
+          aiTrState.openaiModelsStatus = 'empty';
+          aiTrState.openaiModelsError = '';
+        } else {
+          aiTrState.openaiModelsOpen = true;
+          openedList = true;
+          aiTrState.openaiModelsStatus = data.truncated ? 'truncated' : 'ok';
+          aiTrState.openaiModelsError = '';
+        }
+      } catch {
+        if (seq !== aiTrState.fetchModelsSeq) return;
+        aiTrState.openaiModels = [];
+        aiTrState.openaiModelsUrl = '';
+        aiTrState.openaiModelsOpen = false;
+        aiTrState.openaiModelsFilter = '';
+        aiTrState.openaiModelsTruncated = false;
+        aiTrState.openaiModelsStatus = 'error';
+        aiTrState.openaiModelsError = 'invalid_response';
+      } finally {
+        if (seq === aiTrState.fetchModelsSeq) {
+          aiTrState.fetchingModels = false;
+          if (typeof onUiSync === 'function') onUiSync({ focusFilterOnOpen: openedList });
+        }
+      }
+    }
+
+    async function saveAiTranslateConfig({ clearKey = false, provider = aiTrState.config.provider } = {}) {
+      if (!aiTrState.loaded || aiTrState.saving || aiTrState.testing || aiTrState.loading) return;
       const copy = getAiTrCopy();
+      const hadNewKeyInput = Boolean(aiTrState.apiKeyInput.trim());
+      const prevSavedUrl = String(aiTrState.savedConfig?.openaiBaseUrl || '').trim();
+      const prevModelsUrl = aiTrState.openaiModelsUrl;
+      if (clearKey) resetOpenaiModelsState();
       aiTrState.saving = true;
       refreshAiTranslateCardInPlace();
       try {
-        const payload = {
-          apiKey: clearKey ? '' : aiTrState.apiKeyInput.trim(),
-          clearKey: Boolean(clearKey),
-          model: aiTrState.config.model || 'gemma-4-26b-a4b-it',
-          fallbackModel: typeof aiTrState.config.fallbackModel === 'string' ? aiTrState.config.fallbackModel : '',
-          longTextModel: aiTrState.config.longTextModel || 'gemini-3.5-flash-lite',
-          customPrompt: typeof aiTrState.config.customPrompt === 'string' ? aiTrState.config.customPrompt : '',
-          autoTranslateThoughts: Boolean(aiTrState.config.autoTranslateThoughts),
-        };
+        const payload = clearKey ? { provider, clearKey: true } : buildAiTrPayload();
         const res = await apiFetch('/api/ai-translate/save', { body: JSON.stringify(payload) });
         const data = await res.json();
         if (!data || data.ok === false) {
           throw new Error(data?.error || 'save_failed');
         }
         if (data.config) {
-          aiTrState.config = { ...aiTrState.config, ...data.config };
+          aiTrState.savedConfig = data.config;
+          if (!clearKey || !aiTrState.dirty) aiTrState.config = { ...aiTrState.config, ...data.config };
+        }
+        const nextSavedUrl = String(data.config?.openaiBaseUrl || aiTrState.config.openaiBaseUrl || '').trim();
+        const urlChanged = Boolean(
+          (prevSavedUrl && nextSavedUrl !== prevSavedUrl)
+          || (prevModelsUrl && nextSavedUrl !== prevModelsUrl)
+        );
+        if (clearKey || hadNewKeyInput || urlChanged) {
+          resetOpenaiModelsState();
         }
         aiTrState.apiKeyInput = '';
-        aiTrState.dirty = false;
+        aiTrState.testResult = null;
+        if (!clearKey) aiTrState.dirty = false;
         aiTrState.loaded = true;
         showToast(clearKey ? copy.clearedToast : copy.savedToast);
       } catch (err) {
-        showToast(copy.saveErr(err.message || 'unknown'));
+        showToast(copy.saveErr(aiTrErrorText(err.message || 'unknown', copy)));
       } finally {
         aiTrState.saving = false;
         refreshAiTranslateCardInPlace();
@@ -347,18 +833,13 @@
     }
 
     async function testAiTranslateConfig() {
-      if (aiTrState.testing) return;
+      if (!aiTrState.loaded || aiTrState.testing || aiTrState.saving || aiTrState.loading) return;
       const copy = getAiTrCopy();
       aiTrState.testing = true;
       aiTrState.testResult = null;
       refreshAiTranslateCardInPlace();
       try {
-        const payload = {
-          apiKey: aiTrState.apiKeyInput.trim(),
-          model: aiTrState.config.model || 'gemma-4-26b-a4b-it',
-          fallbackModel: typeof aiTrState.config.fallbackModel === 'string' ? aiTrState.config.fallbackModel : '',
-          customPrompt: typeof aiTrState.config.customPrompt === 'string' ? aiTrState.config.customPrompt : '',
-        };
+        const payload = buildAiTrPayload();
         const res = await apiFetch('/api/ai-translate/test', { body: JSON.stringify(payload) });
         const data = await res.json();
         if (!data || data.ok === false) {
@@ -369,8 +850,8 @@
         } else {
           aiTrState.testResult = {
             ok: true,
-            provider: String(data.provider || 'ai-studio'),
-            modelUsed: String(data.modelUsed || data.model || payload.model),
+            provider: String(data.provider || payload.provider),
+            modelUsed: String(data.modelUsed || data.model || payload.openaiModel || payload.model),
             latencyMs: Number(data.latencyMs || 0),
             sampleText: String(data.sampleOriginal || data.sampleText || data.sourceText || ''),
             translatedText: String(data.sampleTranslated || data.translatedText || ''),
@@ -388,104 +869,7 @@
       }
     }
 
-    function buildAiTranslateCard() {
-      const copy = getAiTrCopy();
-      const card = document.createElement('div');
-      card.className = 'ai-tr-card';
-
-      const head = document.createElement('div');
-      head.className = 'ai-tr-head';
-
-      const headTop = document.createElement('div');
-      headTop.className = 'ai-tr-head-top';
-
-      const title = document.createElement('div');
-      title.className = 'ai-tr-title';
-      title.textContent = copy.title;
-
-      const headRight = document.createElement('div');
-      headRight.className = 'ai-tr-head-right';
-      const pill = document.createElement('span');
-      pill.className = 'ai-tr-status-pill';
-      if (aiTrState.config.hasKey) {
-        pill.classList.add('is-ready');
-        pill.textContent = copy.pillKey;
-      } else if (aiTrState.config.hasEnvKey) {
-        pill.classList.add('is-ready');
-        pill.textContent = copy.pillEnv;
-      } else {
-        pill.textContent = copy.pillFallback;
-      }
-      headRight.appendChild(pill);
-      headTop.append(title, headRight);
-
-      const sub = document.createElement('div');
-      sub.className = 'ai-tr-sub';
-      sub.textContent = copy.sub;
-
-      head.append(headTop, sub);
-
-      const body = document.createElement('div');
-      body.className = 'ai-tr-body';
-
-      // API Key input with inline masked status & eye toggle
-      const keyField = document.createElement('div');
-      keyField.className = 'ai-tr-field';
-      const keyHead = document.createElement('div');
-      keyHead.className = 'ai-tr-field-head';
-      const keyLbl = document.createElement('label');
-      keyLbl.className = 'ai-tr-field-label';
-      keyLbl.setAttribute('for', 'ai-tr-api-key');
-      keyLbl.textContent = copy.keyLabel;
-      const keyHint = document.createElement('span');
-      keyHint.className = 'ai-tr-field-hint' + (aiTrState.config.hasKey ? ' is-mono' : '');
-      keyHint.textContent = aiTrState.config.hasKey
-        ? (aiTrState.config.keyMasked || '****')
-        : aiTrState.config.hasEnvKey
-        ? copy.keyEnvHint
-        : copy.keyHint;
-      keyHead.append(keyLbl, keyHint);
-
-      const inputWrap = document.createElement('div');
-      inputWrap.className = 'notify-input-wrap has-eye';
-      const inp = document.createElement('input');
-      inp.id = 'ai-tr-api-key';
-      inp.className = 'notify-input';
-      inp.type = aiTrState.keyRevealed ? 'text' : 'password';
-      inp.autocomplete = 'off';
-      inp.spellcheck = false;
-      inp.placeholder = aiTrState.config.hasKey ? copy.keyPlaceholderSaved : copy.keyPlaceholderNew;
-      inp.value = aiTrState.apiKeyInput;
-      inp.addEventListener('input', () => {
-        aiTrState.apiKeyInput = inp.value;
-        aiTrState.dirty = true;
-      });
-      inp.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') {
-          ev.preventDefault();
-          void saveAiTranslateConfig({ clearKey: false });
-        }
-      });
-
-      const eye = document.createElement('button');
-      eye.type = 'button';
-      eye.className = 'notify-eye-btn';
-      eye.title = 'Show / Hide';
-      const syncEye = () => {
-        eye.innerHTML = aiTrState.keyRevealed
-          ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>'
-          : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
-      };
-      syncEye();
-      eye.addEventListener('click', () => {
-        aiTrState.keyRevealed = !aiTrState.keyRevealed;
-        inp.type = aiTrState.keyRevealed ? 'text' : 'password';
-        syncEye();
-      });
-      inputWrap.append(inp, eye);
-      keyField.append(keyHead, inputWrap);
-      body.appendChild(keyField);
-
+    function appendAiStudioModelFields(body, copy, markDirty) {
       // Model selectors (clean single-column stack)
       const modelGrid = document.createElement('div');
       modelGrid.className = 'ai-tr-model-grid';
@@ -591,7 +975,7 @@
               onChange(selectedVal);
               syncHint(selectedVal);
               renderOptions();
-              aiTrState.dirty = true;
+              markDirty();
               updateChainPreview();
             });
             menu.appendChild(optBtn);
@@ -645,6 +1029,448 @@
       );
       updateChainPreview();
       body.append(modelGrid, chainBox);
+    }
+
+    function buildAiTranslateCard() {
+      const copy = getAiTrCopy();
+      const card = document.createElement('div');
+      card.className = 'ai-tr-card';
+      if (!aiTrState.loaded) {
+        // Never present an assumed Google provider or enable actions until the
+        // stored config is known. Status polling will retry the read.
+        card.setAttribute('role', 'status');
+        card.textContent = copy.title + ': ' + (aiTrState.readFailed ? getT().readFailed : getT().loading);
+        return card;
+      }
+
+      const cfg = aiTrState.config;
+      const custom = cfg.provider === 'openai-compatible';
+      const saved = aiTrState.savedConfig || {};
+      const markDirty = () => {
+        aiTrState.dirty = true;
+        aiTrState.testResult = null;
+        card.querySelector('.ai-tr-test-res')?.remove();
+      };
+      const head = document.createElement('div');
+      head.className = 'ai-tr-head';
+      const headTop = document.createElement('div');
+      headTop.className = 'ai-tr-head-top';
+      const title = document.createElement('div');
+      title.id = 'ai-tr-provider-label';
+      title.className = 'ai-tr-title';
+      title.textContent = copy.title;
+      const pill = document.createElement('span');
+      pill.className = 'ai-tr-status-pill';
+      headTop.append(title, pill);
+
+      const body = document.createElement('fieldset');
+      body.className = 'ai-tr-body';
+      body.disabled = aiTrState.loading || aiTrState.saving || aiTrState.testing;
+      body.setAttribute('aria-labelledby', title.id);
+      const providers = document.createElement('div');
+      providers.className = 'ai-tr-providers';
+      for (const [id, name] of [['ai-studio', 'Google AI Studio'], ['openai-compatible', copy.customProvider]]) {
+        const label = document.createElement('label');
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'ai-tr-provider';
+        radio.value = id;
+        radio.checked = cfg.provider === id;
+        radio.addEventListener('change', () => {
+          if (!radio.checked || cfg.provider === id) return;
+          cfg.provider = id;
+          aiTrState.apiKeyInput = '';
+          resetOpenaiModelsState();
+          markDirty();
+          refreshAiTranslateCardInPlace();
+          document.querySelector('.ai-tr-providers input:checked')?.focus();
+        });
+        const caption = document.createElement('span');
+        caption.textContent = name;
+        label.append(radio, caption);
+        providers.appendChild(label);
+      }
+      const sub = document.createElement('div');
+      sub.className = 'ai-tr-sub';
+      sub.textContent = custom ? copy.customSub : copy.sub;
+      head.appendChild(headTop);
+      body.append(providers, sub);
+
+      const makeField = (id, label, type, value, placeholder) => {
+        const field = document.createElement('div');
+        field.className = 'ai-tr-field';
+        const fieldHead = document.createElement('div');
+        fieldHead.className = 'ai-tr-field-head';
+        const lab = document.createElement('label');
+        lab.className = 'ai-tr-field-label';
+        lab.setAttribute('for', id);
+        lab.textContent = label;
+        const input = document.createElement('input');
+        input.id = id;
+        input.className = 'notify-input';
+        input.type = type;
+        input.spellcheck = false;
+        input.autocomplete = type === 'password' ? 'new-password' : 'off';
+        input.value = value;
+        input.placeholder = placeholder;
+        fieldHead.appendChild(lab);
+        field.append(fieldHead, input);
+        return { field, fieldHead, input };
+      };
+
+      const key = makeField('ai-tr-api-key', copy.keyLabel, 'password', aiTrState.apiKeyInput, '');
+      const keyHint = document.createElement('span');
+      keyHint.className = 'ai-tr-field-hint';
+      key.fieldHead.appendChild(keyHint);
+      let onCustomKeyInput = null;
+      key.input.addEventListener('input', () => {
+        aiTrState.apiKeyInput = key.input.value;
+        if (typeof onCustomKeyInput === 'function') onCustomKeyInput();
+        markDirty();
+      });
+      key.input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          void saveAiTranslateConfig();
+        }
+      });
+
+      if (custom) {
+        const url = makeField('ai-tr-endpoint', copy.endpoint, 'url', cfg.openaiBaseUrl, 'http://127.0.0.1:8000/v1');
+        url.input.maxLength = 2048;
+
+        const model = makeField('ai-tr-custom-model', copy.customModel, 'text', cfg.openaiModel, 'Index-Translate');
+        model.input.maxLength = 256;
+
+        const modelActions = document.createElement('div');
+        modelActions.className = 'ai-tr-field-actions';
+
+        const fetchBtn = document.createElement('button');
+        fetchBtn.type = 'button';
+        fetchBtn.id = 'ai-tr-fetch-models';
+        fetchBtn.className = 'ai-tr-inline-action';
+
+        const refreshBtn = document.createElement('button');
+        refreshBtn.type = 'button';
+        refreshBtn.id = 'ai-tr-refresh-models';
+        refreshBtn.className = 'ai-tr-inline-action is-icon';
+        refreshBtn.title = copy.refreshModels;
+        refreshBtn.setAttribute('aria-label', copy.refreshModels);
+        refreshBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>';
+        modelActions.append(fetchBtn, refreshBtn);
+        model.fieldHead.appendChild(modelActions);
+
+        const modelsNote = document.createElement('div');
+        modelsNote.id = 'ai-tr-models-note';
+        modelsNote.className = 'ai-tr-inline-note';
+        modelsNote.hidden = true;
+
+        const modelListWrap = document.createElement('div');
+        modelListWrap.id = 'ai-tr-model-list-wrap';
+        modelListWrap.className = 'ai-tr-model-list-wrap';
+        modelListWrap.hidden = true;
+
+        const modelFilter = document.createElement('input');
+        modelFilter.type = 'search';
+        modelFilter.id = 'ai-tr-model-filter';
+        modelFilter.className = 'ai-tr-model-filter';
+        modelFilter.spellcheck = false;
+        modelFilter.autocomplete = 'off';
+        modelFilter.placeholder = copy.modelsFilterPlaceholder;
+        modelFilter.setAttribute('aria-label', copy.modelsFilterPlaceholder);
+        modelFilter.value = aiTrState.openaiModelsFilter;
+
+        const modelList = document.createElement('div');
+        modelList.className = 'ai-tr-model-list';
+        modelList.setAttribute('role', 'listbox');
+        modelListWrap.append(modelFilter, modelList);
+        model.field.append(modelsNote, modelListWrap);
+
+        let renderedModelOpts = [];
+
+        const hasCachedModelsForUrl = () => {
+          const curUrl = String(cfg.openaiBaseUrl || '').trim();
+          return Boolean(curUrl && aiTrState.openaiModelsUrl === curUrl && aiTrState.openaiModels.length > 0);
+        };
+
+        const closeModelList = (restoreFocusTo = null) => {
+          aiTrState.openaiModelsOpen = false;
+          syncModelPickerUi();
+          if (restoreFocusTo && typeof restoreFocusTo.focus === 'function') {
+            restoreFocusTo.focus();
+          }
+        };
+
+        const renderModelListItems = () => {
+          modelList.innerHTML = '';
+          if (Array.isArray(modelList.children)) modelList.children.length = 0;
+          renderedModelOpts = [];
+          const q = String(aiTrState.openaiModelsFilter || '').trim().toLowerCase();
+          const currentModel = String(cfg.openaiModel || '').trim();
+          const filtered = q
+            ? aiTrState.openaiModels.filter((m) => m.toLowerCase().includes(q))
+            : aiTrState.openaiModels;
+          if (!filtered.length) {
+            const emptyEl = document.createElement('div');
+            emptyEl.className = 'ai-tr-model-empty';
+            emptyEl.textContent = copy.modelsNoMatch;
+            modelList.appendChild(emptyEl);
+            return;
+          }
+          filtered.forEach((m, idx) => {
+            const isSel = m === currentModel;
+            const optBtn = document.createElement('button');
+            optBtn.type = 'button';
+            optBtn.className = 'ai-tr-model-opt' + (isSel ? ' is-selected' : '');
+            optBtn.title = m;
+            optBtn.setAttribute('role', 'option');
+            optBtn.setAttribute('aria-selected', String(isSel));
+            const nameEl = document.createElement('span');
+            nameEl.className = 'ai-tr-model-opt-name';
+            nameEl.textContent = m;
+            optBtn.appendChild(nameEl);
+            if (isSel) {
+              const chk = document.createElement('span');
+              chk.className = 'ai-tr-picker-check';
+              chk.setAttribute('aria-hidden', 'true');
+              chk.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+              optBtn.appendChild(chk);
+            }
+            optBtn.addEventListener('click', () => {
+              cfg.openaiModel = m;
+              model.input.value = m;
+              markDirty();
+              closeModelList(model.input);
+            });
+            optBtn.addEventListener('keydown', (ev) => {
+              if (ev.key === 'Escape') {
+                ev.preventDefault();
+                ev.stopPropagation();
+                closeModelList(fetchBtn);
+              } else if (ev.key === 'ArrowDown') {
+                ev.preventDefault();
+                const next = renderedModelOpts[idx + 1] || renderedModelOpts[0];
+                if (next && typeof next.focus === 'function') next.focus();
+              } else if (ev.key === 'ArrowUp') {
+                ev.preventDefault();
+                if (idx === 0) {
+                  if (typeof modelFilter.focus === 'function') modelFilter.focus();
+                } else {
+                  const prev = renderedModelOpts[idx - 1];
+                  if (prev && typeof prev.focus === 'function') prev.focus();
+                }
+              }
+            });
+            renderedModelOpts.push(optBtn);
+            modelList.appendChild(optBtn);
+          });
+        };
+
+        const syncModelPickerUi = () => {
+          const hasCached = hasCachedModelsForUrl();
+          const isOpen = Boolean(hasCached && aiTrState.openaiModelsOpen);
+          fetchBtn.disabled = aiTrState.fetchingModels || aiTrState.saving || aiTrState.testing;
+          refreshBtn.disabled = aiTrState.fetchingModels || aiTrState.saving || aiTrState.testing;
+          if (aiTrState.fetchingModels) {
+            fetchBtn.textContent = copy.fetchingModels;
+            fetchBtn.className = 'ai-tr-inline-action';
+            fetchBtn.setAttribute('aria-expanded', 'false');
+            refreshBtn.hidden = true;
+          } else if (hasCached) {
+            fetchBtn.textContent = isOpen ? copy.hideModels : copy.chooseModels(aiTrState.openaiModels.length);
+            fetchBtn.className = 'ai-tr-inline-action' + (isOpen ? ' is-active' : '');
+            fetchBtn.setAttribute('aria-expanded', String(isOpen));
+            refreshBtn.hidden = false;
+          } else {
+            fetchBtn.textContent = copy.fetchModels;
+            fetchBtn.className = 'ai-tr-inline-action';
+            fetchBtn.setAttribute('aria-expanded', 'false');
+            refreshBtn.hidden = true;
+          }
+
+          modelListWrap.hidden = !isOpen;
+          if (isOpen) {
+            modelFilter.value = aiTrState.openaiModelsFilter;
+            renderModelListItems();
+          }
+
+          if (aiTrState.openaiModelsStatus === 'error') {
+            modelsNote.className = 'ai-tr-inline-note is-err';
+            modelsNote.textContent = aiTrModelsErrorText(aiTrState.openaiModelsError, copy);
+            modelsNote.hidden = false;
+          } else if (aiTrState.openaiModelsStatus === 'empty') {
+            modelsNote.className = 'ai-tr-inline-note';
+            modelsNote.textContent = copy.modelsEmpty;
+            modelsNote.hidden = false;
+          } else if (isOpen && aiTrState.openaiModelsTruncated) {
+            modelsNote.className = 'ai-tr-inline-note';
+            modelsNote.textContent = copy.modelsTruncated(aiTrState.openaiModels.length);
+            modelsNote.hidden = false;
+          } else {
+            modelsNote.className = 'ai-tr-inline-note';
+            modelsNote.textContent = '';
+            modelsNote.hidden = true;
+          }
+        };
+
+        const syncModelPickerAsync = ({ focusFilterOnOpen = false } = {}) => {
+          if (model.field.isConnected === false) {
+            refreshAiTranslateCardInPlace();
+            return;
+          }
+          syncModelPickerUi();
+          if (focusFilterOnOpen && aiTrState.openaiModelsOpen && hasCachedModelsForUrl() && typeof modelFilter.focus === 'function') {
+            modelFilter.focus();
+          }
+        };
+
+        onCustomKeyInput = () => {
+          resetOpenaiModelsState();
+          syncModelPickerUi();
+        };
+
+        fetchBtn.addEventListener('click', () => {
+          if (aiTrState.fetchingModels) return;
+          if (hasCachedModelsForUrl()) {
+            aiTrState.openaiModelsOpen = !aiTrState.openaiModelsOpen;
+            syncModelPickerUi();
+            if (aiTrState.openaiModelsOpen && typeof modelFilter.focus === 'function') {
+              modelFilter.focus();
+            }
+            return;
+          }
+          void fetchOpenaiModels(syncModelPickerAsync);
+        });
+
+        refreshBtn.addEventListener('click', () => {
+          if (aiTrState.fetchingModels) return;
+          void fetchOpenaiModels(syncModelPickerAsync);
+        });
+
+        modelListWrap.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Escape') {
+            ev.preventDefault();
+            closeModelList(fetchBtn);
+          }
+        });
+
+        modelFilter.addEventListener('input', () => {
+          aiTrState.openaiModelsFilter = modelFilter.value;
+          renderModelListItems();
+        });
+        modelFilter.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Escape') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeModelList(fetchBtn);
+          } else if (ev.key === 'ArrowDown') {
+            ev.preventDefault();
+            if (renderedModelOpts.length && typeof renderedModelOpts[0].focus === 'function') {
+              renderedModelOpts[0].focus();
+            }
+          } else if (ev.key === 'ArrowUp') {
+            ev.preventDefault();
+            if (renderedModelOpts.length) {
+              const last = renderedModelOpts[renderedModelOpts.length - 1];
+              if (typeof last.focus === 'function') last.focus();
+            }
+          }
+        });
+
+        url.input.addEventListener('input', () => {
+          cfg.openaiBaseUrl = url.input.value;
+          // A replacement credential typed for another URL must not travel with it.
+          aiTrState.apiKeyInput = key.input.value = '';
+          resetOpenaiModelsState();
+          syncModelPickerUi();
+          syncKeyStatus();
+          markDirty();
+        });
+
+        model.input.addEventListener('input', () => {
+          cfg.openaiModel = model.input.value;
+          markDirty();
+          if (aiTrState.openaiModelsOpen && hasCachedModelsForUrl()) {
+            renderModelListItems();
+          }
+        });
+
+        syncModelPickerUi();
+
+        // Reasoning effort selector (6 levels) + gentle support reminder
+        const effortField = document.createElement('div');
+        effortField.className = 'ai-tr-field';
+        const effortHead = document.createElement('div');
+        effortHead.className = 'ai-tr-field-head';
+        const effortLbl = document.createElement('label');
+        effortLbl.className = 'ai-tr-field-label';
+        effortLbl.setAttribute('for', 'ai-tr-openai-reasoning');
+        effortLbl.textContent = copy.reasoningEffortLabel;
+        const effortHint = document.createElement('span');
+        effortHint.className = 'ai-tr-field-hint';
+        effortHint.textContent = copy.reasoningEffortHint;
+        effortHead.append(effortLbl, effortHint);
+
+        const effortSelect = document.createElement('select');
+        effortSelect.id = 'ai-tr-openai-reasoning';
+        effortSelect.className = 'ai-tr-select ai-tr-select-soft';
+        const curEffort = OPENAI_REASONING_EFFORT_VALUES.includes(cfg.openaiReasoningEffort)
+          ? cfg.openaiReasoningEffort
+          : '';
+        for (const [val, label] of copy.reasoningEffortOptions) {
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = label;
+          if (val === curEffort) opt.selected = true;
+          effortSelect.appendChild(opt);
+        }
+        effortSelect.value = curEffort;
+
+        const effortNote = document.createElement('div');
+        effortNote.id = 'ai-tr-openai-reasoning-note';
+        effortNote.className = 'ai-tr-effort-note';
+        effortNote.textContent = copy.reasoningEffortNote;
+        effortNote.hidden = !curEffort;
+
+        effortSelect.addEventListener('change', () => {
+          const nextVal = OPENAI_REASONING_EFFORT_VALUES.includes(effortSelect.value) ? effortSelect.value : '';
+          const prevVal = OPENAI_REASONING_EFFORT_VALUES.includes(cfg.openaiReasoningEffort)
+            ? cfg.openaiReasoningEffort
+            : '';
+          cfg.openaiReasoningEffort = nextVal;
+          effortNote.hidden = !nextVal;
+          markDirty();
+          if (nextVal && nextVal !== prevVal) {
+            showToast(copy.reasoningEffortToast(nextVal));
+          }
+        });
+
+        effortField.append(effortHead, effortSelect, effortNote);
+        body.append(url.field, model.field, effortField);
+      }
+      if (!custom) {
+        // As before, reveal only what the user typed, never the stored credential.
+        const inputWrap = document.createElement('div');
+        inputWrap.className = 'notify-input-wrap has-eye';
+        const eye = document.createElement('button');
+        eye.type = 'button';
+        eye.className = 'notify-eye-btn';
+        eye.title = 'Show / Hide';
+        const syncEye = () => {
+          eye.innerHTML = key.input.type === 'text'
+            ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>'
+            : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+        };
+        syncEye();
+        eye.addEventListener('click', () => {
+          key.input.type = key.input.type === 'text' ? 'password' : 'text';
+          syncEye();
+        });
+        inputWrap.append(key.input, eye);
+        key.field.appendChild(inputWrap);
+      }
+      body.appendChild(key.field);
+      if (!custom) appendAiStudioModelFields(body, copy, markDirty);
 
       // Optional custom translation style prompt
       const promptField = document.createElement('div');
@@ -668,7 +1494,7 @@
       promptArea.value = typeof aiTrState.config.customPrompt === 'string' ? aiTrState.config.customPrompt : '';
       promptArea.addEventListener('input', () => {
         aiTrState.config.customPrompt = promptArea.value;
-        aiTrState.dirty = true;
+        markDirty();
       });
 
       const presetsRow = document.createElement('div');
@@ -686,7 +1512,7 @@
         chip.addEventListener('click', () => {
           aiTrState.config.customPrompt = pText;
           promptArea.value = pText;
-          aiTrState.dirty = true;
+          markDirty();
           promptArea.focus();
         });
         presetsRow.appendChild(chip);
@@ -714,15 +1540,27 @@
 
       actions.append(saveBtn, testBtn);
 
-      if (hasClearableAiTrKey()) {
-        const clearBtn = document.createElement('button');
-        clearBtn.type = 'button';
-        clearBtn.className = 'ai-tr-btn danger';
-        clearBtn.disabled = aiTrState.saving || aiTrState.testing;
-        clearBtn.textContent = copy.btnClearKey;
-        clearBtn.addEventListener('click', () => void saveAiTranslateConfig({ clearKey: true }));
-        actions.appendChild(clearBtn);
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'ai-tr-btn danger';
+      clearBtn.textContent = copy.btnClearKey;
+      clearBtn.addEventListener('click', () => void saveAiTranslateConfig({ clearKey: true }));
+      actions.appendChild(clearBtn);
+
+      function syncKeyStatus() {
+        // Never display a saved key hint beside an edited destination. The server
+        // decides whether equivalent URL forms resolve to the same endpoint.
+        const editedUrl = custom && cfg.openaiBaseUrl.trim() !== (saved.openaiBaseUrl || '');
+        const mask = custom ? saved.openaiKeyMasked : saved.aiStudioKeyMasked;
+        const envOnly = !custom && saved.aiStudioHasEnvKey;
+        pill.hidden = Boolean(editedUrl && mask);
+        pill.classList.toggle('is-ready', Boolean(mask && !editedUrl));
+        pill.textContent = envOnly ? copy.pillEnv : mask ? copy.pillKey : custom ? copy.noKey : copy.pillFallback;
+        keyHint.textContent = !editedUrl && mask ? mask : copy.keyHint;
+        key.input.placeholder = !editedUrl && mask ? copy.keyPlaceholderSaved : '';
+        clearBtn.hidden = !mask || envOnly || editedUrl;
       }
+      syncKeyStatus();
       body.appendChild(actions);
 
       // Test result box
@@ -734,7 +1572,9 @@
           meta.className = 'ai-tr-test-meta';
           const parts = [aiTrState.testResult.provider, aiTrState.testResult.modelUsed];
           if (aiTrState.testResult.latencyMs > 0) parts.push(`${aiTrState.testResult.latencyMs}ms`);
-          if (aiTrState.testResult.fallbackReason) parts.push(`fallback: ${aiTrState.testResult.fallbackReason}`);
+          if (aiTrState.testResult.fallbackReason) {
+            parts.push(aiTrFallbackText(aiTrState.testResult.fallbackReason, copy));
+          }
           meta.textContent = parts.filter(Boolean).join(' · ');
           resBox.appendChild(meta);
           if (aiTrState.testResult.sampleText) {
@@ -750,7 +1590,7 @@
             resBox.appendChild(out);
           }
         } else {
-          resBox.textContent = copy.testErr(aiTrState.testResult.error || 'unknown');
+          resBox.textContent = copy.testErr(aiTrErrorText(aiTrState.testResult.error || 'unknown', copy));
         }
         body.appendChild(resBox);
       }

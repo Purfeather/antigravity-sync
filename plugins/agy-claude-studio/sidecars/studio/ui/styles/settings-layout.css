@@ -18,7 +18,7 @@
       flex-direction: column;
       gap: 2px;
       padding: 6px 5px 10px 0;
-      border-right: 1px solid var(--divider-col);
+      border-right: 1px solid color-mix(in srgb, var(--divider-col) 70%, transparent);
     }
     .settings-rail::-webkit-scrollbar {
       display: none;
@@ -58,7 +58,7 @@
     }
     button.settings-rail-btn.is-active {
       background: var(--brand-accent-soft);
-      border-color: color-mix(in srgb, var(--brand-accent) 28%, transparent);
+      border-color: transparent;
       color: var(--brand-accent);
       font-weight: 600;
     }
@@ -233,10 +233,10 @@
     }
     #panel-settings button.section-head {
       width: 100%;
-      margin: 0 0 8px;
-      padding: 4px 0 9px;
+      margin: 0 0 6px;
+      padding: 4px 0 4px;
       border-radius: 0;
-      border-bottom: 1px solid var(--border-col);
+      border-bottom: none;
       cursor: default;
       pointer-events: none;
     }
@@ -260,9 +260,9 @@
       padding: 2px 0 10px;
     }
     #panel-settings .footer-actions {
-      margin-top: 10px;
+      margin-top: 12px;
       padding-top: 8px;
-      border-top: 1px solid var(--divider-col);
+      border-top: 1px solid color-mix(in srgb, var(--divider-col) 60%, transparent);
     }
 
     /* 3-State Segmented Control (Thought Summary Translation Mode) */

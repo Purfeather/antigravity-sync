@@ -33,6 +33,15 @@
     let lastHostThemeBg = '';
     let lastHostThemeHint = '';
 
+    let cachedHostScheme = document.documentElement.getAttribute?.('data-initial-host-theme') || '';
+
+    function applyObservedHostScheme(scheme) {
+      document.documentElement.setAttribute('data-theme', scheme);
+      if (cachedHostScheme === scheme) return;
+      cachedHostScheme = scheme;
+      try { sessionStorage.setItem('agCsStudioHostScheme', scheme); } catch {}
+    }
+
     function isPreloadFallbackRgb(raw) {
       const s = String(raw || '').trim().toLowerCase();
       if (!s) return false;
@@ -73,7 +82,7 @@
       if (typeof overrideBg === 'string' && overrideBg.trim()) {
         lastHostThemeBg = overrideBg.trim();
       }
-      const palette = currentConfig?.palette || '';
+      const palette = currentConfig?.palette || document.documentElement.getAttribute?.('data-initial-palette') || '';
       try {
         if (isExplicitDarkPalette(palette)) {
           document.documentElement.setAttribute('data-palette', palette);
@@ -95,7 +104,7 @@
         for (const cand of explicitBgCandidates) {
           const lum = parseColorLuminance(cand);
           if (lum !== null) {
-            document.documentElement.setAttribute('data-theme', lum < 140 ? 'dark' : 'light');
+            applyObservedHostScheme(lum < 140 ? 'dark' : 'light');
             return;
           }
         }
@@ -117,23 +126,27 @@
           if (!isPreloadFallback) {
             const lum = parseColorLuminance(bodyBg);
             if (lum !== null) {
-              document.documentElement.setAttribute('data-theme', lum < 140 ? 'dark' : 'light');
+              applyObservedHostScheme(lum < 140 ? 'dark' : 'light');
               return;
             }
           }
         }
         if (lastHostThemeHint === 'light' || lastHostThemeHint === 'dark') {
-          document.documentElement.setAttribute('data-theme', lastHostThemeHint);
+          applyObservedHostScheme(lastHostThemeHint);
           return;
         }
         const bCls = document.body?.className || '';
         const hCls = document.documentElement?.className || '';
         if (/\btheme-light\b|\blight-theme\b/i.test(bCls + ' ' + hCls)) {
-          document.documentElement.setAttribute('data-theme', 'light');
+          applyObservedHostScheme('light');
           return;
         }
         if (/\btheme-dark\b|\bdark-theme\b/i.test(bCls + ' ' + hCls)) {
-          document.documentElement.setAttribute('data-theme', 'dark');
+          applyObservedHostScheme('dark');
+          return;
+        }
+        if (cachedHostScheme) {
+          document.documentElement.setAttribute('data-theme', cachedHostScheme);
           return;
         }
         if (typeof window.matchMedia === 'function') {
