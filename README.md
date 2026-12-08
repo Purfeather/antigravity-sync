@@ -11,7 +11,7 @@
 | 插件名称 | 目录名 | 版本 | 说明 |
 | :--- | :--- | :--- | :--- |
 | **归档对话管理** | `agy-archive-manager` | `1.0.1` | 归档对话管理与定时自动清理插件 |
-| **Claude Studio** | `agy-claude-studio` | `2.4.2` | 原生界面美学插件（暖灰/黑曜石配色、毛玻璃、模型选择器、Clawd 等） |
+| **Claude Studio** | `agy-claude-studio` | `2.5.1` | 原生界面美学插件（暖灰/黑曜石配色、毛玻璃、模型选择器、Clawd 等） |
 | **AIGC 创作技能包** | `aigc-skills-pack` | `1.0.0` | 6 个 AIGC 提示词与画布技能合集（默认禁用，按需开启） |
 | **Chrome DevTools** | `chrome-devtools-plugin` | `1.15.0` | Chrome DevTools & Puppeteer 自动化与调试插件 |
 | **Google AI Pro 额度看板** | `gai-pro-dashboard` | `0.3.0` | Google AI Pro 5 大独立权益额度监控看板 |
