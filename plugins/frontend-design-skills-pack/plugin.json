@@ -1,0 +1,7 @@
+{
+  "name": "frontend-design-skills-pack",
+  "displayName": "前端设计技能包",
+  "version": "1.0.0",
+  "description": "打包管理 2 个前端视觉与页面设计技能（design-taste-frontend、hallmark）。默认关闭以节约上下文，需要做网页/落地页设计时可在插件页一键开启。",
+  "disabled": true
+}
