@@ -183,6 +183,7 @@ test('createMonitorService blocks reset credit redemption without confirm=true',
 test('classifyCodexCommand and summarizeWorkState detect CLI review and active sessions', () => {
   assert.equal(classifyCodexCommand('codex.exe exec review --uncommitted'), 'review');
   assert.equal(classifyCodexCommand('codex.exe exec -s read-only -'), 'exec');
+  assert.equal(classifyCodexCommand('codex.exe exec -s workspace-write -C "D:\\repo" resume 01a263ff-8089-72e3-8860-4a86f807aba7 -'), 'exec');
   assert.equal(classifyCodexCommand('codex.exe app-server --stdio'), 'app-server');
   assert.equal(classifyCodexCommand('codex.exe -c foo=bar exec-server --concurrent-requests 32'), 'exec-server');
 
@@ -197,6 +198,34 @@ test('classifyCodexCommand and summarizeWorkState detect CLI review and active s
   assert.equal(working.state, 'working');
   assert.equal(working.label, '代码审查中');
   assert.match(working.detail, /my-app/);
+});
+
+test('inspectCodexProcesses extracts sandbox from both -s before resume and -c sandbox_mode after resume', async () => {
+  const mockProcs = [
+    {
+      ProcessId: 4001,
+      ParentProcessId: 100,
+      CreationDate: `/Date(${Date.now() - 5000})/`,
+      CommandLine: 'codex.exe exec -s workspace-write -C "D:\\repo\\app" --color never resume 01a263ff-8089-72e3-8860-4a86f807aba7 -o out.md -',
+    },
+    {
+      ProcessId: 4002,
+      ParentProcessId: 100,
+      CreationDate: `/Date(${Date.now() - 3000})/`,
+      CommandLine: 'codex.exe exec resume -c \'sandbox_mode="workspace-write"\' -m gpt-6.2-astra 01a263ff-8089-72e3-8860-4a86f807aba7 -',
+    },
+  ];
+  const res = await inspectCodexProcesses({
+    platform: 'win32',
+    execFileFn: async () => ({ stdout: JSON.stringify(mockProcs) }),
+  });
+  assert.equal(res.activeCliJobs.length, 2);
+  assert.equal(res.activeCliJobs[0].mode, 'exec');
+  assert.equal(res.activeCliJobs[0].cwd, 'D:\\repo\\app');
+  assert.equal(res.activeCliJobs[0].sandbox, 'workspace-write');
+  assert.equal(res.activeCliJobs[1].mode, 'exec');
+  assert.equal(res.activeCliJobs[1].sandbox, 'workspace-write');
+  assert.equal(res.activeCliJobs[1].model, 'gpt-6.2-astra');
 });
 
 test('parseSessionFile extracts session meta, model, tokens, and fallback rate limits', () => {

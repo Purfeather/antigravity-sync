@@ -65,7 +65,7 @@ export async function inspectCodexProcesses(options = {}) {
           pid,
           mode,
           cwd: extractCliCwd(cmd),
-          sandbox: extractCliFlag(cmd, ['-s', '--sandbox']),
+          sandbox: extractCliSandbox(cmd),
           model: extractCliFlag(cmd, ['-m', '--model']),
           startedAt: createdAt,
           elapsedSec,
@@ -95,6 +95,13 @@ export function classifyCodexCommand(cmd) {
 function extractCliCwd(cmd) {
   const m = String(cmd || '').match(/(?:-C|--cd)\s+(?:"([^"]+)"|'([^']+)'|(\S+))/);
   return m ? (m[1] || m[2] || m[3] || null) : null;
+}
+
+function extractCliSandbox(cmd) {
+  const direct = extractCliFlag(cmd, ['-s', '--sandbox']);
+  if (direct) return direct;
+  const m = String(cmd || '').match(/(?:^|\s)(?:-c|--config)\s+["']?sandbox_mode\s*=\s*["']?([a-z-]+)["']?/i);
+  return m ? m[1] : null;
 }
 
 function extractCliFlag(cmd, flags) {
