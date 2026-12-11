@@ -6,7 +6,7 @@
 
 - **实时配额与重置卡监控**：通过本地 Codex CLI RPC 查询订阅配额（5 小时 / 周额度等）与重置卡数量，支持一键安全兑换（带二次确认弹窗）。
 - **实时工作状态面板（Sidecar UI）**：在 Antigravity 右侧边栏展示当前 Codex 活跃状态、最近会话列表与运行状态。
-- **内置 Codex CLI 调用技能（`local-codex-cli`）**：自动解决 Windows 下 Codex Desktop / MSIX 安装路径查找、PowerShell UTF-8 管道编码、只读代码审查（`codex exec -s read-only`）、多轮会话复用与沙箱平滑切换（`codex exec resume`，避免「先审查、后重构」重复读源码）及输出捕获问题。
+- **内置 Codex CLI 调用技能（`local-codex-cli`）**：自动解决 Windows 下 Codex Desktop / MSIX 安装路径查找、PowerShell UTF-8 管道编码、只读代码审查（`codex exec -s read-only`）、多轮会话复用与沙箱平滑切换（`codex exec resume`，避免「先审查、后重构」重复读源码）、过期 `codex_exec` 会话安全预览与批量清理（`codex-cleanup.mjs`）及输出捕获问题。
 - **低开销缓存机制**：前端面板 6 秒轮询本地状态，后端 RPC 额度查询自带 60 秒 TTL 缓存（元信息 120 秒），不频繁冲击接口；点击「刷新」按钮可按需强制刷新。
 
 ## 安装方式（Windows）

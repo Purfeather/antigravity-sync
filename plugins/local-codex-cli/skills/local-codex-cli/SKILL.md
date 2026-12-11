@@ -153,6 +153,42 @@ $prompt | & $codex exec -s workspace-write -C "D:\path\to\repo" --color never re
   - The existing session's **context has grown very large or noisy** (e.g., many failed tool attempts, drifted assumptions, or massive token history where a clean prompt with a short summary is faster and cheaper).
   - Turn 1 was run with `--ephemeral` (no rollout file exists on disk to resume).
 
+### F. Archiving & Cleaning Up Persistent Sessions (`codex delete` / `codex archive`)
+
+Because non-ephemeral sessions persist rollout files (`.jsonl` / `.jsonl.zst`) **and** SQLite indexes (`state_*.sqlite`, `thread_history_*.sqlite`), **always use Codex's official commands** instead of manually deleting files under `~/.codex/sessions/`.
+
+#### 1. Single-Session Cleanup (After a Multi-Turn Task Is Complete)
+
+```powershell
+$codex = & "$env:USERPROFILE\.gemini\config\plugins\local-codex-cli\skills\local-codex-cli\scripts\find-codex.ps1"
+
+# Permanently delete a finished session (non-interactive; --force requires a UUID)
+& $codex delete --force <session_id>
+
+# Or archive (hide from active list while keeping it recoverable)
+& $codex archive <session_id>
+# Restore later if needed:
+& $codex unarchive <session_id>
+```
+
+#### 2. Safe Batch Cleanup of Stale `codex exec` Sessions
+
+Use the bundled [scripts/codex-cleanup.mjs](./scripts/codex-cleanup.mjs) helper. It defaults to **dry-run preview** and **only targets `codex_exec` sessions** (never touches Codex Desktop / `vscode` chats, subagent threads, pinned sessions, or sessions modified within the last 60 seconds):
+
+```powershell
+# 1. Dry-run preview: list codex_exec sessions older than 7 days (safe, deletes nothing)
+node "$env:USERPROFILE\.gemini\config\plugins\local-codex-cli\skills\local-codex-cli\scripts\codex-cleanup.mjs" --days 7
+
+# 2. After confirming the preview list, execute permanent deletion via official `codex delete --force`
+node "$env:USERPROFILE\.gemini\config\plugins\local-codex-cli\skills\local-codex-cli\scripts\codex-cleanup.mjs" --days 7 --apply
+
+# Archive instead of deleting:
+node "$env:USERPROFILE\.gemini\config\plugins\local-codex-cli\skills\local-codex-cli\scripts\codex-cleanup.mjs" --days 7 --mode archive --apply
+
+# Clean a single explicit session UUID:
+node "$env:USERPROFILE\.gemini\config\plugins\local-codex-cli\skills\local-codex-cli\scripts\codex-cleanup.mjs" --id <session_id> --apply
+```
+
 ## 3. Quota, Reset Cards & Sidecar Panel
 
 - **Sidecar UI**: This plugin bundles the **Codex Monitor** Aux Pane sidecar (`sidecars/monitor`), which displays live subscription quota rings, reset countdowns, banked reset card counts/expiration dates, safe two-step reset card redemption, and active CLI/Desktop working status.
@@ -172,4 +208,5 @@ $prompt | & $codex exec -s workspace-write -C "D:\path\to\repo" --color never re
 9. **Never rely on `--last` in multi-session workflows**: `--last` filters by current `cwd` (unless `--all` is passed) and can accidentally resume a different terminal's or Codex Desktop's newer session. Always pass the explicit `<session_id>` UUID.
 10. **Explicit authorization before escalating sandbox on `resume`**: Only switch a resumed `read-only` session to `-s workspace-write` when the user explicitly asks Codex to edit code, and always inspect `git diff` and run tests independently afterward.
 11. **Do not endlessly resume bloated sessions**: If a session accumulates huge context or gets stuck in a loop, start a fresh session with a concise summary rather than paying high per-turn context overhead.
-12. **Verify findings independently**: Treat Codex's output as a peer review; read the cited files and confirm each finding before applying fixes.
+12. **Never manually delete `~/.codex/sessions/*.jsonl*` files**: Always clean up sessions via official `codex delete --force <uuid>`, `codex archive <uuid>`, or `scripts/codex-cleanup.mjs` so SQLite indexes stay consistent. Always run `codex-cleanup.mjs` in dry-run preview mode and confirm with the user before passing `--apply` for batch deletion.
+13. **Verify findings independently**: Treat Codex's output as a peer review; read the cited files and confirm each finding before applying fixes.

@@ -20,6 +20,10 @@ import {
   parseSessionFile,
   summarizeWorkState,
 } from '../lib/work-status.mjs';
+import {
+  runSessionCleanup,
+  selectCleanupCandidates,
+} from '../lib/session-cleanup.mjs';
 import { createMonitorService } from '../sidecars/monitor/main.mjs';
 
 function createMockSpawn(responder, writeReply = (child, line) => child.stdout.write(line)) {
@@ -296,4 +300,79 @@ test('createMonitorService returns redeem result immediately without blocking on
   const res = await svc.consumeResetCredit({ confirm: true, creditId: 'cred_1', idempotencyKey: 'k1' });
   assert.equal(res.outcome, 'nothingToReset');
   assert.equal(statusReads, 0, 'consumeResetCredit should not block on secondary rate-limit fetch');
+});
+
+test('selectCleanupCandidates only picks old non-pinned non-active codex_exec sessions', () => {
+  const now = Date.UTC(2026, 11, 11, 12, 0, 0);
+  const DAY = 86_400_000;
+  const sessions = [
+    // Should match: old codex_exec
+    { id: '01a263ff-8089-72e3-8860-4a86f807aba1', source: 'exec', originator: 'codex_exec', updatedAt: now - 10 * DAY, archived: false, isPinned: false },
+    // Skip: Desktop vscode session
+    { id: '01a263ff-8089-72e3-8860-4a86f807aba2', source: 'vscode', originator: 'Codex Desktop', updatedAt: now - 20 * DAY, archived: false, isPinned: false },
+    // Skip: pinned exec session
+    { id: '01a263ff-8089-72e3-8860-4a86f807aba3', source: 'exec', originator: 'codex_exec', updatedAt: now - 15 * DAY, archived: false, isPinned: true },
+    // Skip: too recent (< 7 days)
+    { id: '01a263ff-8089-72e3-8860-4a86f807aba4', source: 'exec', originator: 'codex_exec', updatedAt: now - 2 * DAY, archived: false, isPinned: false },
+    // Skip: active (< 60s) even when days=0
+    { id: '01a263ff-8089-72e3-8860-4a86f807aba5', source: 'exec', originator: 'codex_exec', updatedAt: now - 10_000, archived: false, isPinned: false },
+    // Skip: invalid UUID
+    { id: 'not-a-uuid', source: 'exec', originator: 'codex_exec', updatedAt: now - 30 * DAY, archived: false, isPinned: false },
+  ];
+
+  const picked7 = selectCleanupCandidates(sessions, { now, days: 7, mode: 'delete' });
+  assert.deepEqual(picked7.map((s) => s.id), ['01a263ff-8089-72e3-8860-4a86f807aba1']);
+
+  const picked0 = selectCleanupCandidates(sessions, { now, days: 0, mode: 'delete' });
+  assert.deepEqual(
+    picked0.map((s) => s.id),
+    ['01a263ff-8089-72e3-8860-4a86f807aba1', '01a263ff-8089-72e3-8860-4a86f807aba4']
+  );
+});
+
+test('runSessionCleanup enforces UUID validation, dry-run safety, and official CLI args', async () => {
+  const invalid = await runSessionCleanup({ id: 'bad-id', apply: true });
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.error, /Invalid session UUID/);
+
+  const calls = [];
+  const dryRun = await runSessionCleanup({
+    id: '01a263ff-8089-72e3-8860-4a86f807aba7',
+    apply: false,
+    codexPath: 'mock-codex.exe',
+    execFileSyncFn: (...args) => {
+      calls.push(args);
+      return 'ok';
+    },
+  });
+  assert.equal(dryRun.ok, true);
+  assert.equal(dryRun.matchedCount, 1);
+  assert.equal(calls.length, 0, 'dry-run must not invoke codex.exe');
+
+  const delRes = await runSessionCleanup({
+    id: '01a263ff-8089-72e3-8860-4a86f807aba7',
+    mode: 'delete',
+    apply: true,
+    codexPath: 'mock-codex.exe',
+    execFileSyncFn: (exe, args) => {
+      calls.push([exe, args]);
+      return 'Deleted session 01a263ff-8089-72e3-8860-4a86f807aba7.';
+    },
+  });
+  assert.equal(delRes.ok, true);
+  assert.equal(delRes.succeededCount, 1);
+  assert.deepEqual(calls[0], ['mock-codex.exe', ['delete', '--force', '01a263ff-8089-72e3-8860-4a86f807aba7']]);
+
+  const archRes = await runSessionCleanup({
+    id: '01a263ff-8089-72e3-8860-4a86f807aba7',
+    mode: 'archive',
+    apply: true,
+    codexPath: 'mock-codex.exe',
+    execFileSyncFn: (exe, args) => {
+      calls.push([exe, args]);
+      return 'Archived session 01a263ff-8089-72e3-8860-4a86f807aba7.';
+    },
+  });
+  assert.equal(archRes.ok, true);
+  assert.deepEqual(calls[1], ['mock-codex.exe', ['archive', '01a263ff-8089-72e3-8860-4a86f807aba7']]);
 });
