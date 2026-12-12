@@ -60,6 +60,15 @@ Write-Host "OUTFILE=$outFile"
 
 Then read `$outFile` with `read_file` to inspect the full untruncated review, and keep `$sessionId` in your response/notes so the next turn can continue without re-reading the entire codebase.
 
+#### Post-Review Handoff (Proactive Next-Step Prompt)
+
+Whenever a read-only review finishes with a valid `$sessionId` and actionable findings, always include the `$sessionId` in your summary and **proactively offer the user explicit options** before stopping:
+1. **In-place `resume` the same Codex session** (escalated to `-s workspace-write` via Section 2.E) to fix the agreed findings directly while reusing its codebase context and Prompt Cache;
+2. Have the current agent apply the fixes instead;
+3. Keep the review report only (no edits).
+
+Never escalate a resumed session to `-s workspace-write` without the user's explicit choice.
+
 ### B. Built-in Git Diff Review (`codex exec review`)
 
 For a fast review of uncommitted changes, a branch diff, or a commit:
@@ -157,6 +166,8 @@ $prompt | & $codex exec -s workspace-write -C "D:\path\to\repo" --color never re
 
 Because non-ephemeral sessions persist rollout files (`.jsonl` / `.jsonl.zst`) **and** SQLite indexes (`state_*.sqlite`, `thread_history_*.sqlite`), **always use Codex's official commands** instead of manually deleting files under `~/.codex/sessions/`.
 
+> **Post-Task Cleanup Reminder**: When a persistent `codex exec` review/fix workflow concludes (whether after the resumed fix is verified, or if the user decides no further turns are needed), **proactively remind the user** that the persistent Codex CLI session (`<session_id>`) is still on disk and ask if they would like to delete (`codex delete --force <session_id>`) or archive (`codex archive <session_id>`) it—or preview older `codex_exec` sessions with `scripts/codex-cleanup.mjs`. Only execute deletion after the user confirms.
+
 #### 1. Single-Session Cleanup (After a Multi-Turn Task Is Complete)
 
 ```powershell
@@ -210,3 +221,4 @@ node "$env:USERPROFILE\.gemini\config\plugins\local-codex-cli\skills\local-codex
 11. **Do not endlessly resume bloated sessions**: If a session accumulates huge context or gets stuck in a loop, start a fresh session with a concise summary rather than paying high per-turn context overhead.
 12. **Never manually delete `~/.codex/sessions/*.jsonl*` files**: Always clean up sessions via official `codex delete --force <uuid>`, `codex archive <uuid>`, or `scripts/codex-cleanup.mjs` so SQLite indexes stay consistent. Always run `codex-cleanup.mjs` in dry-run preview mode and confirm with the user before passing `--apply` for batch deletion.
 13. **Verify findings independently**: Treat Codex's output as a peer review; read the cited files and confirm each finding before applying fixes.
+14. **Close the loop after review and after completion**: After a read-only review with findings, proactively offer the option to `resume` the same `<session_id>` with `-s workspace-write` to fix in place; once the overall Codex CLI task wraps up, proactively remind the user that the persistent session can be deleted or archived via official cleanup commands.
