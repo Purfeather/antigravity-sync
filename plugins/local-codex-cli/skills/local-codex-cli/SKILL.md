@@ -51,9 +51,13 @@ $prompt = @'
 '@
 
 # Omit --ephemeral by default so Turn 2 can resume this session; add --ephemeral only for one-off stateless runs.
-$log = ($prompt | & $codex exec -s read-only --color never -C "D:\path\to\repo" -o $outFile - 2>&1) | Out-String
-$sidMatch = [regex]::Match($log, 'session id:\s*([0-9a-f-]+)', 'IgnoreCase')
+# Do NOT wrap the left pipeline in (...) or pipe to Out-String directly — unparenthesized Tee-Object streams live progress to the task log while still capturing $log.
+$prompt | & $codex exec -s read-only --color never -C "D:\path\to\repo" -o $outFile - 2>&1 | Tee-Object -Variable log
+$exitCode = $LASTEXITCODE
+$logText = ($log | Out-String)
+$sidMatch = [regex]::Match($logText, 'session id:\s*([0-9a-f-]+)', 'IgnoreCase')
 $sessionId = if ($sidMatch.Success) { $sidMatch.Groups[1].Value } else { '' }
+Write-Host "EXIT_CODE=$exitCode"
 Write-Host "SESSION_ID=$sessionId"
 Write-Host "OUTFILE=$outFile"
 ```
@@ -80,9 +84,11 @@ $outFile = Join-Path $env:TEMP "codex-diff-review.md"
 
 Set-Location "D:\path\to\repo"
 # Omit --ephemeral if you may follow up on the review findings via `codex exec resume`; add --ephemeral for one-off checks.
-$log = (& $codex exec review --uncommitted --color never -o $outFile 2>&1) | Out-String
-# Alternatives: --base main  |  --commit <SHA>
-$sidMatch = [regex]::Match($log, 'session id:\s*([0-9a-f-]+)', 'IgnoreCase')
+& $codex exec review --uncommitted --color never -o $outFile 2>&1 | Tee-Object -Variable log
+$exitCode = $LASTEXITCODE
+$logText = ($log | Out-String)
+$sidMatch = [regex]::Match($logText, 'session id:\s*([0-9a-f-]+)', 'IgnoreCase')
+Write-Host "EXIT_CODE=$exitCode"
 Write-Host "SESSION_ID=$(if ($sidMatch.Success) { $sidMatch.Groups[1].Value } else { '' })"
 ```
 
@@ -202,7 +208,7 @@ node "$env:USERPROFILE\.gemini\config\plugins\local-codex-cli\skills\local-codex
 
 ## 3. Quota, Reset Cards & Sidecar Panel
 
-- **Sidecar UI**: This plugin bundles the **Codex Monitor** Aux Pane sidecar (`sidecars/monitor`), which displays live subscription quota rings, reset countdowns, banked reset card counts/expiration dates, safe two-step reset card redemption, and active CLI/Desktop working status.
+- **Sidecar UI**: This plugin bundles the **Codex Monitor** Aux Pane sidecar (`sidecars/monitor`), which displays live subscription quota rings, reset countdowns, banked reset card counts/expiration dates, safe two-step reset card redemption, active CLI jobs, and a `codex_exec`-only session manager with safe single/batch manual deletion (`codex delete --force`).
 - **CLI Status Query**: Run `codex-status.mjs` (or with `--json`) to read live `account/rateLimits/read` data and active working state.
 - **Redeeming a Reset Card**: **NEVER** redeem a reset card automatically without explicit user confirmation. Always show the current used/remaining percentage and card expiry first, and only run `--redeem --confirm` (or let the user click confirm in the Codex Monitor panel) after they explicitly confirm.
 
@@ -211,7 +217,7 @@ node "$env:USERPROFILE\.gemini\config\plugins\local-codex-cli\skills\local-codex
 1. **Use UTF-8 for native CLI pipes**: Set `$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)` when piping prompt text to Codex and reading its output.
 2. **Never run bare `codex` without `exec`**: Bare `codex` launches an interactive TUI and will hang until killed.
 3. **Never pass long/Chinese prompts as raw CLI positional arguments**: Use stdin (`-`) with a single-quoted here-string (`@' ... '@`) or `Get-Content -Raw -Encoding UTF8 prompt.txt | & $codex exec ... -` to avoid PowerShell quoting/escaping bugs.
-4. **Always use `-o <file>` for long reviews/fixes**: Codex prints intermediate tool logs to stdout/stderr; `-o` writes the clean final message directly to disk without truncation.
+4. **Always use `-o <file>` and unparenthesized `Tee-Object` for live logs**: Codex prints intermediate tool logs to stdout/stderr; `-o` writes the clean final message directly to disk without truncation. Avoid `$log = (... 2>&1) | Out-String` or `(... 2>&1) | Tee-Object` (outer parentheses buffer everything in memory until `codex.exe` exits, making background task logs appear empty). Stream with `... 2>&1 | Tee-Object -Variable log`, capture `$exitCode = $LASTEXITCODE`, then regex-match `($log | Out-String)`.
 5. **Expect 1–5 minutes for deep reviews/refactors**: When calling `run_command`, pass `WaitMsBeforeAsync: 5000` and `NotificationTimeoutSeconds: 300` (or `600` for large diffs), then wait reactively for completion — do **not** poll in a loop.
 6. **Non-Git directories**: Add `--skip-git-repo-check` if the target directory is not inside a Git repository.
 7. **`resume` flag placement trap**: `-s`, `-C`, and `--color` belong to `codex exec` and **must be placed before `resume`**. Putting them after `resume` causes an immediate CLI parse error (exit code `2`).

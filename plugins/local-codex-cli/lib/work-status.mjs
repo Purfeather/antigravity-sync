@@ -1,9 +1,18 @@
 import { execFile } from 'node:child_process';
-import { existsSync, openSync, closeSync, readSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, fstatSync, openSync, closeSync, readSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { formatWindowLabel } from './codex-rpc.mjs';
+
+export function isExecSession(session) {
+  const { source = '', originator = '' } = session || {};
+  // Legacy logs may omit one field. Neither may contradict the other.
+  return typeof source === 'string' && typeof originator === 'string'
+    && (source !== '' || originator !== '')
+    && (!source || source.toLowerCase() === 'exec')
+    && (!originator || originator.toLowerCase() === 'codex_exec');
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -18,14 +27,14 @@ const HEAD_BYTES = 64 * 1024;
 export async function inspectCodexProcesses(options = {}) {
   const platform = options.platform || process.platform;
   if (platform !== 'win32') {
-    return { desktopRunning: false, activeCliJobs: [], rawProcesses: [] };
+    return { inspectionFailed: true, desktopRunning: false, activeCliJobs: [], rawProcesses: [] };
   }
 
   try {
     const psCmd =
       // Windows PowerShell 5.1 otherwise writes redirected output in the console code page.
       '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); ' +
-      "Get-CimInstance Win32_Process -Filter \"Name='codex.exe'\" | Select-Object ProcessId, ParentProcessId, CreationDate, CommandLine | ConvertTo-Json -Compress";
+      "ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process -ErrorAction Stop -Filter \"Name='codex.exe'\" | Select-Object ProcessId, ParentProcessId, CreationDate, CommandLine)";
     const run = options.execFileFn || execFileAsync;
     const { stdout } = await run(
       'powershell.exe',
@@ -33,12 +42,8 @@ export async function inspectCodexProcesses(options = {}) {
       { encoding: 'utf8', timeout: 4000, windowsHide: true }
     );
 
-    const trimmed = String(stdout || '').trim();
-    if (!trimmed) {
-      return { desktopRunning: false, activeCliJobs: [], rawProcesses: [] };
-    }
-
-    const parsed = JSON.parse(trimmed);
+    // An empty process list is encoded as []. Missing or invalid output is a failed probe.
+    const parsed = JSON.parse(stdout);
     const list = Array.isArray(parsed) ? parsed : [parsed];
 
     let desktopRunning = false;
@@ -77,18 +82,24 @@ export async function inspectCodexProcesses(options = {}) {
 
     return { desktopRunning, activeCliJobs, rawProcesses };
   } catch {
-    return { desktopRunning: false, activeCliJobs: [], rawProcesses: [] };
+    return { inspectionFailed: true, desktopRunning: false, activeCliJobs: [], rawProcesses: [] };
   }
 }
 
 export function classifyCodexCommand(cmd) {
   const s = String(cmd || '');
-  if (/(?:^|\s)app-server(?:\s|$)/i.test(s)) return 'app-server';
-  if (/(?:^|\s)exec-server(?:\s|$)/i.test(s)) return 'exec-server';
-  if (/(?:^|\s)remote-control(?:\s|$)/i.test(s)) return 'app-server';
-  if (/(?:^|\s)exec\s+review(?:\s|$)|(?:^|\s)review(?:\s|$)/i.test(s)) return 'review';
-  if (/(?:^|\s)(?:exec|e)(?:\s|$)/i.test(s)) return 'exec';
-  if (/WindowsApps|OpenAI\\Codex\\bin/i.test(s)) return 'desktop';
+  // Match the first command, not words in the prompt passed to "exec".
+  const mode = s.match(/(?:^|\s)["']?(app-server|exec-server|remote-control|review|exec|e|resume)["']?(?=\s|$)/i);
+  if (mode) {
+    const name = mode[1].toLowerCase();
+    if (name === 'remote-control') return 'app-server';
+    if (name === 'exec' || name === 'e') {
+      return /^\s+review(?:\s|$)/i.test(s.slice(mode.index + mode[0].length)) ? 'review' : 'exec';
+    }
+    if (name === 'resume') return 'interactive';
+    return name;
+  }
+  if (/\\app\\Codex\.exe"?(\s|$)/i.test(s)) return 'desktop';
   return 'interactive';
 }
 
@@ -131,7 +142,7 @@ function parseCimDate(val) {
  * - fallback rate_limits snapshot if app-server RPC is unavailable
  */
 export function scanCodexSessions(options = {}) {
-  const codexHome = options.codexHome || join(homedir(), '.codex');
+  const codexHome = options.codexHome || process.env.CODEX_HOME || join(homedir(), '.codex');
   const sessionsRoot = join(codexHome, 'sessions');
   const maxSessions = Number(options.maxSessions) || 6;
   const now = options.now || Date.now();
@@ -151,13 +162,14 @@ export function scanCodexSessions(options = {}) {
   for (const fileInfo of topFiles) {
     const parsed = parseSessionFile(fileInfo.path, fileInfo.mtimeMs, now);
     if (!parsed) continue;
-    if (!fallbackRateLimits && parsed.rateLimitsSnapshot) {
+    if (parsed.rateLimitsSnapshot && (!fallbackRateLimits || parsed.rateLimitsSnapshot.fetchedAt > fallbackRateLimits.fetchedAt)) {
       fallbackRateLimits = parsed.rateLimitsSnapshot;
     }
     const { rateLimitsSnapshot: _omit, ...publicSession } = parsed;
     sessions.push(publicSession);
   }
 
+  sessions.sort((a, b) => b.updatedAt - a.updatedAt);
   const activeSessions = sessions.filter((s) => s.isActive);
   return { sessions, activeSessions, fallbackRateLimits };
 }
@@ -195,75 +207,59 @@ function collectRecentJsonlFiles(dir, out, depth = 0) {
 }
 
 export function parseSessionFile(filePath, mtimeMs, now = Date.now()) {
+  let fd;
   try {
-    const headText = readSliceUtf8(filePath, 0, HEAD_BYTES);
-    const st = statSync(filePath);
-    const tailStart = Math.max(0, st.size - TAIL_BYTES);
-    const tailText = tailStart === 0 ? headText : readSliceUtf8(filePath, tailStart, TAIL_BYTES);
-
-    const headLines = headText.split(/\r?\n/).filter(Boolean);
-    let meta = {};
-    for (const line of headLines.slice(0, 5)) {
-      try {
-        const obj = JSON.parse(line);
-        if (obj.type === 'session_meta' && obj.payload) {
-          meta = obj.payload;
-          break;
-        }
-      } catch {
-        // Fallback: extract key fields if base_instructions made line 1 exceed HEAD_BYTES
-        if (line.includes('"session_meta"')) {
-          const cwdMatch = line.match(/"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-          const origMatch = line.match(/"originator"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-          const idMatch = line.match(/"id"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-          if (cwdMatch || origMatch) {
-            try {
-              meta = {
-                id: idMatch ? JSON.parse(`"${idMatch[1]}"`) : null,
-                cwd: cwdMatch ? JSON.parse(`"${cwdMatch[1]}"`) : null,
-                originator: origMatch ? JSON.parse(`"${origMatch[1]}"`) : null,
-              };
-              break;
-            } catch {
-              // ignore unescape error
-            }
-          }
-        }
-      }
+    fd = openSync(filePath, 'r');
+    const st = fstatSync(fd);
+    if (!st.isFile()) return null;
+    let head = readSliceUtf8(fd, 0, Math.min(st.size, HEAD_BYTES));
+    // Read complete metadata, never infer a deletion target from a regex on truncated JSON.
+    if (!head.includes('\n') && st.size > HEAD_BYTES) {
+      head = readSliceUtf8(fd, 0, Math.min(st.size, 1024 * 1024));
     }
-
-    const tailLines = tailText.split(/\r?\n/).filter(Boolean);
-    // If we sliced mid-line at tailStart > 0, drop the first partial line
-    const cleanTail = tailStart > 0 ? tailLines.slice(1) : tailLines;
+    const first = JSON.parse(head.split('\n', 1)[0]);
+    if (first.type !== 'session_meta' || typeof first.payload?.id !== 'string' || !first.payload.id) return null;
+    const meta = first.payload;
+    const tailStart = Math.max(0, st.size - TAIL_BYTES);
+    const tail = tailStart ? readSliceUtf8(fd, tailStart - 1, TAIL_BYTES + 1) : head;
+    const cleanTail = tail.split(/\r?\n/);
+    if (tailStart) cleanTail.shift();
+    const filenameId = basename(filePath).match(/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i)?.[1];
+    let incomplete = !cleanTail.some(line => line.trim()) || Boolean(filenameId && filenameId.toLowerCase() !== meta.id.toLowerCase());
 
     let lastEventKind = 'idle';
-    let lastEventTs = mtimeMs;
+    let lastEventTs = Date.parse(first.timestamp || meta.timestamp) || 0;
     let model = null;
     let totalTokens = null;
     let rateLimitsSnapshot = null;
 
-    for (const line of cleanTail) {
+    for (const [index, line] of cleanTail.entries()) {
+      if (!line.trim()) continue;
       let obj;
       try {
         obj = JSON.parse(line);
       } catch {
+        incomplete = true;
         continue;
       }
 
+      if (obj.type === 'session_meta' && (tailStart || index > 0)) incomplete = true;
       if (obj.timestamp) {
         const ts = Date.parse(obj.timestamp);
-        if (Number.isFinite(ts)) lastEventTs = ts;
+        if (Number.isFinite(ts)) lastEventTs = Math.max(lastEventTs, ts);
+        else incomplete = true;
       }
 
-      if (obj.type === 'turn_context' && obj.payload?.model) {
-        model = obj.payload.model;
+      if (obj.type === 'turn_context') {
+        lastEventKind = 'working';
+        model = obj.payload?.model || model;
       }
 
       if (obj.type === 'event_msg' && obj.payload) {
         const pt = obj.payload.type;
         if (pt === 'task_complete' || pt === 'turn_aborted') {
           lastEventKind = 'completed';
-        } else if (pt === 'agent_reasoning' || pt === 'exec_command_begin') {
+        } else if (['task_started', 'turn_started', 'user_message', 'agent_reasoning', 'exec_command_begin'].includes(pt)) {
           lastEventKind = 'working';
         } else if (pt === 'token_count') {
           const info = obj.payload.info;
@@ -271,7 +267,7 @@ export function parseSessionFile(filePath, mtimeMs, now = Date.now()) {
             totalTokens = Number(info.total_token_usage.total_tokens);
           }
           if (obj.payload.rate_limits) {
-            rateLimitsSnapshot = normalizeJsonlRateLimits(obj.payload.rate_limits, lastEventTs);
+            rateLimitsSnapshot = normalizeJsonlRateLimits(obj.payload.rate_limits, lastEventTs || mtimeMs);
           }
         }
       } else if (obj.type === 'response_item' && obj.payload) {
@@ -284,25 +280,37 @@ export function parseSessionFile(filePath, mtimeMs, now = Date.now()) {
       }
     }
 
-    const ageMs = Math.max(0, now - mtimeMs);
-    const isActive = ageMs <= ACTIVE_SESSION_WINDOW_MS && lastEventKind !== 'completed';
+    // NTFS can defer the last-write time until the writer closes its handle.
+    const updatedAt = Math.max(mtimeMs || 0, st.mtimeMs, lastEventTs);
+    const ageMs = Math.max(0, now - updatedAt);
+    const isActive = lastEventKind === 'working' || lastEventKind === 'responding'
+      || (lastEventKind !== 'completed' && ageMs <= ACTIVE_SESSION_WINDOW_MS);
 
     return {
-      id: meta.id || basename(filePath, '.jsonl'),
+      id: meta.id,
+      title: String(meta.title || '').trim(),
+      isPinned: Boolean(meta.is_pinned || meta.isPinned),
+      sizeBytes: st.size,
+      incomplete: incomplete || fstatSync(fd).size !== st.size,
       cwd: meta.cwd || null,
       projectName: meta.cwd ? basename(meta.cwd) : '未命名工作区',
-      originator: meta.originator || 'codex',
+      source: meta.source ?? '',
+      archived: Boolean(meta.archived || meta.archived_at),
+      originator: meta.originator ?? '',
       cliVersion: meta.cli_version || null,
       model,
       totalTokens,
       lastEventKind,
       isActive,
-      updatedAt: mtimeMs,
+      updatedAt,
+      lastEventTs,
       ageSec: Math.floor(ageMs / 1000),
       rateLimitsSnapshot,
     };
   } catch {
     return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -345,15 +353,11 @@ function normalizeJsonlRateLimits(rl, timestampMs) {
   };
 }
 
-function readSliceUtf8(filePath, offset, length) {
-  const fd = openSync(filePath, 'r');
-  try {
-    const buf = Buffer.alloc(length);
-    const bytesRead = readSync(fd, buf, 0, length, offset);
-    return buf.subarray(0, bytesRead).toString('utf8');
-  } finally {
-    closeSync(fd);
-  }
+function readSliceUtf8(fd, offset, length) {
+  const buf = Buffer.alloc(length);
+  const bytesRead = readSync(fd, buf, 0, length, offset);
+  if (bytesRead !== length) throw new Error('Incomplete session read');
+  return buf.toString('utf8');
 }
 
 /**
@@ -369,7 +373,7 @@ export function summarizeWorkState({ loginStatus, processes, sessionScan }) {
   }
 
   const cliJobs = processes?.activeCliJobs || [];
-  const activeSessions = sessionScan?.activeSessions || [];
+  const activeSession = sessionScan?.activeSessions?.find((s) => !s.archived && isExecSession(s));
 
   if (cliJobs.length > 0) {
     const job = cliJobs[0];
@@ -382,12 +386,11 @@ export function summarizeWorkState({ loginStatus, processes, sessionScan }) {
     };
   }
 
-  if (activeSessions.length > 0) {
-    const s = activeSessions[0];
+  if (activeSession) {
     return {
       state: 'working',
       label: '对话工作中',
-      detail: `${s.projectName} (${s.originator})`,
+      detail: `${activeSession.projectName} (${activeSession.originator})`,
     };
   }
 

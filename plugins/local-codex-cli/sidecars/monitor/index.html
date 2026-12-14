@@ -512,6 +512,13 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .session-head { flex-wrap: wrap; }
+    .session-head .sb-sec-right { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+    .session-btn { height: 23px; padding: 0 6px; font-size: 11px; flex-shrink: 0; }
+    .session-btn:hover:not(:disabled) { color: var(--cm-danger); }
+    .session-row .sb-item-title { flex: 1; }
+    .session-row .dot { flex-shrink: 0; }
+    .session-row.list-row { flex-direction: column; align-items: stretch; gap: 2px; }
 
     .sb-reset-row {
       display: flex;
@@ -675,6 +682,9 @@
     .modal {
       width: 100%;
       max-width: 340px;
+      max-height: 100%;
+      overflow: auto;
+      overflow-wrap: anywhere;
       background: var(--cm-bg);
       border: 1px solid var(--cm-line);
       border-radius: 14px;
@@ -735,14 +745,14 @@
       </div>
     </div>
 
-    <div id="toastBanner" class="banner" style="display:none; margin-bottom: 8px;"></div>
+    <div id="toastBanner" class="banner" role="status" style="display:none; margin-bottom: 8px;"></div>
 
     <!-- ═══ SIDEBAR MODE (Claude Studio Minimal Flat Style) ═══ -->
     <div id="sidebarView">
       <div class="sb-tabs" role="tablist">
         <button class="sb-tab active" data-tab="overview" type="button">概览</button>
         <button class="sb-tab" data-tab="resets" type="button">重置卡 <span id="sbResetTabCount" class="tab-count">0</span></button>
-        <button class="sb-tab" data-tab="sessions" type="button">会话</button>
+        <button class="sb-tab" data-tab="sessions" type="button">会话 <span id="sbSessionTabCount" class="tab-count">0</span></button>
       </div>
       <div id="sbTabBody">
         <div class="sb-section"><div class="empty">正在读取 Codex 状态…</div></div>
@@ -775,10 +785,10 @@
         <div id="jobsBody"><div class="empty">正在检测本机 Codex 进程与会话…</div></div>
       </div>
 
-      <div class="card">
-        <div class="card-head">
+      <div class="card" id="sessionCard">
+        <div class="card-head session-head">
           <span class="card-title">最近会话</span>
-          <span id="cliVersion" class="muted" style="font-size:11px">—</span>
+          <span id="cardSessionActions" class="sb-sec-right"></span>
         </div>
         <div id="sessionsBody"><div class="empty">暂无记录</div></div>
       </div>
@@ -790,10 +800,9 @@
     </div>
   </div>
 
-  <!-- Confirmation Modal for Redeeming Reset Card -->
-  <div id="confirmModal" class="modal-backdrop" role="dialog" aria-modal="true">
+  <div id="confirmModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalDesc modalWarn">
     <div class="modal">
-      <div class="modal-title">确认使用重置卡？</div>
+      <div id="modalTitle" class="modal-title"></div>
       <div id="modalDesc" style="font-size:12.5px; color:var(--cm-fg);"></div>
       <div id="modalWarn" class="banner warn" style="display:none"></div>
       <div class="modal-actions">
@@ -804,6 +813,9 @@
   </div>
 
   <script>
+    const writeToken = '__CM_WRITE_TOKEN__';
+    const readOnly = window.sidecar?.readOnly === true;
+    const creditAttempts = new Map();
     const LAYOUT_KEY = 'codexMonitorLayoutMode';
     const TAB_KEY = 'codexMonitorSidebarTab';
 
@@ -813,8 +825,9 @@
         : fetch(url, opts);
 
     let latestData = null;
-    let pendingCredit = null;
-    let pendingAttemptKey = null;
+    let pendingAction = null;
+    let statusRequest = 0;
+    let loading = false;
     let lastModalOpener = null;
     let busy = false;
     let layoutMode = 'sidebar';
@@ -890,6 +903,25 @@
       return `${v} tok`;
     }
 
+    function fmtBytes(bytes) {
+      const value = Number(bytes) || 0;
+      if (value < 1024) return `${value} B`;
+      if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KB`;
+      if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MB`;
+      return `${(value / 1024 ** 3).toFixed(1)} GB`;
+    }
+
+    function sessionSize(sessions) {
+      return fmtBytes(sessions.reduce((sum, s) => sum + s.sizeBytes, 0));
+    }
+
+    function fmtTitleSnippet(raw, maxLen = 96) {
+      const clean = String(raw ?? '').replace(/\s+/g, ' ').trim();
+      if (!clean) return '';
+      const chars = [...clean];
+      return chars.length > maxLen ? `${chars.slice(0, maxLen - 1).join('').trimEnd()}…` : clean;
+    }
+
     function fmtElapsed(sec) {
       if (sec == null) return '';
       if (sec < 60) return `${sec}s`;
@@ -928,9 +960,44 @@
       container.querySelectorAll('button[data-credit-idx]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const idx = Number(btn.getAttribute('data-credit-idx'));
-          if (credits[idx]) openConfirmModal(credits[idx], btn);
+          if (credits[idx]) confirmCredit(credits[idx], btn);
         });
       });
+    }
+
+    function sessionActions(sessions) {
+      return `${readOnly ? '只读 · ' : ''}${sessions.length} 条 · ${sessionSize(sessions)}
+        <button type="button" class="btn session-btn" data-clean-idle
+          ${busy || readOnly || !sessions.some((s) => s.canDelete) ? 'disabled' : ''}>清理闲置</button>`;
+    }
+
+    function sessionRows(sessions, card = false) {
+      if (!sessions.length) return '<div class="empty">暂无 codex_exec 会话记录（已自动过滤 Desktop 会话）</div>';
+      return sessions.map((s) => {
+        const tip = [s.cwd, s.id, s.title !== s.projectName && s.title].filter(Boolean).join('\n');
+        const summary = [s.isPinned && '已置顶', s.model, fmtTokens(s.totalTokens), fmtBytes(s.sizeBytes)].filter(Boolean).join(' · ');
+        return `<div class="session-row ${card ? 'list-row' : 'sb-item'}">
+          <div class="sb-item-top">
+            <span class="sb-item-title" title="${esc(tip)}">
+              <span class="dot" style="color:${s.isActive ? 'var(--cm-good)' : 'var(--cm-muted-fg)'}"></span>
+              <span>${esc(s.projectName)}</span>
+            </span>
+            <span class="sb-item-time">${s.isActive ? '活跃中' : esc(fmtRelative(s.updatedAt))}</span>
+            <button type="button" class="btn session-btn" data-delete-id="${esc(s.id)}"
+              title="${esc(s.deleteBlockedReason || '删除此 CLI 会话')}"
+              ${busy || readOnly || !s.canDelete ? 'disabled' : ''}>删除</button>
+          </div>
+          <div class="sb-item-sub" title="${esc(summary)}">${esc(summary)}</div>
+        </div>`;
+      }).join('');
+    }
+
+    function handleSessionClick(event) {
+      const button = event.target.closest('button[data-clean-idle], button[data-delete-id]');
+      if (!button || button.disabled || busy || pendingAction || readOnly) return;
+      const batch = button.hasAttribute('data-clean-idle');
+      const targets = latestData.sessions.filter(s => s.canDelete && (batch || s.id === button.dataset.deleteId));
+      if (targets.length) confirmCleanup(targets, button, batch);
     }
 
     function renderSidebarView(data) {
@@ -938,6 +1005,7 @@
       const rc = rl?.resetCredits;
       const availableCount = rc?.availableCount ?? 0;
       $('sbResetTabCount').textContent = rc ? String(availableCount) : '—';
+      $('sbSessionTabCount').textContent = String(data.sessions?.length || 0);
 
       const container = $('sbTabBody');
 
@@ -972,7 +1040,7 @@
                 <div class="reset-name">#${idx + 1} ${esc(card.title || 'Full reset')}</div>
                 <div class="reset-sub">发放 ${esc(fmtDateOnly(card.grantedAt))} · 到期 ${esc(fmtDateOnly(card.expiresAt))}${daysLeft != null ? `（剩 ${daysLeft} 天）` : ''}</div>
               </div>
-              <button class="btn btn-primary" type="button" data-credit-idx="${idx}" ${!isAvail || busy ? 'disabled' : ''}>
+              <button class="btn btn-primary" type="button" data-credit-idx="${idx}" ${!isAvail || busy || readOnly ? 'disabled' : ''}>
                 ${isAvail ? '使用此卡' : esc(card.status)}
               </button>
             </div>`;
@@ -996,26 +1064,12 @@
           ? jobs.map((j) => `
             <div class="sb-item">
               <div class="sb-item-top">
-                <span class="sb-item-title"><span class="dot" style="color:var(--cm-good)"></span><span>${esc(j.mode === 'review' ? '代码审查' : 'CLI 执行')} · PID ${j.pid}</span></span>
+                <span class="sb-item-title"><span class="dot" style="color:var(--cm-good)"></span><span>${esc(j.mode === 'review' ? '代码审查' : 'CLI 执行')} · PID ${esc(j.pid)}</span></span>
                 <span class="sb-item-time" style="color:var(--cm-good)">${esc(fmtElapsed(j.elapsedSec))}</span>
               </div>
               <div class="sb-item-sub">${esc([j.cwd, j.sandbox ? `sandbox: ${j.sandbox}` : null, j.model].filter(Boolean).join(' · ') || '本地进程运行中')}</div>
             </div>`).join('')
           : `<div class="empty">${data.processes?.desktopRunning ? 'Codex 后台服务在线，当前无活跃 CLI 任务。' : '当前无活跃 CLI 任务。'}</div>`;
-
-        const sessRows = sessions.length
-          ? sessions.map((s) => `
-            <div class="sb-item">
-              <div class="sb-item-top">
-                <span class="sb-item-title">
-                  <span class="dot" style="color:${s.isActive ? 'var(--cm-good)' : 'var(--cm-muted-fg)'}"></span>
-                  <span title="${esc(s.cwd || s.projectName)}">${esc(s.projectName)}</span>
-                </span>
-                <span class="sb-item-time">${s.isActive ? '活跃中' : esc(fmtRelative(s.updatedAt))}</span>
-              </div>
-              <div class="sb-item-sub">${esc([s.originator, s.model, fmtTokens(s.totalTokens)].filter(Boolean).join(' · '))}</div>
-            </div>`).join('')
-          : '<div class="empty">暂无本地会话记录</div>';
 
         container.innerHTML = `
           <div class="sb-section">
@@ -1026,11 +1080,11 @@
             ${jobRows}
           </div>
           <div class="sb-section">
-            <div class="sb-sec-head">
-              <span class="sb-sec-title">最近会话</span>
-              <span class="sb-sec-right">${sessions.length} 条</span>
+            <div class="sb-sec-head session-head">
+              <span class="sb-sec-title" title="codex_exec">CLI 会话</span>
+              <span class="sb-sec-right">${sessionActions(sessions)}</span>
             </div>
-            ${sessRows}
+            ${sessionRows(sessions)}
           </div>`;
         return;
       }
@@ -1098,7 +1152,7 @@
           <div class="sb-section">
             <div class="sb-sec-head">
               <span class="sb-sec-title">配额</span>
-              <span class="sb-sec-right">${esc((rl.planType || 'codex').toUpperCase())} · ${esc(p.windowLabel)}</span>
+              <span class="sb-sec-right">${esc(String(rl.planType || 'codex').toUpperCase())} · ${esc(p.windowLabel)}</span>
             </div>
             <div class="sb-quota-headline">
               <span class="sb-quota-big">已用 ${p.usedPercent}%</span>
@@ -1144,7 +1198,7 @@
         statusItems.push(`
           <div class="sb-item">
             <div class="sb-item-top">
-              <span class="sb-item-title"><span class="dot" style="color:var(--cm-good)"></span><span>${esc(j.mode === 'review' ? '代码审查' : 'CLI 执行')} · PID ${j.pid}</span></span>
+              <span class="sb-item-title"><span class="dot" style="color:var(--cm-good)"></span><span>${esc(j.mode === 'review' ? '代码审查' : 'CLI 执行')} · PID ${esc(j.pid)}</span></span>
               <span class="sb-item-time" style="color:var(--cm-good)">${esc(fmtElapsed(j.elapsedSec))}</span>
             </div>
             <div class="sb-item-sub">${esc(j.cwd || '本地任务运行中')}</div>
@@ -1171,9 +1225,9 @@
             <span class="sb-sec-right">${esc(data.workState?.label || '空闲')}</span>
           </div>
           ${statusItems.length ? statusItems.join('') : '<div class="empty">暂无运行或历史会话</div>'}
-          ${(data.sessions || []).length > 3 ? `
+          ${topSessions.length ? `
             <button id="sbGotoSessionsBtn" class="sb-link-row" type="button">
-              <span class="sb-link-left"><span class="muted">查看全部最近会话</span></span>
+              <span class="sb-link-left"><span class="muted">管理 CLI 会话</span></span>
               <span class="muted">→</span>
             </button>` : ''}
         </div>`;
@@ -1189,7 +1243,6 @@
       const rl = data.rateLimits;
       const ws = data.workState || { state: 'idle', label: '空闲', detail: '' };
       $('workSummary').textContent = ws.detail || '—';
-      $('cliVersion').textContent = data.codex?.version || (data.codex?.installed ? '已安装' : '未找到');
 
       const quotaSource = $('quotaSource');
       if (!data.codex?.installed) {
@@ -1294,7 +1347,7 @@
                 <div class="reset-name">#${idx + 1} ${esc(card.title || 'Full reset')}</div>
                 <div class="reset-sub">发放：${esc(fmtDateOnly(card.grantedAt))} · 到期：${esc(fmtDateOnly(card.expiresAt))}${daysLeft != null ? `（剩 ${daysLeft} 天）` : ''}</div>
               </div>
-              <button class="btn btn-primary" type="button" data-credit-idx="${idx}" ${!isAvail || busy ? 'disabled' : ''}>
+              <button class="btn btn-primary" type="button" data-credit-idx="${idx}" ${!isAvail || busy || readOnly ? 'disabled' : ''}>
                 ${isAvail ? '使用此卡' : esc(card.status)}
               </button>
             </div>`;
@@ -1314,7 +1367,7 @@
           items.push(`
             <div class="list-row">
               <div class="row-main">
-                <div class="row-title">${esc(j.mode === 'review' ? '代码审查' : 'CLI 执行')} · PID ${j.pid}</div>
+                <div class="row-title">${esc(j.mode === 'review' ? '代码审查' : 'CLI 执行')} · PID ${esc(j.pid)}</div>
                 <div class="row-sub">${esc(detailParts.join(' · ') || '本地进程运行中')}</div>
               </div>
               <div class="row-right" style="color:var(--cm-good)">${esc(fmtElapsed(j.elapsedSec))}</div>
@@ -1333,20 +1386,15 @@
         $('jobsBody').innerHTML = `<div class="job-list">${items.join('')}</div>`;
       }
 
-      const sessions = (data.sessions || []).slice(0, 5);
-      $('sessionsBody').innerHTML = sessions.length
-        ? `<div class="session-list">${sessions.map((s) => `
-          <div class="list-row">
-            <div class="row-main">
-              <div class="row-title" title="${esc(s.cwd || s.projectName)}">${esc(s.projectName)}</div>
-              <div class="row-sub">${esc([s.originator, s.model, fmtTokens(s.totalTokens)].filter(Boolean).join(' · '))}</div>
-            </div>
-            <div class="row-right">${esc(fmtRelative(s.updatedAt))}</div>
-          </div>`).join('')}</div>`
-        : '<div class="empty">暂无本地会话记录</div>';
+      const sessions = data.sessions || [];
+      $('cardSessionActions').innerHTML = sessionActions(sessions);
+      $('sessionsBody').innerHTML = `<div class="session-list">${sessionRows(sessions, true)}</div>`;
     }
 
     function render(data) {
+      const focused = document.activeElement;
+      const sessionId = focused?.dataset?.deleteId;
+      const container = layoutMode === 'sidebar' ? $('sbTabBody') : $('sessionCard');
       latestData = data;
       const ws = data.workState || { state: 'idle', label: '空闲', detail: '' };
       const rl = data.rateLimits;
@@ -1381,103 +1429,148 @@
 
       renderSidebarView(data);
       renderCardView(data);
+      if (sessionId) {
+        const same = [...container.querySelectorAll('[data-delete-id]')].find(b => b.dataset.deleteId === sessionId);
+        if (same && !same.disabled) same.focus({ preventScroll: true });
+      } else if (focused?.hasAttribute('data-clean-idle')) {
+        container.querySelector('[data-clean-idle]')?.focus({ preventScroll: true });
+      }
     }
 
-    function openConfirmModal(card, openerEl) {
-      if (!pendingCredit || pendingCredit.id !== card.id) {
-        pendingAttemptKey = (crypto && crypto.randomUUID)
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      }
-      pendingCredit = card;
-      lastModalOpener = openerEl || document.activeElement;
+    function confirmCredit(card, opener) {
       const p = latestData?.rateLimits?.primary;
-      const usedText = p ? `当前窗口已用 <strong>${p.usedPercent}%</strong>（剩余 <strong>${p.remainingPercent}%</strong>）。` : '';
-      $('modalDesc').innerHTML =
-        `${usedText}<br/>将消耗 1 张「<strong>${esc(card.title || 'Full reset')}</strong>」（到期日 ${esc(fmtDateOnly(card.expiresAt))}），此操作不可撤销。`;
+      const usedText = p ? `当前窗口已用 <strong>${p.usedPercent}%</strong>（剩余 <strong>${p.remainingPercent}%</strong>）。<br>` : '';
+      openConfirmModal(opener, {
+        title: '确认使用重置卡？', button: '确认兑换 1 张', progress: '兑换中…',
+        description: `${usedText}将消耗 1 张「<strong>${esc(card.title || 'Full reset')}</strong>」（到期日 ${esc(fmtDateOnly(card.expiresAt))}），此操作不可撤销。`,
+        warning: p && p.usedPercent < 50
+          ? `当前配额仅使用了 ${p.usedPercent}%，现在兑换可能较浪费，官方也可能返回 nothingToReset 拒绝重置。` : '',
+        endpoint: '/api/reset-credit/consume',
+        body: {
+          creditId: card.id || null,
+          idempotencyKey: creditAttempts.get(card.id || null) || window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        },
+      });
+    }
 
-      const warnEl = $('modalWarn');
-      if (p && p.usedPercent < 50) {
-        warnEl.textContent = `提示：当前配额仅使用了 ${p.usedPercent}%，现在兑换可能较浪费（且官方在低消耗时可能返回 nothingToReset 拒绝重置）。`;
-        warnEl.style.display = 'block';
-      } else {
-        warnEl.style.display = 'none';
-      }
+    function confirmCleanup(sessions, opener, batch) {
+      const first = sessions[0];
+      const count = sessions.length;
+      const preview = sessions.slice(0, 5).map((s) => esc(s.projectName)).join('、');
+      const snippet = first ? fmtTitleSnippet(first.title, 96) : '';
+      openConfirmModal(opener, {
+        title: batch ? '清理闲置 CLI 会话？' : '删除此 CLI 会话？',
+        button: batch ? `确认删除 ${count} 条` : '确认删除', progress: '删除中…',
+        description: batch
+          ? `将删除 <strong>${count} 条</strong>闲置会话，预计释放 ${sessionSize(sessions)}。<br>${preview}${count > 5 ? ` 等共 ${count} 条` : ''}。<br>不会影响活跃中、最近 60 秒内更新、已置顶或 Codex Desktop 会话。`
+          : `<strong>${esc(first.projectName)}</strong> · ${esc(first.id)}<br>${snippet ? `<span class="muted">${esc(snippet)}</span><br>` : ''}最近更新 ${fmtDateTime(first.updatedAt)} · 占用 ${fmtBytes(first.sizeBytes)}`,
+        warning: '将调用官方 codex delete --force 删除会话，此操作不可撤销。',
+        endpoint: '/api/sessions/cleanup',
+        body: batch ? { scope: 'idle', ids: sessions.map((s) => s.id) } : { id: first.id },
+      });
+    }
+
+    function openConfirmModal(opener, action) {
+      if (busy || pendingAction || readOnly) return;
+      ++statusRequest;
+      loading = false;
+      $('refreshBtn').disabled = false;
+      $('refreshBtn').classList.remove('spinning');
+      pendingAction = action;
+      lastModalOpener = opener;
+      $('modalTitle').textContent = action.title;
+      $('modalDesc').innerHTML = action.description;
+      $('modalWarn').textContent = action.warning;
+      $('modalWarn').style.display = action.warning ? 'block' : 'none';
+      $('modalConfirm').disabled = false;
+      $('modalConfirm').textContent = action.button;
+      $('modalCancel').textContent = '取消';
       $('confirmModal').classList.add('open');
       $('modalCancel').focus();
     }
 
-    function closeConfirmModal({ clearAttempt = true } = {}) {
+    function closeConfirmModal() {
       $('confirmModal').classList.remove('open');
-      pendingCredit = null;
-      if (clearAttempt) pendingAttemptKey = null;
-      const restore = lastModalOpener;
+      pendingAction = null;
+      $('modalConfirm').disabled = true;
+      $('modalCancel').textContent = '取消';
+      if (lastModalOpener?.isConnected && !lastModalOpener.disabled) lastModalOpener.focus();
+      else if (layoutMode === 'sidebar') document.querySelector('.sb-tab.active').focus();
+      else $('modeCardBtn').focus();
       lastModalOpener = null;
-      if (restore && restore.isConnected && typeof restore.focus === 'function') {
-        try { restore.focus(); } catch {}
-      }
     }
 
-    async function doConsumeCredit() {
-      if (!pendingCredit || busy) return;
-      const card = pendingCredit;
-      const key = pendingAttemptKey || ((crypto && crypto.randomUUID)
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    async function submitConfirmedAction() {
+      if (!pendingAction || busy) return;
+      const action = pendingAction;
       busy = true;
       $('modalConfirm').disabled = true;
-      $('modalConfirm').textContent = '兑换中…';
+      $('modalConfirm').textContent = action.progress;
+      $('modalCancel').textContent = '关闭';
+      $('modalCancel').focus();
+      document.querySelectorAll('[data-clean-idle], [data-delete-id], [data-credit-idx]').forEach((btn) => {
+        btn.disabled = true;
+      });
+      const { creditId, idempotencyKey } = action.body;
+      if (idempotencyKey) creditAttempts.set(creditId, idempotencyKey);
       try {
-        const res = await apiFetch('/api/reset-credit/consume', {
+        const res = await apiFetch(action.endpoint, {
           method: 'POST',
-          body: JSON.stringify({
-            confirm: true,
-            creditId: card.id || null,
-            idempotencyKey: key,
-          }),
+          body: JSON.stringify({ writeToken, confirm: true, ...action.body }),
         });
         const out = await res.json();
-        busy = false;
-        closeConfirmModal({ clearAttempt: true });
+        if (!res.ok) throw new Error(out.error || out.message || '请求未完成');
+        if (idempotencyKey && out.outcome && !out.ok) creditAttempts.delete(creditId);
+        if (out.ok && idempotencyKey) {
+          const credits = latestData.rateLimits?.resetCredits?.credits || [];
+          for (const card of credits) if ((card.id || null) === creditId) card.status = '已使用';
+        }
+        if (out.deletedCount) {
+          const deleted = new Set(out.results.filter(r => r.ok).map(r => r.id));
+          latestData.sessions = latestData.sessions.filter(s => !deleted.has(s.id));
+        }
+        const size = out.deletedCount ? ` 预计释放 ${fmtBytes(out.reclaimedBytes)}。` : '';
         showToast(
-          out.message || (out.ok ? '重置卡已兑换' : '兑换未成功'),
+          (out.message || (out.ok ? '操作成功' : '操作未成功')) + size,
           out.ok ? 'good' : (out.outcome === 'nothingToReset' ? 'warn' : 'danger')
         );
-        if (latestData) render(latestData);
-        void loadStatus(true);
       } catch (err) {
-        busy = false;
-        closeConfirmModal({ clearAttempt: false });
-        showToast(`兑换请求失败：${err.message}`, 'danger');
-        if (latestData) render(latestData);
+        showToast(`请求失败：${err.message}，请刷新核对结果。`, 'danger');
       } finally {
         busy = false;
-        $('modalConfirm').disabled = false;
-        $('modalConfirm').textContent = '确认兑换 1 张';
+        if (pendingAction) closeConfirmModal();
         if (latestData) render(latestData);
+        void loadStatus(true);
       }
     }
 
     async function loadStatus(force = false) {
+      if (pendingAction || busy || (loading && !force)) return;
+      const request = ++statusRequest;
+      loading = true;
       if (force) {
         $('refreshBtn').disabled = true;
         $('refreshBtn').classList.add('spinning');
       }
       try {
         const url = force ? '/api/refresh' : '/api/status';
-        const res = await apiFetch(url, { method: force ? 'POST' : 'GET' });
+        const res = await apiFetch(url, force ? { method: 'POST', body: JSON.stringify({ writeToken }) } : { method: 'GET' });
         const data = await res.json();
-        render(data);
+        if (!res.ok || !data.ok) throw new Error(data.message || data.error || '状态读取失败');
+        if (request === statusRequest && !pendingAction && !busy) render(data);
       } catch (err) {
-        showToast(`连接 Sidecar 失败：${err.message}`, 'danger');
+        if (request === statusRequest) showToast(`连接 Sidecar 失败：${err.message}`, 'danger');
       } finally {
-        if (force) {
+        if (request === statusRequest) loading = false;
+        if (force && request === statusRequest) {
           $('refreshBtn').disabled = false;
           $('refreshBtn').classList.remove('spinning');
         }
       }
     }
 
+    $('sessionCard').addEventListener('click', handleSessionClick);
+    $('sbTabBody').addEventListener('click', handleSessionClick);
     $('modeSidebarBtn').addEventListener('click', () => applyLayout('sidebar'));
     $('modeCardBtn').addEventListener('click', () => applyLayout('card'));
     $('refreshBtn').addEventListener('click', () => loadStatus(true));
@@ -1490,7 +1583,7 @@
     });
 
     $('modalCancel').addEventListener('click', () => closeConfirmModal());
-    $('modalConfirm').addEventListener('click', doConsumeCredit);
+    $('modalConfirm').addEventListener('click', submitConfirmedAction);
     $('confirmModal').addEventListener('click', (e) => {
       if (e.target === $('confirmModal')) closeConfirmModal();
     });
@@ -1520,7 +1613,7 @@
     applyTab(activeTab);
     loadStatus(false);
     setInterval(() => {
-      if (document.visibilityState === 'visible' && !busy) {
+      if (document.visibilityState === 'visible' && !busy && !pendingAction && !$('refreshBtn').disabled) {
         loadStatus(false);
       }
     }, 6000);

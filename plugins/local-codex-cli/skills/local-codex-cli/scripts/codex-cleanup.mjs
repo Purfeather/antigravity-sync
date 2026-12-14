@@ -8,7 +8,6 @@ function parseArgs(argv) {
     apply: false,
     includeArchived: false,
     json: false,
-    id: '',
     help: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -17,9 +16,13 @@ function parseArgs(argv) {
     else if (a === '--apply' || a === '--confirm') opts.apply = true;
     else if (a === '--include-archived') opts.includeArchived = true;
     else if (a === '--json') opts.json = true;
-    else if (a === '--days' && i + 1 < argv.length) opts.days = Number(argv[++i]);
+    else if (a === '--days' && argv[i + 1]?.trim()) opts.days = Number(argv[++i]);
     else if (a === '--mode' && i + 1 < argv.length) opts.mode = String(argv[++i]).toLowerCase();
-    else if (a === '--id' && i + 1 < argv.length) opts.id = String(argv[++i]);
+    else if (a === '--id' && opts.id === undefined && i + 1 < argv.length) opts.id = argv[++i];
+    else {
+      console.error(`Invalid or incomplete option: ${a}`);
+      process.exit(2);
+    }
   }
   return opts;
 }
@@ -41,13 +44,13 @@ if (opts.help) {
   console.log(`Usage: node codex-cleanup.mjs [options]
 
 Safely preview or clean up non-ephemeral \`codex exec\` sessions via official \`codex delete --force\` / \`codex archive\`.
-Never touches Codex Desktop (vscode) chats, subagent threads, pinned sessions, or sessions active in the last 60s.
+Archived, pinned and active sessions are protected. Cleanup pauses while CLI jobs are running.
 
 Options:
   --days <N>            Match codex_exec sessions older than N days (default: 7; 0 = all non-active exec sessions)
   --mode delete|archive Cleanup action (default: delete)
-  --id <UUID>           Target a single explicit session UUID directly
-  --include-archived    Also include archived codex_exec sessions when --mode delete
+  --id <UUID>           Target one eligible exec session, ignoring the age in days
+  --include-archived    Include archived exec sessions in delete previews only (incompatible with --apply)
   --apply               Execute cleanup (omit for dry-run preview)
   --json                Output structured JSON
   -h, --help            Show this help message`);
@@ -78,13 +81,14 @@ if (!report.ok && report.error) {
 
 const actionLabel = opts.mode === 'archive' ? '归档' : '永久删除';
 if (!opts.apply) {
-  console.log(`[预览模式 / Dry-Run] 数据源: ${report.backend} | 规则: codex_exec 且超过 ${opts.days} 天 | 动作: ${actionLabel}`);
+  const rule = opts.id ? '指定的 codex_exec 会话' : `codex_exec 且超过 ${opts.days} 天`;
+  console.log(`[预览模式 / Dry-Run] 数据源: ${report.backend} | 规则: ${rule} | 动作: ${actionLabel}`);
   console.log(`匹配会话: ${report.matchedCount} 个（约 ${formatMB(report.totalBytes)}）`);
   for (const s of report.candidates) {
     const title = s.title ? ` | ${s.title.slice(0, 48)}` : '';
-    console.log(`  - ${s.id} | ${formatAgeDays(s.updatedAt)} | ${s.projectName || '-'} | ${formatMB(s.sizeBytes)}${title}`);
+    console.log(`  - ${s.id}${s.archived ? '（已归档，仅预览）' : ''} | ${formatAgeDays(s.updatedAt)} | ${s.projectName || '-'} | ${formatMB(s.sizeBytes)}${title}`);
   }
-  if (report.matchedCount > 0) {
+  if (report.matchedCount > 0 && !opts.includeArchived) {
     console.log(`\n确认执行请追加 --apply 参数。`);
   }
   process.exit(0);

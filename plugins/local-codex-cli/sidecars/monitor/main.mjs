@@ -1,8 +1,11 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import {
   findCodexExecutable,
   getCodexLoginStatus,
@@ -12,6 +15,15 @@ import {
   consumeCodexResetCredit,
   fetchCodexRateLimits,
 } from '../../lib/codex-rpc.mjs';
+import {
+  execDeleteBlockedReason,
+  isExecSession,
+  isValidSessionUuid,
+  listCodexSessions,
+  processBlockedReason,
+  recheckSession,
+  sessionsById,
+} from '../../lib/session-cleanup.mjs';
 import {
   inspectCodexProcesses,
   scanCodexSessions,
@@ -28,6 +40,36 @@ const NO_STORE_HEADERS = {
 const RATE_LIMIT_TTL_MS = 60_000;
 const META_TTL_MS = 120_000;
 
+function summarizeTitle(raw, maxLen = 160) {
+  const clean = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const chars = [...clean];
+  return chars.length > maxLen ? `${chars.slice(0, maxLen - 1).join('').trimEnd()}…` : clean;
+}
+
+function monitorSession(s, now, processError) {
+  const updatedAt = Math.max(s.updatedAt || 0, s.rolloutMtimeMs || 0, s.lastEventTs || 0);
+  const isActive = Boolean(s.isActive);
+  const deleteBlockedReason = execDeleteBlockedReason(s, now) || processError;
+  const cwd = s.cwd || '';
+  return {
+    id: s.id, source: s.source, originator: s.originator || 'codex_exec',
+    projectName: s.projectName || basename(cwd) || '未命名工作区',
+    cwd, title: summarizeTitle(s.title), model: s.model || null,
+    cliVersion: s.cliVersion || null,
+    ageSec: Math.max(0, Math.floor((now - updatedAt) / 1000)),
+    lastEventKind: s.lastEventKind || 'idle',
+    totalTokens: Math.max(s.tokensUsed || 0, s.totalTokens || 0),
+    lastEventTs: s.lastEventTs || null,
+    sizeBytes: s.sizeBytes || 0, updatedAt, isActive, isPinned: Boolean(s.isPinned),
+    canDelete: !deleteBlockedReason, deleteBlockedReason,
+  };
+}
+
+function cleanupRejected(outcome, message) {
+  return { ok: false, outcome, deletedCount: 0, failedCount: 0, reclaimedBytes: 0, results: [], message };
+}
+
 export function createMonitorService(deps = {}) {
   const locateFn = deps.findCodexExecutable || findCodexExecutable;
   const versionFn = deps.getCodexVersion || getCodexVersion;
@@ -36,8 +78,12 @@ export function createMonitorService(deps = {}) {
   const consumeCreditFn = deps.consumeCodexResetCredit || consumeCodexResetCredit;
   const inspectProcFn = deps.inspectCodexProcesses || inspectCodexProcesses;
   const scanSessionsFn = deps.scanCodexSessions || scanCodexSessions;
+  const listSessionsFn = deps.listCodexSessions || listCodexSessions;
+  const execFileFn = deps.execFileFn || promisify(execFile);
+  const codexHome = deps.codexHome || process.env.CODEX_HOME || join(homedir(), '.codex');
   const nowFn = deps.now || Date.now;
 
+  let cleanupBusy = false;
   let metaCache = { at: 0, value: null };
   let rpcCache = { at: 0, value: null, error: null };
   let rpcInFlight = null;
@@ -90,9 +136,9 @@ export function createMonitorService(deps = {}) {
 
   async function getStatus({ force = false } = {}) {
     const meta = getCodexMeta(force);
-    const [processes, sessionScan] = await Promise.all([
+    const [processes, listed] = await Promise.all([
       inspectProcFn(),
-      Promise.resolve(scanSessionsFn()),
+      listSessionsFn({ codexHome, now: nowFn() }),
     ]);
 
     let rpcResult = { value: null, error: null, at: 0 };
@@ -100,11 +146,21 @@ export function createMonitorService(deps = {}) {
       rpcResult = await refreshRateLimits(meta.path, force);
     }
 
-    const rateLimits = rpcResult.value || sessionScan.fallbackRateLimits || null;
+    // Quota snapshots can come from any client, including Desktop.
+    const fallback = rpcResult.error || !rpcResult.value
+      ? (await scanSessionsFn({ codexHome })).fallbackRateLimits
+      : null;
+    const rateLimits = fallback || rpcResult.value || null;
+    const now = nowFn();
+    const processError = deps.readOnly ? '独立预览模式只读。' : processBlockedReason(processes);
+    const sessions = [...sessionsById(listed.sessions).values()]
+      .filter((s) => s && !s.archived && isExecSession(s))
+      .map((s) => monitorSession(s, now, processError))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
     const workState = summarizeWorkState({
       loginStatus: meta.login,
       processes,
-      sessionScan,
+      sessionScan: { activeSessions: sessions.filter((s) => s.isActive) },
     });
 
     return {
@@ -127,11 +183,12 @@ export function createMonitorService(deps = {}) {
         activeCliJobs: processes.activeCliJobs || [],
         totalCodexProcesses: (processes.rawProcesses || []).length,
       },
-      sessions: sessionScan.sessions || [],
+      sessions,
     };
   }
 
   async function consumeResetCredit({ confirm = false, creditId = null, idempotencyKey = null } = {}) {
+    if (deps.readOnly) return { ok: false, outcome: 'standaloneReadOnly', message: '独立预览模式只读。' };
     if (confirm !== true) {
       return {
         ok: false,
@@ -155,12 +212,86 @@ export function createMonitorService(deps = {}) {
     return consume;
   }
 
-  return { getStatus, consumeResetCredit };
+  async function deleteExecSessions({ confirm, id, scope, ids } = {}) {
+    if (deps.readOnly) return cleanupRejected('standaloneReadOnly', '独立预览模式只读。');
+    if (confirm !== true) return cleanupRejected('confirmationRequired', '请先确认删除会话（confirm: true）。');
+    if (cleanupBusy) return cleanupRejected('busy', '正在清理会话，请勿重复提交。');
+    const batch = scope === 'idle';
+    if ((batch && id !== undefined) || (!batch && (scope !== undefined || ids !== undefined))) {
+      return cleanupRejected('invalidScope', '请指定单条会话或清理闲置，不能混用。');
+    }
+    if (!batch && (typeof id !== 'string' || !isValidSessionUuid(id))) {
+      return cleanupRejected('invalidId', '会话 UUID 无效。');
+    }
+    if (batch && (!Array.isArray(ids) || !ids.length || !ids.every(isValidSessionUuid))) {
+      return cleanupRejected('invalidId', '请提供已确认的会话 UUID 列表。');
+    }
+
+    const preview = batch ? [...new Set(ids.map(v => v.toLowerCase()))] : [id.toLowerCase()];
+    const results = [];
+    let reclaimedBytes = 0;
+    cleanupBusy = true;
+    try {
+      const listed = await listSessionsFn({ codexHome, now: nowFn() });
+      const now = nowFn();
+      const index = sessionsById(listed.sessions);
+      let codexPath;
+      for (const candidateId of preview) {
+        const candidate = index.get(candidateId);
+        const blocked = execDeleteBlockedReason(candidate, now);
+        if (blocked) {
+          if (!batch) return cleanupRejected(candidate ? 'blocked' : 'notFound', blocked);
+          results.push({ id: candidateId, ok: false, error: blocked });
+          continue;
+        }
+        codexPath ||= locateFn().path;
+        if (!codexPath) return cleanupRejected('notFound', '未找到本机 codex.exe。');
+        const { target, error: reason } = await recheckSession(listed, candidate, {
+          codexHome, now: nowFn, list: listSessionsFn, inspect: inspectProcFn,
+        });
+        if (reason) {
+          if (!batch) return cleanupRejected('blocked', reason);
+          results.push({ id: candidate.id, ok: false, error: reason });
+          continue;
+        }
+        try {
+          await execFileFn(codexPath, ['delete', '--force', target.id], {
+            windowsHide: true, timeout: 15_000, env: { ...process.env, CODEX_HOME: codexHome },
+          });
+          results.push({ id: target.id, ok: true });
+          reclaimedBytes += target.sizeBytes || 0;
+        } catch (err) {
+          results.push({ id: target.id, ok: false, error: err.message });
+        }
+      }
+      const deletedCount = results.filter((r) => r.ok).length;
+      const failedCount = results.length - deletedCount;
+      return {
+        ok: !failedCount, outcome: failedCount ? 'deleteFailed' : 'deleted',
+        deletedCount, failedCount, reclaimedBytes, results,
+        message: `已删除 ${deletedCount} 条 CLI 会话${failedCount ? `，未删除 ${failedCount} 条，请刷新核对` : ''}。`,
+      };
+    } catch {
+      const deletedCount = results.filter((r) => r.ok).length;
+      return {
+        ...cleanupRejected('cleanupFailed', `清理中断，已删除 ${deletedCount} 条，请刷新后重试。`),
+        results, deletedCount, reclaimedBytes, failedCount: results.length - deletedCount,
+      };
+    } finally {
+      cleanupBusy = false;
+    }
+  }
+
+  return { getStatus, consumeResetCredit, deleteExecSessions };
 }
 
 export function registerMonitorRoutes(app, ResponseCtor, service) {
+  // The SDK can run without its optional UI token and only passes parsed data to handlers.
+  const writeToken = randomUUID();
+  const authorized = data => data?.writeToken === writeToken && Object.hasOwn(data, 'writeToken');
+  const forbidden = { ok: false, outcome: 'forbidden', message: '请重新打开面板后再操作。' };
   app.page('/', () => {
-    const html = readFileSync(HTML_PATH, 'utf8');
+    const html = readFileSync(HTML_PATH, 'utf8').replace('__CM_WRITE_TOKEN__', writeToken);
     return new ResponseCtor(html, {
       status: 200,
       contentType: 'text/html; charset=utf-8',
@@ -179,8 +310,16 @@ export function registerMonitorRoutes(app, ResponseCtor, service) {
 
   app.api(
     '/api/refresh',
-    async () => {
-      return service.getStatus({ force: true });
+    async data => authorized(data) ? service.getStatus({ force: true }) : forbidden,
+    'POST'
+  );
+
+  app.api(
+    '/api/sessions/cleanup',
+    async (data) => {
+      if (data?.confirm !== true || !Object.hasOwn(data, 'confirm')) return cleanupRejected('confirmationRequired', '请先确认删除会话。');
+      if (!authorized(data)) return cleanupRejected(forbidden.outcome, forbidden.message);
+      return service.deleteExecSessions({ confirm: true, id: data.id, scope: data.scope, ids: data.ids });
     },
     'POST'
   );
@@ -188,8 +327,9 @@ export function registerMonitorRoutes(app, ResponseCtor, service) {
   app.api(
     '/api/reset-credit/consume',
     async (data) => {
+      if (!authorized(data)) return forbidden;
       return service.consumeResetCredit({
-        confirm: data?.confirm === true,
+        confirm: data?.confirm === true && Object.hasOwn(data, 'confirm'),
         creditId: data?.creditId || null,
         idempotencyKey: data?.idempotencyKey || null,
       });
@@ -239,10 +379,15 @@ function startHostWatchdog(lsAddress, onShutdown) {
   return () => clearInterval(timer);
 }
 
-async function startStandalone(port = 43219) {
-  const service = createMonitorService();
+export async function startStandalone(port = 43219) {
+  const service = createMonitorService({ readOnly: true });
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url, `http://127.0.0.1:${port}`);
+    const host = req.headers.host;
+    if (!['127.0.0.1', 'localhost'].some(name => host === `${name}:${server.address().port}`) || !req.url.startsWith('/')) {
+      res.writeHead(400).end();
+      return;
+    }
+    const url = new URL('http://' + host + req.url);
     if (req.method === 'GET' && url.pathname === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...NO_STORE_HEADERS });
       res.end(readFileSync(HTML_PATH, 'utf8'));
@@ -250,22 +395,22 @@ async function startStandalone(port = 43219) {
     }
     if (req.method === 'GET' && url.pathname === '/preload.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript' });
-      res.end('window.sidecar = { fetch: (u, o) => fetch(u, o) };');
+      res.end('window.sidecar = { readOnly: true, fetch: (u, o) => fetch(u, o) };');
       return;
     }
-    let body = '';
-    req.setEncoding('utf8').on('data', (c) => { body += c; });
+    if (req.method === 'POST' && ['/api/reset-credit/consume', '/api/sessions/cleanup'].includes(url.pathname)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, outcome: 'standaloneReadOnly', message: '独立预览模式只读，请在 Antigravity 侧边栏中操作。' }));
+      return;
+    }
+    req.resume();
     req.on('end', async () => {
       try {
-        const origin = String(req.headers.origin || '');
-        const isLoopbackOrigin =
-          !origin || /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(origin);
-        if (req.method !== 'GET' && !isLoopbackOrigin) {
+        if (req.method !== 'GET' && req.headers.origin !== 'http://' + host) {
           res.writeHead(403, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, error: 'Forbidden cross-origin write request' }));
           return;
         }
-        const data = body ? JSON.parse(body) : {};
         if (req.method === 'GET' && url.pathname === '/api/status') {
           const out = await service.getStatus({ force: url.searchParams.get('force') === '1' });
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -278,11 +423,6 @@ async function startStandalone(port = 43219) {
           res.end(JSON.stringify(out));
           return;
         }
-        if (req.method === 'POST' && url.pathname === '/api/reset-credit/consume') {
-          res.writeHead(403, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, outcome: 'standaloneReadOnly', message: '独立预览模式不支持兑换重置卡，请在 Antigravity 侧边栏中使用。' }));
-          return;
-        }
         res.writeHead(404);
         res.end('Not found');
       } catch (err) {
@@ -293,8 +433,9 @@ async function startStandalone(port = 43219) {
   });
 
   server.listen(port, '127.0.0.1', () => {
-    console.log(`[codex-monitor standalone] http://127.0.0.1:${port}`);
+    console.log(`[codex-monitor standalone] http://127.0.0.1:${server.address().port}`);
   });
+  return server;
 }
 
 async function startSidecar() {
