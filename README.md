@@ -15,7 +15,6 @@
 | **AIGC 创作技能包** | `aigc-skills-pack` | `1.0.0` | 6 个 AIGC 提示词与画布技能合集（默认禁用，按需开启） |
 | **Chrome DevTools** | `chrome-devtools-plugin` | `1.15.0` | Chrome DevTools & Puppeteer 自动化与调试插件 |
 | **前端设计技能包** | `frontend-design-skills-pack` | `1.0.0` | 前端与网页视觉设计技能合集（默认禁用，按需开启） |
-| **Google AI Pro 额度看板** | `gai-pro-dashboard` | `0.3.0` | Google AI Pro 5 大独立权益额度监控看板 |
 | **Codex Monitor** | `local-codex-cli` | `1.3.0` | Windows 本地 Codex CLI 协作技能 + 原生 Sidecar 面板（实时额度、重置卡数量/安全兑换、`codex_exec` 会话过滤与安全清理） |
 | **Colab Monitor** | `local-colab-cli` | `1.0.0` | Windows 本地 Google Colab CLI 监控与多号管理插件（CU 余额、消耗速率、刷新倒计时、一键切号与安全停机） |
 | **RM Guard** | `rm-guard` | `1.1.0` | 本地破坏性命令防护插件 |
