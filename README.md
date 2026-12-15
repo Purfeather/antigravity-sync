@@ -19,7 +19,7 @@
 | **Codex Monitor** | `local-codex-cli` | `1.3.0` | Windows 本地 Codex CLI 协作技能 + 原生 Sidecar 面板（实时额度、重置卡数量/安全兑换、`codex_exec` 会话过滤与安全清理） |
 | **Colab Monitor** | `local-colab-cli` | `1.0.0` | Windows 本地 Google Colab CLI 监控与多号管理插件（CU 余额、消耗速率、刷新倒计时、一键切号与安全停机） |
 | **RM Guard** | `rm-guard` | `1.1.0` | 本地破坏性命令防护插件 |
-| **Usage & Speed Monitor** | `usage-monitor` | `1.6.3` | 实时生成速度、TTFT、上下文与配额监控插件 |
+| **Usage & Speed Monitor** | `usage-monitor` | `1.6.4` | 实时生成速度、TTFT、上下文与配额监控插件 |
 
 ### 2. 配置文件（`config/`）
 - `mcp_config.json`：全局 MCP 服务器配置（目标：`~/.gemini/config/mcp_config.json`）

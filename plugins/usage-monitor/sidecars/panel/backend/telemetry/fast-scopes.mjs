@@ -42,10 +42,15 @@ function resolveValidFastSnapshot(endpoint = null) {
     return null;
   }
   const latestSettings = loadSettings();
+  const latestCacheTtlSig = JSON.stringify([
+    latestSettings.promptCacheFamilyTtlSec || null,
+    latestSettings.promptCacheModelTtlSec || null,
+  ]);
   if (
     latestSettings.weeklyLimitMode !== snap.weeklyLimitMode ||
     latestSettings.weeklyTokenBudget !== snap.weeklyTokenBudget ||
-    latestSettings.weeklyCostBudget !== snap.weeklyCostBudget
+    latestSettings.weeklyCostBudget !== snap.weeklyCostBudget ||
+    latestCacheTtlSig !== (snap.promptCacheTtlSig || '')
   ) {
     return null;
   }
@@ -257,6 +262,7 @@ export function tryBuildFastConsumptionPayload(filterOpts = {}) {
         snap.sessions?.conversations
       ),
       topWorkspaces: enrichTopWorkspaces(agg.topWorkspaces, snap.sessions?.conversations),
+      modelCongestion: agg.modelCongestion || [],
       ...(safetyRange ? { safetyRange } : {}),
     },
     modelBreakdown: appendSafetyModelsToBreakdown(
@@ -301,6 +307,7 @@ export function tryBuildConsumptionPresetsPayload(filterOpts = {}) {
         snap.sessions?.conversations
       ),
       topWorkspaces: enrichTopWorkspaces(entry?.topWorkspaces, snap.sessions?.conversations),
+      modelCongestion: entry?.modelCongestion || [],
       ...(safetyRange ? { safetyRange } : {}),
     };
   }
