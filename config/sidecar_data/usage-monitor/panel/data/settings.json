@@ -8,8 +8,11 @@
   "weeklyTokenBudget": 150000000,
   "weeklyCostBudget": 100,
   "weeklyLimitMode": "official",
-  "modelDisplayMode": "short",
+  "modelDisplayMode": "label",
   "showUpstreamModel": false,
+  "modelHideVendorPrefix": false,
+  "modelPlaceholderCodeMode": "off",
+  "modelHideEffortSuffix": false,
   "pluginUpdateMode": "manual",
   "autoUpdatePlugin": false,
   "windowMountMode": "dual",
@@ -18,13 +21,28 @@
   "popoverWidthMode": "auto",
   "popoverWidth": 580,
   "enableCliStatusLine": true,
+  "enableCliUsageHook": false,
   "cliStatusLineSlots": null,
+  "cliSlotConfigs": {},
   "standalonePort": 0,
   "autoConfigureLaunch": true,
   "enableRemoteSshTelemetry": true,
   "detectExternalQuotaUsage": false,
+  "promptCacheAlertEnabled": false,
+  "promptCacheMinContextPct": 50,
+  "promptCacheWarnBeforeSec": 60,
+  "promptCacheOverlayAlert": true,
+  "promptCacheDesktopNotify": false,
+  "promptCacheFamilyTtlSec": {
+    "Claude": 300,
+    "Gemini": 300,
+    "GPT": 300,
+    "Other": 0
+  },
+  "promptCacheModelTtlSec": {},
   "topbarMultiSessionMode": "show",
   "showTopbarMultiSession": true,
+  "multiSessionCapsuleStyle": "full",
   "contextAgentMode": "main",
   "topbarCapsuleSlots": [
     "tps",
@@ -32,6 +50,11 @@
     "context",
     "quota_auto"
   ],
+  "capsuleSlotConfigs": {},
+  "capsuleItemZones": {},
+  "capsuleHoverMode": "slot",
+  "hoverInteractive": true,
+  "capsuleClickAction": "toggle_panel",
   "hoverModules": [
     "metrics",
     "context",
@@ -48,6 +71,12 @@
     "avg_tps",
     "step_cost"
   ],
+  "hoverModuleConfigs": {
+    "context": {
+      "showFreeChannel": true,
+      "legendMode": "detailed_list"
+    }
+  },
   "overviewModules": [
     "metrics",
     "context",
@@ -64,7 +93,10 @@
     "avg_tps",
     "step_cost"
   ],
+  "overviewModuleConfigs": {},
   "quotaDisplayMode": "used",
+  "quotaResetTimeFormat": "relative",
+  "quotaPaceMarker": "off",
   "showStepTurnRail": false,
   "showStepAgentBadge": true,
   "showStepSpeedColor": false,
@@ -80,13 +112,25 @@
     "cache",
     "cost"
   ],
+  "stepColumnConfigs": {},
+  "metricStageRules": {},
+  "contextChannelColors": {},
+  "structurePresets": [],
   "experimentalQuotaReservation": true,
   "accountQuotaRefreshMinutes": 60,
+  "accountAutoSwitchThreshold": 0,
   "developerModeEnabled": false,
   "riskyFeaturesEnabled": false,
+  "networkProxyMode": "system",
+  "networkProxyUrl": "",
+  "networkProxyBypass": "localhost,127.0.0.1,::1",
   "accountSwitchRiskAccepted": false,
   "contextWindowRiskAccepted": false,
+  "developerExperimentRiskAccepted": false,
   "contextWindowMainEnabled": true,
   "contextWindowSwarmEnabled": false,
-  "modelContextWindows": {}
+  "modelContextWindows": {},
+  "developerExperimentOverrides": {},
+  "developerProxyObserveEnabled": false,
+  "developerProxyBlockTelemetry": false
 }
