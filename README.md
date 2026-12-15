@@ -12,6 +12,7 @@
 | :--- | :--- | :--- | :--- |
 | **归档对话管理** | `agy-archive-manager` | `1.0.1` | 归档对话管理与定时自动清理插件 |
 | **Claude Studio** | `agy-claude-studio` | `2.5.1` | 原生界面美学插件（暖灰/黑曜石配色、毛玻璃、模型选择器、Clawd 等） |
+| **agy-fast** | `agy-fast` | `0.3.5` | 非侵入式 MCP 加速插件（批量搜索、原子多文件编辑、符号切片读取、并发检查与会话快照） |
 | **AIGC 创作技能包** | `aigc-skills-pack` | `1.0.0` | 6 个 AIGC 提示词与画布技能合集（默认禁用，按需开启） |
 | **Chrome DevTools** | `chrome-devtools-plugin` | `1.15.0` | Chrome DevTools & Puppeteer 自动化与调试插件 |
 | **前端设计技能包** | `frontend-design-skills-pack` | `1.0.0` | 前端与网页视觉设计技能合集（默认禁用，按需开启） |
