@@ -11,7 +11,7 @@
 | 插件名称 | 目录名 | 版本 | 说明 |
 | :--- | :--- | :--- | :--- |
 | **归档对话管理** | `agy-archive-manager` | `1.0.1` | 归档对话管理与定时自动清理插件 |
-| **Claude Studio** | `agy-claude-studio` | `2.6.0` | 原生界面美学插件（暖灰/黑曜石配色、毛玻璃、模型选择器、Clawd 等） |
+| **Claude Studio** | `agy-claude-studio` | `2.7.1` | 原生界面美学插件（暖灰/黑曜石配色、毛玻璃、模型选择器、Clawd 等） |
 | **agy-fast** | `agy-fast` | `0.3.5` | 非侵入式 MCP 加速插件（批量搜索、原子多文件编辑、符号切片读取、并发检查与会话快照） |
 | **AIGC 创作技能包** | `aigc-skills-pack` | `1.0.0` | 6 个 AIGC 提示词与画布技能合集（默认禁用，按需开启） |
 | **Chrome DevTools** | `chrome-devtools-plugin` | `1.15.0` | Chrome DevTools & Puppeteer 自动化与调试插件 |
@@ -19,7 +19,7 @@
 | **Codex Monitor** | `local-codex-cli` | `1.3.0` | Windows 本地 Codex CLI 协作技能 + 原生 Sidecar 面板（实时额度、重置卡数量/安全兑换、`codex_exec` 会话过滤与安全清理） |
 | **Colab Monitor** | `local-colab-cli` | `1.0.0` | Windows 本地 Google Colab CLI 监控与多号管理插件（CU 余额、消耗速率、刷新倒计时、一键切号与安全停机） |
 | **RM Guard** | `rm-guard` | `1.1.0` | 本地破坏性命令防护插件 |
-| **Usage & Speed Monitor** | `usage-monitor` | `1.6.4` | 实时生成速度、TTFT、上下文与配额监控插件 |
+| **Usage & Speed Monitor** | `usage-monitor` | `1.6.5` | 实时生成速度、TTFT、上下文与配额监控插件 |
 
 ### 2. 配置文件（`config/`）
 - `mcp_config.json`：全局 MCP 服务器配置（目标：`~/.gemini/config/mcp_config.json`）

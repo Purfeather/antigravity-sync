@@ -273,43 +273,308 @@ function getNotifyStatusSummary(dataDir) {
   };
 }
 
-function readNotifyState(dataDir) {
-  const filePath = getNotifyStatePath(dataDir);
+const NOTIFY_STATE_LOCK_STALE_MS = 5000;
+const NOTIFY_STATE_LOCK_FORCE_STALE_MS = 15000;
+const NOTIFY_STATE_LOCK_RETRIES = 40;
+const NOTIFY_STATE_LOCK_WAIT_MS = 15;
+const NOTIFY_STATE_LOCK_SAB =
+  typeof SharedArrayBuffer === 'function' && typeof Atomics?.wait === 'function'
+    ? new Int32Array(new SharedArrayBuffer(4))
+    : null;
+
+function sleepSyncMs(ms) {
+  if (NOTIFY_STATE_LOCK_SAB) {
+    try {
+      Atomics.wait(NOTIFY_STATE_LOCK_SAB, 0, 0, ms);
+      return;
+    } catch {}
+  }
+  const end = Date.now() + ms;
+  while (Date.now() < end) {}
+}
+
+function isPidAliveForLock(pid) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return false;
   try {
-    if (!fs.existsSync(filePath)) return { lastSentByConv: {} };
-    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    const map = {};
-    if (raw && raw.lastSentByConv && typeof raw.lastSentByConv === 'object') {
-      for (const [k, v] of Object.entries(raw.lastSentByConv)) {
-        const ts = Number(v);
-        if (k && Number.isFinite(ts) && ts > 0) map[k] = ts;
-      }
-    }
-    return { lastSentByConv: map };
-  } catch {
-    return { lastSentByConv: {} };
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
   }
 }
 
-function recordNotifySent(dataDir, conversationId, nowMs = Date.now()) {
-  const filePath = getNotifyStatePath(dataDir);
-  const state = readNotifyState(dataDir);
-  const map = { ...state.lastSentByConv };
-  const convId = String(conversationId || '').trim();
-  if (convId) {
-    map[convId] = nowMs;
+function readLockTokenInfo(lockPath) {
+  try {
+    const raw = fs.readFileSync(lockPath, 'utf8').trim();
+    const sep = raw.indexOf(':');
+    if (sep <= 0) return { raw, pid: Number(raw) || 0, token: raw };
+    return { raw, pid: Number(raw.slice(0, sep)) || 0, token: raw };
+  } catch {
+    return null;
   }
-  const entries = Object.entries(map)
+}
+
+function tryReclaimStaleLock(lockPath) {
+  try {
+    const st = fs.statSync(lockPath);
+    const ageMs = Date.now() - st.mtimeMs;
+    if (ageMs <= NOTIFY_STATE_LOCK_STALE_MS) return false;
+    const info = readLockTokenInfo(lockPath);
+    if (info && info.pid > 0 && isPidAliveForLock(info.pid) && ageMs <= NOTIFY_STATE_LOCK_FORCE_STALE_MS) {
+      return false;
+    }
+    // Atomically move aside before unlinking so two reclaimers cannot unlink a newer holder's lock.
+    const graveyard = `${lockPath}.stale.${randomUUID()}`;
+    fs.renameSync(lockPath, graveyard);
+    try { fs.unlinkSync(graveyard); } catch {}
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function withNotifyStateLock(dataDir, fn) {
+  const dir = dataDir ? path.resolve(dataDir) : resolveNotifyDataDir();
+  const lockPath = path.join(dir, '.notify-state.lock');
+  const ownToken = `${process.pid}:${randomUUID()}`;
+  let acquired = false;
+
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    for (let attempt = 0; attempt < NOTIFY_STATE_LOCK_RETRIES; attempt++) {
+      let created = false;
+      try {
+        const fd = fs.openSync(lockPath, 'wx', 0o600);
+        created = true;
+        try {
+          fs.writeFileSync(fd, `${ownToken}\n`, 'utf8');
+        } finally {
+          fs.closeSync(fd);
+        }
+        acquired = true;
+        break;
+      } catch (err) {
+        if (created) {
+          // Clean up half-written lock file on write failure so we never leave an orphan lock.
+          try { fs.unlinkSync(lockPath); } catch {}
+          break;
+        }
+        if (err?.code !== 'EEXIST') break;
+        if (tryReclaimStaleLock(lockPath)) {
+          continue;
+        }
+        sleepSyncMs(NOTIFY_STATE_LOCK_WAIT_MS);
+      }
+    }
+  } catch {}
+
+  if (!acquired) {
+    return { ok: false, reason: 'lock_unavailable' };
+  }
+
+  try {
+    return fn();
+  } finally {
+    // Only remove the lock file if we still own it.
+    try {
+      const current = readLockTokenInfo(lockPath);
+      if (current && current.token === ownToken) {
+        fs.unlinkSync(lockPath);
+      }
+    } catch {}
+  }
+}
+
+function normalizeStepIndex(value) {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    const n = Number(value.trim());
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  }
+  return null;
+}
+
+function normalizeIdleBoundary(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return { idleAt: raw, lastStepIndex: null };
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const idleAt = Number(raw.idleAt ?? raw.at ?? raw.timestamp);
+    if (Number.isFinite(idleAt) && idleAt > 0) {
+      return {
+        idleAt,
+        lastStepIndex: normalizeStepIndex(raw.lastStepIndex ?? raw.stepIndex ?? raw.step_index),
+      };
+    }
+  }
+  return null;
+}
+
+function getConvTimestampFromMap(map, conversationId) {
+  if (!map || typeof map !== 'object') return 0;
+  const convId = String(conversationId || '').trim();
+  if (!convId) return 0;
+  if (Object.prototype.hasOwnProperty.call(map, convId)) {
+    const direct = Number(map[convId] || 0);
+    if (Number.isFinite(direct) && direct > 0) return direct;
+  }
+  for (const [k, v] of Object.entries(map)) {
+    if (sameId(k, convId)) {
+      const ts = Number(v || 0);
+      if (Number.isFinite(ts) && ts > 0) return ts;
+    }
+  }
+  return 0;
+}
+
+function getConvIdleBoundary(state, conversationId) {
+  const map = state?.lastIdleByConv;
+  if (!map || typeof map !== 'object') return null;
+  const convId = String(conversationId || '').trim();
+  if (!convId) return null;
+  if (Object.prototype.hasOwnProperty.call(map, convId)) {
+    return normalizeIdleBoundary(map[convId]);
+  }
+  for (const [k, v] of Object.entries(map)) {
+    if (sameId(k, convId)) return normalizeIdleBoundary(v);
+  }
+  return null;
+}
+
+function readNotifyState(dataDir) {
+  const filePath = getNotifyStatePath(dataDir);
+  try {
+    if (!fs.existsSync(filePath)) return { lastSentByConv: {}, lastIdleByConv: {} };
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const sentMap = {};
+    if (raw && raw.lastSentByConv && typeof raw.lastSentByConv === 'object') {
+      for (const [k, v] of Object.entries(raw.lastSentByConv)) {
+        const ts = Number(v);
+        if (k && Number.isFinite(ts) && ts > 0) sentMap[k] = ts;
+      }
+    }
+    const idleMap = {};
+    if (raw && raw.lastIdleByConv && typeof raw.lastIdleByConv === 'object') {
+      for (const [k, v] of Object.entries(raw.lastIdleByConv)) {
+        const norm = normalizeIdleBoundary(v);
+        if (k && norm) idleMap[k] = norm;
+      }
+    }
+    const out = { lastSentByConv: sentMap, lastIdleByConv: idleMap };
+    const lastSentAt = Number(raw?.lastSentAt);
+    if (Number.isFinite(lastSentAt) && lastSentAt > 0) out.lastSentAt = lastSentAt;
+    return out;
+  } catch {
+    return { lastSentByConv: {}, lastIdleByConv: {} };
+  }
+}
+
+function mergeConvEntryKey(map, convId) {
+  if (Object.prototype.hasOwnProperty.call(map, convId)) return convId;
+  for (const k of Object.keys(map)) {
+    if (sameId(k, convId)) return k;
+  }
+  return convId;
+}
+
+function buildMergedNotifyState(state, convId, { validSentAt = null, validIdleAt = null, validStepIdx = null } = {}) {
+  const sentMap = { ...(state?.lastSentByConv || {}) };
+  const idleMap = { ...(state?.lastIdleByConv || {}) };
+
+  if (convId && validSentAt !== null) {
+    const key = mergeConvEntryKey(sentMap, convId);
+    const prev = Number(sentMap[key] || 0);
+    sentMap[key] = prev > 0 ? Math.max(prev, validSentAt) : validSentAt;
+  }
+
+  if (convId && validIdleAt !== null) {
+    const key = mergeConvEntryKey(idleMap, convId);
+    const prev = normalizeIdleBoundary(idleMap[key]);
+    if (!prev || validIdleAt > prev.idleAt) {
+      idleMap[key] = { idleAt: validIdleAt, lastStepIndex: validStepIdx };
+    } else if (validIdleAt === prev.idleAt) {
+      const mergedStep =
+        validStepIdx !== null && prev.lastStepIndex !== null
+          ? Math.max(prev.lastStepIndex, validStepIdx)
+          : validStepIdx !== null
+            ? validStepIdx
+            : prev.lastStepIndex;
+      idleMap[key] = { idleAt: prev.idleAt, lastStepIndex: mergedStep };
+    }
+  }
+
+  const sentEntries = Object.entries(sentMap)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 50);
-  const next = {
-    lastSentAt: nowMs,
-    lastSentByConv: Object.fromEntries(entries),
+  const idleEntries = Object.entries(idleMap)
+    .sort((a, b) => b[1].idleAt - a[1].idleAt)
+    .slice(0, 200);
+
+  const prevLastSentAt = Number(state?.lastSentAt || 0);
+  const nextLastSentAt =
+    validSentAt !== null ? Math.max(prevLastSentAt, validSentAt) : prevLastSentAt > 0 ? prevLastSentAt : undefined;
+
+  return {
+    ...(nextLastSentAt !== undefined ? { lastSentAt: nextLastSentAt } : {}),
+    lastSentByConv: Object.fromEntries(sentEntries),
+    lastIdleByConv: Object.fromEntries(idleEntries),
   };
-  try {
-    cdp.atomicWriteFileSync(filePath, JSON.stringify(next, null, 2) + '\n');
-  } catch {}
-  return next;
+}
+
+function updateNotifyState(dataDir, conversationId, { sentAt = null, idleAt = null, lastStepIndex = null } = {}) {
+  const filePath = getNotifyStatePath(dataDir);
+  const convId = String(conversationId || '').trim();
+  const validSentAt = typeof sentAt === 'number' && Number.isFinite(sentAt) && sentAt > 0 ? sentAt : null;
+  const validIdleAt = typeof idleAt === 'number' && Number.isFinite(idleAt) && idleAt > 0 ? idleAt : null;
+  const validStepIdx = normalizeStepIndex(lastStepIndex);
+
+  return withNotifyStateLock(dataDir, () => {
+    const state = readNotifyState(dataDir);
+    const next = buildMergedNotifyState(state, convId, { validSentAt, validIdleAt, validStepIdx });
+    try {
+      cdp.atomicWriteFileSync(filePath, JSON.stringify(next, null, 2) + '\n');
+    } catch {
+      return { ok: false, reason: 'write_failed' };
+    }
+    return { ok: true, ...next };
+  });
+}
+
+function tryClaimNotification(dataDir, { conversationId = '', nowMs = Date.now(), cooldownSec = 0, isError = false } = {}) {
+  const filePath = getNotifyStatePath(dataDir);
+  const convId = String(conversationId || '').trim();
+  const validNow = typeof nowMs === 'number' && Number.isFinite(nowMs) && nowMs > 0 ? nowMs : Date.now();
+  const cdSec = typeof cooldownSec === 'number' && Number.isFinite(cooldownSec) && cooldownSec > 0 ? cooldownSec : 0;
+
+  const lockResult = withNotifyStateLock(dataDir, () => {
+    const state = readNotifyState(dataDir);
+    if (!isError && cdSec > 0 && convId) {
+      const lastSentAt = getConvTimestampFromMap(state.lastSentByConv, convId);
+      if (lastSentAt > 0 && validNow - lastSentAt < cdSec * 1000) {
+        return { ok: true, claimed: false, reason: 'cooldown', state };
+      }
+    }
+    const next = buildMergedNotifyState(state, convId, { validSentAt: validNow });
+    try {
+      cdp.atomicWriteFileSync(filePath, JSON.stringify(next, null, 2) + '\n');
+    } catch {
+      return { ok: false, claimed: Boolean(isError), reason: 'write_failed' };
+    }
+    return { ok: true, claimed: true, reason: '', state: next };
+  });
+
+  if (!lockResult?.ok && lockResult?.reason === 'lock_unavailable') {
+    return { ok: false, claimed: Boolean(isError), reason: 'lock_unavailable' };
+  }
+  return lockResult;
+}
+
+function recordNotifySent(dataDir, conversationId, nowMs = Date.now()) {
+  return updateNotifyState(dataDir, conversationId, { sentAt: nowMs });
+}
+
+function recordNotifyIdle(dataDir, conversationId, nowMs = Date.now(), lastStepIndex = null) {
+  return updateNotifyState(dataDir, conversationId, { idleAt: nowMs, lastStepIndex });
 }
 
 const SERVERCHAN_MAX_DESP_BYTES = 28 * 1024;
@@ -392,54 +657,275 @@ function summarizeReplyText(raw, maxLen = 180) {
 
 // Only read fields describing the owner of the current conversation. A main
 // conversation *invoking* a browser, /swarm or invoke_subagent is not a child.
+const CHILD_SESSION_KINDS = new Set(['subagent', 'swarm', 'browser', 'side_question']);
+const SPECIFIC_CHILD_KINDS = new Set(['swarm', 'browser', 'side_question']);
+const UUID_RE_SRC = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const SUBAGENT_DISPATCH_ENVELOPE_RE = new RegExp(
+  '(?:^|\\r?\\n)<SYSTEM_MESSAGE>\\r?\\n\\[Message\\]\\s+timestamp=\\d{4}-\\d{2}-\\d{2}T\\S+\\s+sender=(' +
+    UUID_RE_SRC +
+    ')(?:\\s+priority=[A-Z0-9_]+)?\\s+content=',
+  'i'
+);
+
+function sameId(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const x = a.trim().toLowerCase();
+  const y = b.trim().toLowerCase();
+  return Boolean(x && y && x === y);
+}
+
 function conversationIdOf(record) {
   const id = record?.conversationId ?? record?.conversation_id;
   return typeof id === 'string' ? id.trim() : '';
 }
 
+function isPlainNonEmptyObject(value) {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0);
+}
+
+function ownerIdOf(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return '';
+  const explicit = conversationIdOf(record);
+  if (explicit) return explicit;
+  const cascade = record.cascadeId ?? record.cascade_id;
+  if (typeof cascade === 'string' && cascade.trim()) return cascade.trim();
+  // Host RPC GetConversation records identify the conversation via `id` (never a transcript step).
+  const isStep = Boolean(record.type) || record.step_index !== undefined || record.stepIndex !== undefined;
+  if (!isStep && typeof record.id === 'string' && record.id.trim()) {
+    return record.id.trim();
+  }
+  return '';
+}
+
 function sessionKindFromMetadata(record, conversationId) {
-  const matchesOwner = (value) => !conversationId || !conversationIdOf(value) || conversationIdOf(value) === conversationId;
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
+  const explicitOwnId = typeof conversationId === 'string' ? conversationId.trim() : '';
+  const recordOwnerId = ownerIdOf(record) || ownerIdOf(record.conversation);
+  const ownId = explicitOwnId || recordOwnerId;
+  const matchesOwner = (value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    if (!ownId) return true;
+    const id = ownerIdOf(value);
+    return !id || sameId(id, ownId);
+  };
   if (!matchesOwner(record)) return null;
-  const envelope = matchesOwner(record?.metadata) ? record?.metadata : null;
-  const scopes = [record, envelope,
-    record?.trajectoryMetadata ?? record?.trajectory_metadata,
-    record?.conversationMetadata ?? record?.conversation_metadata,
-    envelope?.trajectoryMetadata ?? envelope?.trajectory_metadata];
-  const normalized = (fields) => fields.filter((v) => typeof v === 'string').map((v) => v.trim().toLowerCase());
+
+  const conv = matchesOwner(record.conversation) ? record.conversation : null;
+  const envelope = matchesOwner(record.metadata) ? record.metadata : null;
+  const convEnvelope = conv && matchesOwner(conv.metadata) ? conv.metadata : null;
+  const scopes = [
+    record,
+    conv,
+    envelope,
+    convEnvelope,
+    record.trajectoryMetadata ?? record.trajectory_metadata,
+    conv?.trajectoryMetadata ?? conv?.trajectory_metadata,
+    record.conversationMetadata ?? record.conversation_metadata,
+    conv?.conversationMetadata ?? conv?.conversation_metadata,
+    envelope?.trajectoryMetadata ?? envelope?.trajectory_metadata,
+    convEnvelope?.trajectoryMetadata ?? convEnvelope?.trajectory_metadata,
+  ];
+  const normalized = (fields) =>
+    fields.filter((v) => typeof v === 'string').map((v) => v.trim().toLowerCase()).filter(Boolean);
   let kind = null;
+  let sawZeroDepth = false;
+  let sawSelfRoot = false;
   for (const scope of scopes) {
-    if (!scope || typeof scope !== 'object' || !matchesOwner(scope)) continue;
+    if (!scope || typeof scope !== 'object' || Array.isArray(scope) || !matchesOwner(scope)) continue;
     const spec = scope.subagentSpec ?? scope.subagent_spec;
-    const specType = spec?.typeName ?? spec?.type_name;
-    const ownerRoles = normalized([scope.agentRole ?? scope.agent_role, scope.agentType ?? scope.agent_type,
-      scope.sessionKind ?? scope.session_kind]);
+    const specObj = spec && typeof spec === 'object' && !Array.isArray(spec) ? spec : null;
+    const specType = specObj ? (specObj.typeName ?? specObj.type_name) : (typeof spec === 'string' ? spec : '');
+    const specRole = specObj ? (specObj.role ?? specObj.agentRole ?? specObj.agent_role) : '';
+    const ownerRoles = normalized([
+      scope.agentRole ?? scope.agent_role,
+      scope.agentType ?? scope.agent_type,
+      scope.sessionKind ?? scope.session_kind,
+    ]);
     const depth = scope.nestingDepth ?? scope.nesting_depth;
-    // When host fields disagree, never silence an explicitly top-level owner.
-    if (depth === 0 || depth === '0' || ownerRoles.some((r) => r === 'main' || r === 'root')) return 'main';
-    const roles = ownerRoles.concat(normalized([specType, spec?.role]));
+    // When host fields disagree, never silence an explicitly top-level owner role.
+    if (ownerRoles.some((r) => r === 'main' || r === 'root')) return 'main';
+
+    const root = scope.rootConversationId ?? scope.root_conversation_id;
+    const scopeOwnId = ownId || ownerIdOf(scope);
+    if (typeof root === 'string' && root.trim() && Boolean(scopeOwnId) && sameId(root, scopeOwnId)) {
+      sawSelfRoot = true;
+    }
+
+    const tabId = typeof scope.tabId === 'string' ? scope.tabId.trim().toLowerCase() : '';
+    const mode = typeof scope.mode === 'string' ? scope.mode.trim().toLowerCase() : '';
+    if (
+      scope.isSideQuestion === true ||
+      scope.is_side_question === true ||
+      ownerRoles.some((r) => r === 'side_question' || r === 'side-question' || r === 'sidequestion' || r === 'btw') ||
+      tabId.startsWith('side_question__') ||
+      mode === 'btw'
+    ) {
+      kind = 'side_question';
+      continue;
+    }
+
+    if (depth === 0 || depth === '0') {
+      sawZeroDepth = true;
+      continue;
+    }
+
+    const roles = ownerRoles.concat(normalized([specType, specRole]));
     // A bare "swarm" can be the coordinating main session; require a worker.
-    if (roles.some((r) => /^swarm[ _-]worker(?: *\([^()]*\))?$/.test(r)) ||
-        normalized([specType]).includes('worker')) {
-      kind = 'swarm';
+    if (
+      roles.some((r) => /^swarm[ _-]worker(?: *\([^()]*\))?$/.test(r)) ||
+      normalized([specType]).includes('worker')
+    ) {
+      if (kind !== 'side_question') kind = 'swarm';
     } else if (roles.some((r) => /^(?:browser|browser[ _-]subagent)$/.test(r))) {
-      kind = 'browser';
+      if (kind !== 'side_question') kind = 'browser';
     } else if (!kind) {
       const parent = scope.parentConversationId ?? scope.parent_conversation_id;
-      if ((typeof parent === 'string' && parent.trim() && parent.trim() !== (conversationId || conversationIdOf(scope))) ||
-          ((Number.isSafeInteger(depth) || (typeof depth === 'string' && /^\d+$/.test(depth))) && Number(depth) > 0) ||
-          scope.isSubagent === true || scope.is_subagent === true || roles.some((r) => r === 'subagent' || r === 'invoke_subagent') ||
-          normalized([specType, spec?.role]).some(Boolean)) kind = 'subagent';
+      const hasDistinctParent =
+        typeof parent === 'string' && parent.trim() && (!scopeOwnId || !sameId(parent, scopeOwnId));
+      // Forked main sessions carry rootConversationId === ownId with no parentConversationId.
+      const hasDistinctRoot =
+        typeof root === 'string' && root.trim() && Boolean(scopeOwnId) && !sameId(root, scopeOwnId);
+      const hasPositiveDepth =
+        (Number.isSafeInteger(depth) || (typeof depth === 'string' && /^\d+$/.test(depth))) && Number(depth) > 0;
+      const hasTruthySpec = Boolean(specObj || (typeof spec === 'string' && spec.trim()));
+      if (
+        hasDistinctParent ||
+        hasDistinctRoot ||
+        hasPositiveDepth ||
+        scope.isSubagent === true ||
+        scope.is_subagent === true ||
+        roles.some((r) => r === 'subagent' || r === 'invoke_subagent') ||
+        hasTruthySpec
+      ) {
+        kind = 'subagent';
+      }
+    }
+  }
+  if (kind === 'side_question') return 'side_question';
+  if (sawZeroDepth) return 'main';
+  if (kind) return kind;
+  if (sawSelfRoot) return 'main';
+  return null;
+}
+
+function isValidHostConversationRecord(record, conversationId = '') {
+  if (!isPlainNonEmptyObject(record)) return false;
+  const ownId = typeof conversationId === 'string' ? conversationId.trim() : '';
+  const rawId = record.id ?? record.conversationId ?? record.conversation_id ?? record.cascadeId ?? record.cascade_id;
+  if (rawId !== undefined && rawId !== null && rawId !== '') {
+    if (typeof rawId !== 'string') return false;
+    if (ownId && !sameId(rawId, ownId)) return false;
+  }
+  const hasMatchingId = typeof rawId === 'string' && Boolean(rawId.trim()) && (!ownId || sameId(rawId, ownId));
+  if (hasMatchingId) return true;
+  if (sessionKindFromMetadata(record, ownId) !== null) return true;
+  return (
+    isPlainNonEmptyObject(record.metadata) ||
+    isPlainNonEmptyObject(record.trajectoryMetadata) ||
+    isPlainNonEmptyObject(record.conversationMetadata) ||
+    isPlainNonEmptyObject(record.annotations) ||
+    isPlainNonEmptyObject(record.state)
+  );
+}
+
+function isValidHostTrajectorySummary(record) {
+  return isPlainNonEmptyObject(record);
+}
+
+function hasAuthoritativeHostVerdict(hostMetadata, ownId) {
+  if (!hostMetadata || typeof hostMetadata !== 'object' || Array.isArray(hostMetadata)) return false;
+  if (hostMetadata.available !== true || hostMetadata.complete === false) return false;
+  return (
+    isValidHostConversationRecord(hostMetadata.conversation, ownId) &&
+    isValidHostTrajectorySummary(hostMetadata.trajectorySummary)
+  );
+}
+
+function sessionKindFromHostMetadata(hostMetadata, conversationId) {
+  if (!hostMetadata || typeof hostMetadata !== 'object' || Array.isArray(hostMetadata)) return null;
+  if (hostMetadata.isIndexedSideQuestion === true) return 'side_question';
+
+  const isBundle =
+    Object.prototype.hasOwnProperty.call(hostMetadata, 'conversation') ||
+    Object.prototype.hasOwnProperty.call(hostMetadata, 'trajectorySummary') ||
+    Object.prototype.hasOwnProperty.call(hostMetadata, 'isIndexedSideQuestion') ||
+    Object.prototype.hasOwnProperty.call(hostMetadata, 'available');
+
+  if (!isBundle) {
+    return sessionKindFromMetadata(hostMetadata, conversationId);
+  }
+
+  const records = [hostMetadata.conversation, hostMetadata.trajectorySummary].filter(
+    (r) => r && typeof r === 'object' && !Array.isArray(r)
+  );
+  let kind = null;
+  for (const rec of records) {
+    const recKind = sessionKindFromMetadata(rec, conversationId);
+    if (SPECIFIC_CHILD_KINDS.has(recKind)) return recKind;
+    if (recKind === 'subagent') {
+      kind = 'subagent';
+    } else if (recKind === 'main' && !kind) {
+      kind = 'main';
     }
   }
   return kind;
 }
 
-function classifyNotificationSession(payload, transcriptKind) {
-  const hookKind = sessionKindFromMetadata(payload, conversationIdOf(payload));
+function detectSubagentDispatchEnvelope(entry, conversationId = '') {
+  if (!entry || typeof entry !== 'object') return null;
+  const stepIndex = entry.step_index ?? entry.stepIndex;
+  if (stepIndex !== 0) return null;
+  if (entryType(entry) !== 'SYSTEM_MESSAGE') return null;
+  if (
+    entry.source !== undefined &&
+    entry.source !== null &&
+    !/^(?:CORTEX_STEP_SOURCE_)?SYSTEM$/i.test(String(entry.source).trim())
+  ) {
+    return null;
+  }
+  const content = typeof entry.content === 'string' ? entry.content : '';
+  if (!content) return null;
+  if (
+    !content.startsWith('The following is a <SYSTEM_MESSAGE> not actually sent by the user.') &&
+    !content.startsWith('<SYSTEM_MESSAGE>\n[Message] ') &&
+    !content.startsWith('<SYSTEM_MESSAGE>\r\n[Message] ')
+  ) {
+    return null;
+  }
+  const match = SUBAGENT_DISPATCH_ENVELOPE_RE.exec(content);
+  if (!match) return null;
+  const senderId = match[1];
+  const ownId = typeof conversationId === 'string' ? conversationId.trim() : '';
+  if (ownId && sameId(senderId, ownId)) return null;
+  return 'subagent';
+}
+
+function resolveTranscriptKind(transcriptKind, allowEnvelopeFallback) {
+  if (typeof transcriptKind === 'string') return transcriptKind;
+  if (!transcriptKind || typeof transcriptKind !== 'object') return null;
+  if (CHILD_SESSION_KINDS.has(transcriptKind.sessionKind)) return transcriptKind.sessionKind;
+  if (allowEnvelopeFallback && CHILD_SESSION_KINDS.has(transcriptKind.dispatchEnvelopeKind)) {
+    return transcriptKind.dispatchEnvelopeKind;
+  }
+  return transcriptKind.sessionKind || null;
+}
+
+function classifyNotificationSession(payload, transcriptKind, hostMetadata = null) {
+  const ownId = ownerIdOf(payload);
+  const hookKind = sessionKindFromMetadata(payload, ownId);
   // Explicit root metadata beats a copied/mismatched transcript; a specific
-  // transcript subtype can refine a generic parent/depth signal from the hook.
-  if (hookKind === 'main' || hookKind === 'swarm' || hookKind === 'browser') return hookKind;
-  if (['swarm', 'browser', 'subagent'].includes(transcriptKind)) return transcriptKind;
+  // host or transcript subtype can refine a generic parent/depth signal.
+  if (hookKind === 'main' || SPECIFIC_CHILD_KINDS.has(hookKind)) return hookKind;
+
+  const hostKind = sessionKindFromHostMetadata(hostMetadata, ownId);
+  if (hostKind === 'main') return hookKind || 'main';
+  if (SPECIFIC_CHILD_KINDS.has(hostKind)) return hostKind;
+
+  const allowEnvelopeFallback = !hasAuthoritativeHostVerdict(hostMetadata, ownId);
+  const effectiveTranscriptKind = resolveTranscriptKind(transcriptKind, allowEnvelopeFallback);
+  if (SPECIFIC_CHILD_KINDS.has(effectiveTranscriptKind)) return effectiveTranscriptKind;
+  if (hostKind === 'subagent') return 'subagent';
+  if (effectiveTranscriptKind === 'subagent') return 'subagent';
   return hookKind || 'main';
 }
 
@@ -463,35 +949,408 @@ function readJsonlWindow(fd, offset, length, cutStart, cutEnd, conversationId) {
     try { if (row[0] === '{') entry = JSON.parse(row); } catch {}
     const owner = conversationIdOf(entry) || conversationIdOf(entry?.metadata);
     // A row explicitly owned by another session is not this turn's text or clock.
-    entries.push(owner && conversationId && owner !== conversationId ? null : entry);
+    entries.push(owner && conversationId && !sameId(owner, conversationId) ? null : entry);
   }
   return entries;
+}
+
+const MAX_FIRST_JSONL_LINE_BYTES = 128 * 1024;
+const FIRST_LINE_CHUNK_BYTES = 8192;
+const DEFAULT_MAX_TURN_SCAN_BYTES = 4 * 1024 * 1024;
+const BACKWARD_SCAN_CHUNK_BYTES = 65536;
+const WAKE_STEP_TYPES = new Set(['SYSTEM_MESSAGE', 'SESSION_START']);
+const TOOL_ACTIVITY_STEP_TYPES = new Set(['TOOL_RESULT', 'TOOL_CALL', 'GENERIC', 'RUN_COMMAND', 'COMMAND_STATUS']);
+
+function readFirstJsonlEntry(fd, fileSize, conversationId, maxBytes = MAX_FIRST_JSONL_LINE_BYTES) {
+  const limit = Math.min(fileSize, maxBytes);
+  if (limit <= 0) return null;
+  const chunks = [];
+  let pos = 0;
+  let foundNewline = false;
+  while (pos < limit) {
+    const step = Math.min(FIRST_LINE_CHUNK_BYTES, limit - pos);
+    const buf = Buffer.allocUnsafe(step);
+    const n = fs.readSync(fd, buf, 0, step, pos);
+    if (n <= 0) break;
+    const slice = buf.subarray(0, n);
+    const nl = slice.indexOf(0x0a);
+    if (nl >= 0) {
+      chunks.push(slice.subarray(0, nl));
+      foundNewline = true;
+      break;
+    }
+    chunks.push(slice);
+    pos += n;
+  }
+  if (!foundNewline && pos < fileSize) return null;
+  const row = Buffer.concat(chunks).toString('utf8').trim();
+  if (!row || row[0] !== '{') return null;
+  let entry = null;
+  try {
+    entry = JSON.parse(row);
+  } catch {
+    return null;
+  }
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  const owner = conversationIdOf(entry) || conversationIdOf(entry?.metadata);
+  if (owner && conversationId && !sameId(owner, conversationId)) return null;
+  return entry;
 }
 
 function entryType(entry) {
   return String(entry?.type || '').toUpperCase().replace(/^CORTEX_STEP_TYPE_/, '');
 }
 
-function entryTime(entry, nowMs = Infinity) {
-  const value = entry?.created_at ?? entry?.createdAt ?? entry?.metadata?.createdAt ?? entry?.timestamp;
+function parseTimestampValue(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value === 'object' && !Array.isArray(value) && value.seconds != null) {
+    if (!/^\d+$/.test(String(value.seconds)) || !/^\d{1,9}$/.test(String(value.nanos ?? 0))) return null;
+    const ms = Number(value.seconds) * 1000 + Number(value.nanos ?? 0) / 1e6;
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    return value >= 1e9 && value < 1e10 ? value * 1000 : value;
+  }
   if (typeof value !== 'string') return null;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) && ms <= nowMs ? ms : null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const num = Number(trimmed);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    return num >= 1e9 && num < 1e10 ? num * 1000 : num;
+  }
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function entryRawTime(entry) {
+  const value = entry?.created_at ?? entry?.createdAt ?? entry?.metadata?.createdAt ?? entry?.timestamp;
+  return parseTimestampValue(value);
+}
+
+function entryTime(entry, nowMs = Infinity) {
+  const ms = entryRawTime(entry);
+  return ms !== null && ms <= nowMs ? ms : null;
+}
+
+function entryStepIndex(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  return normalizeStepIndex(entry.step_index ?? entry.stepIndex);
+}
+
+function isUserInputEntry(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  return entryType(entry) === 'USER_INPUT' || entry.source === 'USER_EXPLICIT';
+}
+
+function hasPlannerToolCalls(entry) {
+  return Boolean(
+    (Array.isArray(entry?.tool_calls) && entry.tool_calls.length > 0) ||
+    (Array.isArray(entry?.toolCalls) && entry.toolCalls.length > 0)
+  );
+}
+
+function readExactSync(fd, buf, length, position) {
+  let total = 0;
+  while (total < length) {
+    const n = fs.readSync(fd, buf, total, length - total, position + total);
+    if (n <= 0) break;
+    total += n;
+  }
+  return total;
+}
+
+function checkPriorIdleRelation(ts, stepIdx, priorIdleAt, priorIdleStepIndex, priorIdleSecMs) {
+  if (!priorIdleAt) return 'after';
+  // Timestamp strictly before priorIdle's whole second always belongs to an earlier turn,
+  // even if the prior Stop read a slightly lagging transcript (smaller lastStepIndex).
+  if (ts !== null && ts < priorIdleSecMs) return 'at_or_before';
+  if (priorIdleStepIndex !== null && stepIdx !== null) {
+    if (stepIdx <= priorIdleStepIndex) {
+      // Only treat a smaller step_index as a new turn if log rotation clearly reset indexing
+      // (strictly smaller step_index AND timestamp clearly newer than priorIdleAt).
+      if (stepIdx < priorIdleStepIndex && ts !== null && ts > priorIdleAt + 5000) return 'after';
+      return 'at_or_before';
+    }
+    return 'after';
+  }
+  if (ts !== null) {
+    if (ts > priorIdleAt) return 'after';
+    return 'ambiguous';
+  }
+  return 'unknown';
+}
+
+function scanTranscriptTurnBackward(
+  fd,
+  fileSize,
+  {
+    conversationId = '',
+    nowMs = Date.now(),
+    priorIdleAt = null,
+    priorIdleStepIndex = null,
+    scanBudget = DEFAULT_MAX_TURN_SCAN_BYTES,
+  } = {}
+) {
+  const hasPriorIdle = Number.isFinite(priorIdleAt) && priorIdleAt > 0 && priorIdleAt <= nowMs;
+  const priorIdleSecMs = hasPriorIdle ? Math.floor(priorIdleAt / 1000) * 1000 : null;
+
+  let userInput = null;
+  let userFound = false;
+  let userMs = null;
+  let userOffset = -1;
+  let userFutureConflict = false;
+  let replyText = '';
+  let latestStepIndex = null;
+  let validStepCount = 0;
+  let firstEntry = null;
+  let lastEntry = null;
+  let earliestWakeMs = null;
+  let sawPlannerReply = false;
+  let sawToolAfterWake = false;
+  let earlierCompletedPlannerFound = false;
+  let sawInvalidRow = false;
+  let sawFutureEntry = false;
+  let sawReadAnomaly = false;
+  let reachedFileStart = false;
+  let reachedIdleBoundary = false;
+  let ambiguousIdleBoundary = false;
+  let scanLimitReached = false;
+  let stopScan = false;
+  let minValidTs = Infinity;
+  let maxValidTs = -Infinity;
+
+  const processLine = (lineBuf, lineStartOffset) => {
+    const row = lineBuf.toString('utf8').trim();
+    if (!row) return;
+    let entry = null;
+    try {
+      if (row[0] === '{') entry = JSON.parse(row);
+    } catch {}
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      sawInvalidRow = true;
+      return;
+    }
+
+    const owner = conversationIdOf(entry) || conversationIdOf(entry?.metadata);
+    if (owner && conversationId && !sameId(owner, conversationId)) return;
+
+    const rawTs = entryRawTime(entry);
+    const stepIdx = entryStepIndex(entry);
+    const type = entryType(entry);
+    const isUser = isUserInputEntry(entry);
+    const isPlanner = type === 'PLANNER_RESPONSE';
+
+    // Handle rows created after this Stop's stopTime:
+    // - Before seeing any valid step for this turn, skip future rows (detached dispatch reading next turn).
+    // - Once valid steps for this turn are already seen, a future USER_INPUT acts as an uncertain turn
+    //   boundary so we never splice the current reply with an older turn's prompt/duration.
+    if (rawTs !== null && rawTs > nowMs) {
+      sawFutureEntry = true;
+      if (validStepCount > 0 && isUser) {
+        userFound = true;
+        userInput = entry;
+        userMs = null;
+        userOffset = lineStartOffset;
+        userFutureConflict = true;
+        stopScan = true;
+      }
+      return;
+    }
+
+    if (latestStepIndex === null && stepIdx !== null) {
+      latestStepIndex = stepIdx;
+    }
+
+    if (hasPriorIdle) {
+      const rel = checkPriorIdleRelation(rawTs, stepIdx, priorIdleAt, priorIdleStepIndex, priorIdleSecMs);
+      if (rel === 'at_or_before') {
+        reachedIdleBoundary = true;
+        stopScan = true;
+        return;
+      }
+      if (rel === 'ambiguous' || rel === 'unknown') {
+        reachedIdleBoundary = true;
+        ambiguousIdleBoundary = true;
+        if (rel === 'ambiguous' && isUser) {
+          userFound = true;
+          userInput = entry;
+          userMs = null;
+          userOffset = lineStartOffset;
+        }
+        stopScan = true;
+        return;
+      }
+    }
+
+    validStepCount += 1;
+    if (lastEntry === null) lastEntry = entry;
+    firstEntry = entry;
+    if (rawTs !== null) {
+      if (rawTs < minValidTs) minValidTs = rawTs;
+      if (rawTs > maxValidTs) maxValidTs = rawTs;
+    }
+
+    if (isPlanner) {
+      if (!replyText && typeof entry.content === 'string' && entry.content.trim()) {
+        replyText = entry.content;
+      }
+      if (
+        sawPlannerReply &&
+        !hasPlannerToolCalls(entry) &&
+        !sawToolAfterWake &&
+        earliestWakeMs !== null &&
+        !earlierCompletedPlannerFound
+      ) {
+        earlierCompletedPlannerFound = true;
+      }
+      sawPlannerReply = true;
+    }
+
+    if (isUser) {
+      userFound = true;
+      userInput = entry;
+      userMs = rawTs;
+      userOffset = lineStartOffset;
+      stopScan = true;
+      return;
+    }
+
+    if (TOOL_ACTIVITY_STEP_TYPES.has(type)) {
+      if (earliestWakeMs !== null) {
+        sawToolAfterWake = true;
+      }
+    }
+
+    if (rawTs !== null && WAKE_STEP_TYPES.has(type)) {
+      if (earliestWakeMs === null || rawTs < earliestWakeMs) {
+        earliestWakeMs = rawTs;
+      }
+    }
+  };
+
+  let pos = fileSize;
+  let scannedBytes = 0;
+  let trailingParts = [];
+
+  while (pos > 0 && scannedBytes < scanBudget && !stopScan) {
+    const step = Math.min(BACKWARD_SCAN_CHUNK_BYTES, pos, scanBudget - scannedBytes);
+    const readStart = pos - step;
+    const buf = Buffer.allocUnsafe(step);
+    const n = readExactSync(fd, buf, step, readStart);
+    if (n !== step) {
+      sawReadAnomaly = true;
+      stopScan = true;
+      break;
+    }
+    const chunk = buf.subarray(0, n);
+    pos = readStart;
+    scannedBytes += n;
+
+    let lineEnd = n;
+    for (let idx = n - 1; idx >= 0; idx--) {
+      if (chunk[idx] === 0x0a) {
+        const headSlice = chunk.subarray(idx + 1, lineEnd);
+        const lineBuf =
+          trailingParts.length > 0 ? Buffer.concat([headSlice, ...trailingParts.reverse()]) : headSlice;
+        trailingParts = [];
+        lineEnd = idx;
+        processLine(lineBuf, readStart + idx + 1);
+        if (stopScan) break;
+      }
+    }
+
+    if (!stopScan && lineEnd > 0) {
+      trailingParts.push(chunk.subarray(0, lineEnd));
+    }
+  }
+
+  if (!stopScan && pos === 0) {
+    if (trailingParts.length > 0) {
+      const firstLineBuf = trailingParts.length === 1 ? trailingParts[0] : Buffer.concat(trailingParts.reverse());
+      trailingParts = [];
+      processLine(firstLineBuf, 0);
+    }
+    reachedFileStart = true;
+  } else if (!stopScan && pos > 0) {
+    // Check 1 preceding byte to see if the scan budget landed cleanly on a line boundary.
+    let boundaryComplete = false;
+    if (trailingParts.length > 0) {
+      const probe = Buffer.allocUnsafe(1);
+      if (readExactSync(fd, probe, 1, pos - 1) === 1 && probe[0] === 0x0a) {
+        const completeLineBuf = trailingParts.length === 1 ? trailingParts[0] : Buffer.concat(trailingParts.reverse());
+        trailingParts = [];
+        processLine(completeLineBuf, pos);
+        boundaryComplete = true;
+      }
+    }
+    if (!stopScan && (!boundaryComplete || !userFound)) {
+      scanLimitReached = true;
+    }
+  }
+
+  return {
+    userInput,
+    userFound,
+    userMs,
+    userOffset,
+    userFutureConflict,
+    replyText,
+    latestStepIndex,
+    validStepCount,
+    firstEntry,
+    lastEntry,
+    earliestWakeMs,
+    earlierCompletedPlannerFound,
+    sawInvalidRow,
+    sawFutureEntry,
+    sawReadAnomaly,
+    reachedFileStart,
+    reachedIdleBoundary,
+    ambiguousIdleBoundary,
+    scanLimitReached,
+    minValidTs,
+    maxValidTs,
+  };
 }
 
 function readTranscriptTailSummary(
   transcriptPath,
-  { maxBytes = 65536, nowMs = Date.now(), maxSummaryLen = 180, conversationId = '' } = {}
+  {
+    maxBytes = 65536,
+    maxScanBytes = DEFAULT_MAX_TURN_SCAN_BYTES,
+    nowMs = Date.now(),
+    maxSummaryLen = 180,
+    conversationId = '',
+    lastIdleAt = null,
+    lastIdleStepIndex = null,
+  } = {}
 ) {
   const empty = {
     durationSec: null,
+    durationSource: 'unknown',
+    allowHostFallback: true,
+    noNewActivity: false,
+    latestStepIndex: null,
     sessionKind: 'main',
+    dispatchEnvelopeKind: null,
     truncatedBeforeUserInput: false,
+    scanTruncated: false,
     summary: '',
     fullReply: '',
     lastUserInputFromTranscript: '',
   };
   if (!transcriptPath || typeof transcriptPath !== 'string') return empty;
+
+  const idleNorm = normalizeIdleBoundary(lastIdleAt);
+  const priorIdleAt = idleNorm ? idleNorm.idleAt : null;
+  const priorIdleStepIndex =
+    normalizeStepIndex(lastIdleStepIndex) !== null
+      ? normalizeStepIndex(lastIdleStepIndex)
+      : idleNorm
+        ? idleNorm.lastStepIndex
+        : null;
 
   let fd = null;
   try {
@@ -501,73 +1360,147 @@ function readTranscriptTailSummary(
     if (!stat.isFile() || !size) return empty;
 
     const tailBudget = clampInt(maxBytes, 65536, 1024, 65536);
+    const scanBudget = clampInt(maxScanBytes, DEFAULT_MAX_TURN_SCAN_BYTES, tailBudget, 16 * 1024 * 1024);
     const headBudget = 8192;
     // If the windows touch, parse once so the row at the join isn't lost.
     const toRead = size <= tailBudget + headBudget ? size : tailBudget;
     const offset = size - toRead;
     conversationId = typeof conversationId === 'string' ? conversationId.trim() : '';
+
+    // Keep session classification strictly bounded to head + tail windows.
     const tail = readJsonlWindow(fd, offset, toRead, offset > 0, false, conversationId);
-    // Session headers often leave the tail window in longer runs. Never scan
-    // the middle or estimate the entire duration from the tail alone.
     const head = offset ? readJsonlWindow(fd, 0, headBudget, false, true, conversationId) : [];
     const sampled = head.concat(tail);
     let sessionKind = null;
+    let dispatchEnvelopeKind = null;
     for (const e of sampled) {
-      if (!e || e.toolName || e.tool_name || e.toolCall || e.tool_call ||
-          !['', 'SYSTEM_MESSAGE', 'SESSION_START', 'SESSION_METADATA', 'TRAJECTORY_METADATA', 'CONVERSATION_METADATA'].includes(entryType(e))) continue;
+      if (!e || e.toolName || e.tool_name || e.toolCall || e.tool_call) continue;
+      if (!dispatchEnvelopeKind) {
+        dispatchEnvelopeKind = detectSubagentDispatchEnvelope(e, conversationId);
+      }
+      if (!['', 'SYSTEM_MESSAGE', 'SESSION_START', 'SESSION_METADATA', 'TRAJECTORY_METADATA', 'CONVERSATION_METADATA'].includes(entryType(e))) continue;
       const kind = sessionKindFromMetadata(e, conversationId);
-      if (kind === 'main') { sessionKind = kind; break; }
+      if (kind === 'main') { sessionKind = kind; dispatchEnvelopeKind = null; break; }
       if (kind && (!sessionKind || sessionKind === 'subagent')) sessionKind = kind;
     }
-
-    let userInput = null;
-    let replyText = '';
-    for (let i = tail.length - 1; i >= 0; i--) {
-      const e = tail[i];
-      if (!e) continue;
-      const type = entryType(e);
-      if (!replyText && type === 'PLANNER_RESPONSE' && typeof e.content === 'string' && e.content.trim()) {
-        replyText = e.content;
-      }
-      if (type === 'USER_INPUT' || e.source === 'USER_EXPLICIT') {
-        userInput = e;
-        break; // Earlier replies belong to an earlier turn.
+    if (offset > 0 && head.length === 0 && sessionKind !== 'main' && !dispatchEnvelopeKind) {
+      const firstEntry = readFirstJsonlEntry(fd, size, conversationId);
+      if (firstEntry && !firstEntry.toolName && !firstEntry.tool_name && !firstEntry.toolCall && !firstEntry.tool_call) {
+        if (sessionKindFromMetadata(firstEntry, conversationId) !== 'main') {
+          dispatchEnvelopeKind = detectSubagentDispatchEnvelope(firstEntry, conversationId);
+        }
       }
     }
 
-    const userMs = entryTime(userInput, nowMs);
+    const scan = scanTranscriptTurnBackward(fd, size, {
+      conversationId,
+      nowMs,
+      priorIdleAt,
+      priorIdleStepIndex,
+      scanBudget,
+    });
+
+    const hasPriorIdle = Number.isFinite(priorIdleAt) && priorIdleAt > 0 && priorIdleAt <= nowMs;
+    const noNewActivity = Boolean(
+      hasPriorIdle &&
+      scan.reachedIdleBoundary &&
+      scan.validStepCount === 0 &&
+      !scan.ambiguousIdleBoundary &&
+      !scan.sawInvalidRow &&
+      !scan.sawReadAnomaly
+    );
+
     let durationSec = null;
-    if (userMs !== null) {
-      durationSec = Math.floor((nowMs - userMs) / 1000);
-    } else {
-      // For a multi-turn file this span can overestimate the current turn,
-      // which is safer than muting a long main turn on a short tail sample.
-      const first = (offset ? head : tail)[0];
-      const last = tail.at(-1);
-      const start = entryTime(first, nowMs);
-      const end = entryTime(last, nowMs);
-      const within = (lo, hi) => sampled.every((e) => {
-        const ts = entryTime(e);
-        return ts === null || (ts >= lo && ts <= hi);
-      });
-      if (first !== last && start !== null && end !== null && end >= start && within(start, end)) {
-        durationSec = Math.floor((end - start) / 1000);
-      } else if (first && last && first !== last && stat.birthtimeMs > 0 &&
-          stat.mtimeMs - stat.birthtimeMs >= 1000 && Math.floor(stat.mtimeMs) <= nowMs &&
-          (start === null || end === null || end >= start) &&
-          within(Math.floor(stat.birthtimeMs), Math.ceil(stat.mtimeMs))) {
-        // ctime is not creation time on POSIX. A single write/copy or replayed
-        // log cannot establish a short turn from the age of its new inode.
-        durationSec = Math.floor((stat.mtimeMs - stat.birthtimeMs) / 1000);
+    let durationSource = 'unknown';
+    let allowHostFallback = false;
+
+    if (scan.sawReadAnomaly) {
+      durationSec = null;
+      durationSource = 'unknown';
+      allowHostFallback = false;
+    } else if (scan.userFound) {
+      if (scan.userMs !== null) {
+        durationSec = Math.max(0, Math.floor((nowMs - scan.userMs) / 1000));
+        durationSource = 'user_input';
+      } else {
+        // Real USER_INPUT found for this turn without a valid usable timestamp (or future clock conflict).
+        // Never fall back to an earlier turn or cached host lastUserInputTime without independent proof.
+        allowHostFallback = false;
       }
+    } else if (scan.reachedIdleBoundary) {
+      // Secondary wake after a previously confirmed idle boundary without a new USER_INPUT.
+      if (scan.earliestWakeMs !== null) {
+        durationSec = Math.max(0, Math.floor((nowMs - scan.earliestWakeMs) / 1000));
+        durationSource = 'wake';
+      }
+      allowHostFallback = false;
+    } else if (
+      hasPriorIdle &&
+      scan.reachedFileStart &&
+      !scan.sawInvalidRow &&
+      !scan.sawFutureEntry &&
+      scan.earliestWakeMs !== null &&
+      scan.earliestWakeMs > priorIdleAt
+    ) {
+      // File rotated or truncated after prior idle, leaving only the new wake segment.
+      durationSec = Math.max(0, Math.floor((nowMs - scan.earliestWakeMs) / 1000));
+      durationSource = 'wake';
+      allowHostFallback = false;
+    } else if (scan.reachedFileStart && !hasPriorIdle && !scan.sawInvalidRow && !scan.sawFutureEntry) {
+      // Whole file scanned cleanly with no USER_INPUT (e.g. single-run subagent/browser transcript).
+      if (scan.earlierCompletedPlannerFound) {
+        // Multiple separated activities without USER_INPUT or prior idle boundary:
+        // avoid both whole-file overestimation and heuristic underestimation.
+        durationSec = null;
+        durationSource = 'unknown';
+      } else {
+        const first = scan.firstEntry;
+        const last = scan.lastEntry;
+        const start = entryTime(first, nowMs);
+        const end = entryTime(last, nowMs);
+        const within = (lo, hi) =>
+          (scan.minValidTs === Infinity || scan.minValidTs >= lo) &&
+          (scan.maxValidTs === -Infinity || scan.maxValidTs <= hi);
+        if (first && last && first !== last && start !== null && end !== null && end >= start && within(start, end)) {
+          durationSec = Math.floor((end - start) / 1000);
+          durationSource = 'single_run';
+        } else if (
+          first &&
+          last &&
+          first !== last &&
+          stat.birthtimeMs > 0 &&
+          stat.mtimeMs - stat.birthtimeMs >= 1000 &&
+          Math.floor(stat.mtimeMs) <= nowMs &&
+          (start === null || end === null || end >= start) &&
+          within(Math.floor(stat.birthtimeMs), Math.ceil(stat.mtimeMs))
+        ) {
+          durationSec = Math.floor((stat.mtimeMs - stat.birthtimeMs) / 1000);
+          durationSource = 'single_run';
+        }
+      }
+    } else if (scan.scanLimitReached && !scan.sawInvalidRow) {
+      // Scan budget exhausted before finding USER_INPUT; never fall back to head[0] or birthtime.
+      allowHostFallback = true;
     }
+
+    const truncatedBeforeUserInput = Boolean(offset > 0 && (!scan.userFound || scan.userOffset < offset));
+
     return {
       durationSec,
+      durationSource,
+      allowHostFallback,
+      noNewActivity,
+      latestStepIndex: scan.latestStepIndex,
       sessionKind: sessionKind || 'main',
-      truncatedBeforeUserInput: offset > 0 && userMs === null,
-      summary: summarizeReplyText(replyText, maxSummaryLen),
-      fullReply: clipUtf8Bytes(String(replyText || '').trim(), SERVERCHAN_MAX_DESP_BYTES),
-      lastUserInputFromTranscript: typeof userInput?.content === 'string' ? userInput.content.trim() : '',
+      dispatchEnvelopeKind,
+      truncatedBeforeUserInput,
+      scanTruncated: Boolean(scan.scanLimitReached && !scan.userFound),
+      summary: summarizeReplyText(scan.replyText, maxSummaryLen),
+      fullReply: clipUtf8Bytes(String(scan.replyText || '').trim(), SERVERCHAN_MAX_DESP_BYTES),
+      lastUserInputFromTranscript:
+        !scan.userFutureConflict && typeof scan.userInput?.content === 'string'
+          ? scan.userInput.content.trim()
+          : '',
     };
   } catch {
     return empty;
@@ -578,14 +1511,32 @@ function readTranscriptTailSummary(
   }
 }
 
-function shouldSendNotification(payload, cfg, state, nowMs = Date.now(), durationSec = null, transcriptKind) {
+function resolveStopTiming(summaryInfo, { nowMs = Date.now(), lastIdleAt = null, hostUserMs = null } = {}) {
+  if (!summaryInfo || typeof summaryInfo !== 'object') return summaryInfo;
+  if (typeof summaryInfo.durationSec === 'number' && Number.isFinite(summaryInfo.durationSec)) {
+    return summaryInfo;
+  }
+  if (summaryInfo.allowHostFallback === false) return summaryInfo;
+  const parsedHostMs = parseTimestampValue(hostUserMs);
+  if (parsedHostMs === null || parsedHostMs <= 0 || parsedHostMs > nowMs) return summaryInfo;
+  const idleNorm = normalizeIdleBoundary(lastIdleAt);
+  const priorIdleAt = idleNorm && idleNorm.idleAt <= nowMs ? idleNorm.idleAt : null;
+  if (priorIdleAt !== null && parsedHostMs <= priorIdleAt) return summaryInfo;
+  return {
+    ...summaryInfo,
+    durationSec: Math.max(0, Math.floor((nowMs - parsedHostMs) / 1000)),
+    durationSource: 'host_user_input',
+  };
+}
+
+function shouldSendNotification(payload, cfg, state, nowMs = Date.now(), durationSec = null, transcriptKind, hostMetadata = null) {
   if (!cfg?.enabled) {
     return { send: false, reason: 'disabled' };
   }
   if (!isChannelConfigured(cfg)) {
     return { send: false, reason: 'not_configured' };
   }
-  if (cfg.suppressChildNotifications !== false && classifyNotificationSession(payload, transcriptKind) !== 'main') {
+  if (cfg.suppressChildNotifications !== false && classifyNotificationSession(payload, transcriptKind, hostMetadata) !== 'main') {
     return { send: false, reason: 'child_session' };
   }
 
@@ -599,8 +1550,11 @@ function shouldSendNotification(payload, cfg, state, nowMs = Date.now(), duratio
   if (isError && !cfg.notifyOnError) {
     return { send: false, reason: 'error_muted' };
   }
-  if (!isError && cfg.onlyFullyIdle !== false && payload?.fullyIdle === false) {
+  if (!isError && cfg.onlyFullyIdle !== false && (payload?.fullyIdle === false || payload?.fully_idle === false)) {
     return { send: false, reason: 'not_fully_idle' };
+  }
+  if (!isError && transcriptKind && typeof transcriptKind === 'object' && transcriptKind.noNewActivity === true) {
+    return { send: false, reason: 'no_new_activity' };
   }
   if (
     !isError &&
@@ -612,8 +1566,7 @@ function shouldSendNotification(payload, cfg, state, nowMs = Date.now(), duratio
   }
 
   const convId = conversationIdOf(payload);
-  const lastSentAt =
-    convId && state?.lastSentByConv ? Number(state.lastSentByConv[convId] || 0) : 0;
+  const lastSentAt = convId ? getConvTimestampFromMap(state?.lastSentByConv, convId) : 0;
   if (
     !isError &&
     cfg.cooldownSec > 0 &&
@@ -627,16 +1580,34 @@ function shouldSendNotification(payload, cfg, state, nowMs = Date.now(), duratio
   return { send: true, isError, durationSec };
 }
 
+function evaluateStopNotification(
+  payload,
+  cfg,
+  state,
+  { nowMs = Date.now(), summaryInfo = null, durationSec = undefined, transcriptKind = undefined, hostMetadata = null } = {}
+) {
+  const resolvedDuration = durationSec !== undefined ? durationSec : (summaryInfo?.durationSec ?? null);
+  const resolvedTranscript = transcriptKind !== undefined ? transcriptKind : summaryInfo;
+  const sessionKind = classifyNotificationSession(payload, resolvedTranscript, hostMetadata);
+  const decision = shouldSendNotification(payload, cfg, state, nowMs, resolvedDuration, resolvedTranscript, hostMetadata);
+  return { ...decision, sessionKind };
+}
+
 function formatDuration(sec) {
   if (typeof sec !== 'number' || !Number.isFinite(sec) || sec < 0) return '';
   const total = Math.round(sec);
   if (total < 60) return `${total}s`;
+  if (total >= 3600) {
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    return `${h}h${m}m`;
+  }
   const m = Math.floor(total / 60);
   const s = total % 60;
   return `${m}m${s}s`;
 }
 
-function buildNotificationMessage(payload, summaryInfo = {}, cfg = DEFAULT_NOTIFY_CONFIG) {
+function buildNotificationMessage(payload, summaryInfo = {}, cfg = DEFAULT_NOTIFY_CONFIG, hostMetadata = null) {
   const wsRaw =
     (Array.isArray(payload?.workspacePaths) && payload.workspacePaths[0]) || payload?.cwd || '';
   const workspace = wsRaw ? path.basename(String(wsRaw)) || String(wsRaw) : 'Antigravity';
@@ -654,8 +1625,8 @@ function buildNotificationMessage(payload, summaryInfo = {}, cfg = DEFAULT_NOTIF
   const durStr = formatDuration(durationSec);
   const durSuffix = durStr ? ` (${durStr})` : '';
 
-  const kind = classifyNotificationSession(payload, summaryInfo?.sessionKind);
-  const tag = ({ subagent: '[Subagent] ', swarm: '[Swarm] ', browser: '[Browser] ' })[kind] || '';
+  const kind = classifyNotificationSession(payload, summaryInfo, hostMetadata);
+  const tag = ({ subagent: '[Subagent] ', swarm: '[Swarm] ', browser: '[Browser] ', side_question: '[BTW] ' })[kind] || '';
   const title = isError
     ? `❌ ${tag}[${workspace}] 执行异常${durSuffix}`
     : isWarn
@@ -1021,11 +1992,22 @@ module.exports = {
   writeNotifyConfig,
   getNotifyStatusSummary,
   readNotifyState,
+  getConvIdleBoundary,
+  updateNotifyState,
+  tryClaimNotification,
   recordNotifySent,
+  recordNotifyIdle,
   summarizeReplyText,
+  sessionKindFromMetadata,
+  sessionKindFromHostMetadata,
+  isValidHostConversationRecord,
+  isValidHostTrajectorySummary,
+  detectSubagentDispatchEnvelope,
   classifyNotificationSession,
   readTranscriptTailSummary,
+  resolveStopTiming,
   shouldSendNotification,
+  evaluateStopNotification,
   formatDuration,
   buildNotificationMessage,
   buildChannelRequest,
