@@ -8,18 +8,20 @@
 
 ### 1. 插件清单（`plugins/`）
 
-| 插件名称 | 目录名 | 版本 | 说明 |
-| :--- | :--- | :--- | :--- |
-| **归档对话管理** | `agy-archive-manager` | `1.0.1` | 归档对话管理与定时自动清理插件 |
-| **Claude Studio** | `agy-claude-studio` | `2.7.1` | 原生界面美学插件（暖灰/黑曜石配色、毛玻璃、模型选择器、Clawd 等） |
-| **agy-fast** | `agy-fast` | `0.3.5` | 非侵入式 MCP 加速插件（批量搜索、原子多文件编辑、符号切片读取、并发检查与会话快照） |
-| **AIGC 创作技能包** | `aigc-skills-pack` | `1.0.0` | 6 个 AIGC 提示词与画布技能合集（默认禁用，按需开启） |
-| **Chrome DevTools** | `chrome-devtools-plugin` | `1.15.0` | Chrome DevTools & Puppeteer 自动化与调试插件 |
-| **前端设计技能包** | `frontend-design-skills-pack` | `1.0.0` | 前端与网页视觉设计技能合集（默认禁用，按需开启） |
-| **Codex Monitor** | `local-codex-cli` | `1.3.0` | Windows 本地 Codex CLI 协作技能 + 原生 Sidecar 面板（实时额度、重置卡数量/安全兑换、`codex_exec` 会话过滤与安全清理） |
-| **Colab Monitor** | `local-colab-cli` | `1.0.0` | Windows 本地 Google Colab CLI 监控与多号管理插件（CU 余额、消耗速率、刷新倒计时、一键切号与安全停机） |
-| **RM Guard** | `rm-guard` | `1.1.0` | 本地破坏性命令防护插件 |
-| **Usage & Speed Monitor** | `usage-monitor` | `1.6.5` | 实时生成速度、TTFT、上下文与配额监控插件 |
+各插件与配置文件的机器可读来源清单见根目录 [`sources.json`](./sources.json)，可用于单独或批量检查上游更新。
+
+| 插件名称 | 目录名 | 版本 | 来源 | 更新检查 | 说明 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **归档对话管理** | `agy-archive-manager` | `1.0.1` | [Alwayslikehaimeng/agy-archive-manager](https://github.com/Alwayslikehaimeng/agy-archive-manager) | GitHub Release | 归档对话管理与定时自动清理插件 |
+| **Claude Studio** | `agy-claude-studio` | `2.7.1` | [eosglyph/agy-claude-studio](https://github.com/eosglyph/agy-claude-studio) | 插件内 / GitHub Release | 原生界面美学插件（暖灰/黑曜石配色、毛玻璃、模型选择器、Clawd 等） |
+| **agy-fast** | `agy-fast` | `0.3.5` | [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast) | 内置 updater / GitHub Release | 非侵入式 MCP 加速插件（批量搜索、原子多文件编辑、符号切片读取、并发检查与会话快照） |
+| **Usage & Speed Monitor** | `usage-monitor` | `1.6.5` | [yuhuan-dev/antigravity-usage-monitor](https://github.com/yuhuan-dev/antigravity-usage-monitor) | 插件内 / GitHub Release | 实时生成速度、TTFT、上下文与配额监控插件 |
+| **Chrome DevTools** | `chrome-devtools-plugin` | `1.15.0` | 官方插件市场（[ChromeDevTools/chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp)） | 插件市场 | Chrome DevTools & Puppeteer 自动化与调试插件 |
+| **Codex Monitor** | `local-codex-cli` | `1.3.0` | [Purfeather/agy-codex-monitor](https://github.com/Purfeather/agy-codex-monitor)（自研） | 独立仓库 `main` | Windows 本地 Codex CLI 协作技能 + 原生 Sidecar 面板（实时额度、重置卡数量/安全兑换、`codex_exec` 会话过滤与安全清理） |
+| **Colab Monitor** | `local-colab-cli` | `1.0.0` | [Purfeather/agy-colab-monitor](https://github.com/Purfeather/agy-colab-monitor)（自研） | 独立仓库 `main` | Windows 本地 Google Colab CLI 监控与多号管理插件（CU 余额、消耗速率、刷新倒计时、一键切号与安全停机） |
+| **RM Guard** | `rm-guard` | `1.1.0` | 本地自建（借鉴 `dcg` 规则库） | 手动维护 | 本地破坏性命令防护插件 |
+| **AIGC 创作技能包** | `aigc-skills-pack` | `1.0.0` | 本地自打包（含按需自定义修改，无上游） | 手动维护 | 6 个 AIGC 提示词与画布技能合集（默认禁用，按需开启） |
+| **前端设计技能包** | `frontend-design-skills-pack` | `1.0.0` | 本地自打包（含按需自定义修改，无上游） | 手动维护 | 前端与网页视觉设计技能合集（默认禁用，按需开启） |
 
 ### 2. 配置文件（`config/`）
 - `mcp_config.json`：全局 MCP 服务器配置（目标：`~/.gemini/config/mcp_config.json`）

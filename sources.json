@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "description": "Source and update-check manifest for Purfeather/antigravity-sync",
+  "plugins": {
+    "agy-archive-manager": {
+      "displayName": "归档对话管理",
+      "type": "github",
+      "repo": "Alwayslikehaimeng/agy-archive-manager",
+      "url": "https://github.com/Alwayslikehaimeng/agy-archive-manager",
+      "checkMethod": "github-release",
+      "notes": "第三方开源插件，可通过 GitHub Releases / plugin.json 检查更新"
+    },
+    "agy-claude-studio": {
+      "displayName": "Claude Studio",
+      "type": "github",
+      "repo": "eosglyph/agy-claude-studio",
+      "url": "https://github.com/eosglyph/agy-claude-studio",
+      "checkMethod": "github-release",
+      "notes": "第三方开源插件（支持插件内检查更新或查 GitHub Releases）"
+    },
+    "agy-fast": {
+      "displayName": "agy-fast",
+      "type": "github",
+      "repo": "INK-Q/agy-fast",
+      "url": "https://github.com/INK-Q/agy-fast",
+      "checkMethod": "github-release",
+      "notes": "第三方开源 MCP 加速插件，可通过 GitHub Releases / 内置 updater 检查更新"
+    },
+    "usage-monitor": {
+      "displayName": "Usage & Speed Monitor",
+      "type": "github",
+      "repo": "yuhuan-dev/antigravity-usage-monitor",
+      "url": "https://github.com/yuhuan-dev/antigravity-usage-monitor",
+      "checkMethod": "github-release",
+      "notes": "第三方开源插件（支持插件内检查更新或查 GitHub Releases）"
+    },
+    "chrome-devtools-plugin": {
+      "displayName": "Chrome DevTools",
+      "type": "marketplace",
+      "catalogId": "antigravity-plugins-official/plugin/chrome-devtools-plugin",
+      "repo": "ChromeDevTools/chrome-devtools-mcp",
+      "url": "https://github.com/ChromeDevTools/chrome-devtools-mcp",
+      "checkMethod": "marketplace",
+      "notes": "Antigravity 官方插件市场分发，上游为 ChromeDevTools/chrome-devtools-mcp"
+    },
+    "local-codex-cli": {
+      "displayName": "Codex Monitor",
+      "type": "self-hosted",
+      "repo": "Purfeather/agy-codex-monitor",
+      "url": "https://github.com/Purfeather/agy-codex-monitor",
+      "checkMethod": "git-repo",
+      "notes": "自研维护插件，独立仓库开发并同步回本仓库"
+    },
+    "local-colab-cli": {
+      "displayName": "Colab Monitor",
+      "type": "self-hosted",
+      "repo": "Purfeather/agy-colab-monitor",
+      "url": "https://github.com/Purfeather/agy-colab-monitor",
+      "checkMethod": "git-repo",
+      "notes": "自研维护插件，独立仓库开发并同步回本仓库"
+    },
+    "rm-guard": {
+      "displayName": "RM Guard (破坏性命令防护)",
+      "type": "local-custom",
+      "repo": null,
+      "url": null,
+      "checkMethod": "manual",
+      "notes": "本地自建规则防护插件（借鉴 dcg 规则库），无独立上游"
+    },
+    "aigc-skills-pack": {
+      "displayName": "AIGC 创作技能包",
+      "type": "local-custom",
+      "repo": null,
+      "url": null,
+      "checkMethod": "manual",
+      "notes": "本地自打包（6 个 AIGC/LibTV 技能），部分已按实际使用场景自定义修改，无上游"
+    },
+    "frontend-design-skills-pack": {
+      "displayName": "前端设计技能包",
+      "type": "local-custom",
+      "repo": null,
+      "url": null,
+      "checkMethod": "manual",
+      "notes": "本地自打包（design-taste-frontend、hallmark），部分已按实际使用场景自定义修改，无上游"
+    }
+  },
+  "configs": {
+    "config/mcp_config.json": {
+      "target": "~/.gemini/config/mcp_config.json",
+      "type": "local-config",
+      "notes": "全局 MCP 服务器配置（sync.ps1 默认不覆盖已有文件）"
+    },
+    "config/plugin_data/agy-claude-studio/config.json": {
+      "target": "~/.gemini/antigravity/plugin_data/agy-claude-studio/config.json",
+      "type": "plugin-config",
+      "plugin": "agy-claude-studio",
+      "notes": "Claude Studio 偏好配置（不含推送密钥等敏感信息）"
+    },
+    "config/sidecar_data/usage-monitor/panel/data/settings.json": {
+      "target": "~/.gemini/antigravity/sidecar_data/usage-monitor/panel/data/settings.json",
+      "type": "plugin-config",
+      "plugin": "usage-monitor",
+      "notes": "Usage & Speed Monitor 偏好配置"
+    }
+  }
+}
