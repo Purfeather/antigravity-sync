@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "name": "dev-ai",
+  "version": "1.1.0",
+  "lastUpdatedAt": "2026-12-23T19:45:34.461Z",
+  "entries": [
+    {
+      "id": "sys-user-temp",
+      "name": "Windows 当前用户临时目录 (%TEMP%)",
+      "category": "系统与驱动",
+      "risk": "caution",
+      "targets": ["%Temp%"],
+      "notes": "仅统计临时目录占用。保留目录本身，逐项核对已停用的旧文件。执行器遇占用即停止。"
+    },
+    {
+      "id": "sys-wer-crashdumps",
+      "name": "Windows 错误报告与崩溃转储 (WER / CrashDumps)",
+      "category": "系统与驱动",
+      "risk": "safe",
+      "targets": [
+        "%LocalAppData%\\CrashDumps",
+        "%ProgramData%\\Microsoft\\Windows\\WER\\ReportArchive",
+        "%ProgramData%\\Microsoft\\Windows\\WER\\ReportQueue",
+        "%LocalAppData%\\Microsoft\\Windows\\WER\\ReportArchive"
+      ],
+      "notes": "程序崩溃产生的 .dmp 转储文件，单个常达数百 MB～数 GB。"
+    },
+    {
+      "id": "sys-gpu-shader-cache",
+      "name": "DirectX / NVIDIA / AMD 着色器缓存",
+      "category": "系统与驱动",
+      "risk": "safe",
+      "targets": [
+        "%LocalAppData%\\D3DSCache",
+        "%LocalAppData%\\NVIDIA\\DXCache",
+        "%LocalAppData%\\NVIDIA\\GLCache",
+        "%LocalAppData%\\AMD\\DxCache"
+      ],
+      "notes": "可安全清理，游戏/应用下次启动会自动重新编译着色器。"
+    },
+    {
+      "id": "sys-windows-update-cache",
+      "name": "Windows Update 下载缓存 (SoftwareDistribution\\Download)",
+      "category": "系统与驱动",
+      "risk": "caution",
+      "targets": ["%WinDir%\\SoftwareDistribution\\Download"],
+      "notes": "系统更新安装包缓存，通常需要管理员权限且应避开正在安装更新时段。"
+    },
+    {
+      "id": "dev-npm-cache",
+      "name": "npm / pnpm / yarn / bun 包缓存",
+      "category": "开发工具缓存",
+      "risk": "safe",
+      "targets": [
+        "%NPM_CONFIG_CACHE%",
+        "%LocalAppData%\\npm-cache",
+        "%AppData%\\npm-cache",
+        "%LocalAppData%\\pnpm\\store",
+        "%LocalAppData%\\Yarn\\Cache",
+        "%UserProfile%\\.bun\\install\\cache"
+      ],
+      "notes": "Node.js 包管理器下载缓存，可安全清理（下次安装时重新下载）。"
+    },
+    {
+      "id": "dev-python-cache",
+      "name": "Python (pip / uv / Poetry) 下载缓存",
+      "category": "开发工具缓存",
+      "risk": "safe",
+      "targets": [
+        "%PIP_CACHE_DIR%",
+        "%UV_CACHE_DIR%",
+        "%LocalAppData%\\pip\\Cache",
+        "%LocalAppData%\\uv\\cache",
+        "%LocalAppData%\\pypoetry\\Cache"
+      ],
+      "notes": "优先用各自的缓存管理命令，运行中的环境请勿清理。"
+    },
+    {
+      "id": "dev-conda-pkgs",
+      "name": "Conda 包目录",
+      "category": "开发工具缓存",
+      "risk": "caution",
+      "targets": ["%UserProfile%\\.conda\\pkgs"],
+      "notes": "可能有环境依赖这些包，请先用 conda clean --dry-run --all 核对，勿整目录删除。"
+    },
+    {
+      "id": "dev-rust-go-java-dotnet",
+      "name": "Rust / Go / Gradle / NuGet 构建缓存",
+      "category": "开发工具缓存",
+      "risk": "caution",
+      "targets": [
+        "%UserProfile%\\.cargo\\registry\\cache",
+        "%LocalAppData%\\go-build",
+        "%UserProfile%\\.gradle\\caches",
+        "%UserProfile%\\.nuget\\packages"
+      ],
+      "notes": "构建依赖缓存，清理安全但下次编译对应项目需重新拉取依赖。"
+    },
+    {
+      "id": "dev-maven-local",
+      "name": "Maven 本地仓库",
+      "category": "开发工具缓存",
+      "risk": "sensitive",
+      "targets": ["%UserProfile%\\.m2\\repository"],
+      "notes": "仅统计，可能含本地安装、无法从远端重新下载的构件。"
+    },
+    {
+      "id": "dev-playwright-browsers",
+      "name": "Playwright 浏览器内核缓存",
+      "category": "开发工具缓存",
+      "risk": "caution",
+      "targets": [
+        "%PLAYWRIGHT_BROWSERS_PATH%",
+        "%LocalAppData%\\ms-playwright"
+      ],
+      "notes": "自动化测试浏览器内核（Chromium/Firefox/WebKit），常占 1~3 GB；若近期不跑 Playwright 可清，否则会重新下载。"
+    },
+    {
+      "id": "dev-ide-caches",
+      "name": "VS Code / Cursor 缓存与日志",
+      "category": "开发工具缓存",
+      "risk": "safe",
+      "targets": [
+        "%AppData%\\Code\\Cache",
+        "%AppData%\\Code\\CachedData",
+        "%AppData%\\Code\\CachedExtensionVSIXs",
+        "%AppData%\\Code\\logs",
+        "%AppData%\\Cursor\\Cache",
+        "%AppData%\\Cursor\\CachedData",
+        "%AppData%\\Cursor\\logs"
+      ],
+      "notes": "编辑器缓存与旧日志。"
+    },
+    {
+      "id": "dev-jetbrains",
+      "name": "JetBrains 系统目录",
+      "category": "开发工具缓存",
+      "risk": "caution",
+      "targets": ["%LocalAppData%\\JetBrains"],
+      "notes": "仅统计。包含无法重建的 LocalHistory，禁止整目录清理，优先使用 IDE 的缓存管理功能。"
+    },
+    {
+      "id": "ai-hf-torch-modelscope",
+      "name": "AI 模型权重缓存 (Hugging Face / PyTorch / ModelScope)",
+      "category": "AI 与大模型",
+      "risk": "caution",
+      "targets": [
+        "%HF_HOME%\\hub",
+        "%TORCH_HOME%",
+        "%MODELSCOPE_CACHE%",
+        "%UserProfile%\\.cache\\huggingface\\hub",
+        "%UserProfile%\\.cache\\torch",
+        "%UserProfile%\\.cache\\modelscope"
+      ],
+      "notes": "通常体积巨大（数 GB～数十 GB）。切勿整目录盲删，请按具体子模型核对后再清理不再使用的权重！"
+    },
+    {
+      "id": "ai-antigravity-brain",
+      "name": "Antigravity 会话脑区与后台任务日志 (~/.gemini/antigravity/brain)",
+      "category": "AI 与大模型",
+      "risk": "sensitive",
+      "targets": ["%UserProfile%\\.gemini\\antigravity\\brain"],
+      "notes": "含对话产物与任务日志！切勿整目录删除，建议优先用 agy-archive-manager 清理已归档对话，或只定向清理超大孤立 .log 文件。"
+    },
+    {
+      "id": "ai-codex-sessions",
+      "name": "Codex CLI / Desktop 会话与日志 (~/.codex)",
+      "category": "AI 与大模型",
+      "risk": "sensitive",
+      "targets": [
+        "%UserProfile%\\.codex\\sessions",
+        "%UserProfile%\\.codex\\archived_sessions",
+        "%UserProfile%\\.codex\\logs_2.sqlite"
+      ],
+      "notes": "严禁直接手动删 sessions 里的 jsonl（会破坏 SQLite 索引）！请通过 Codex Monitor 面板或 codex-cleanup.mjs 安全清理。"
+    },
+    {
+      "id": "ai-workspace-trash",
+      "name": "AI 工作区暂存回收区 (H:\\AI\\.trash)",
+      "category": "AI 与大模型",
+      "risk": "sensitive",
+      "targets": ["H:\\AI\\.trash"],
+      "notes": "仅用于统计占用体积！根据工作区规则，H:\\AI\\.trash 只能由用户本人手动清空，Agent 绝不自动删除其中内容。"
+    }
+  ]
+}

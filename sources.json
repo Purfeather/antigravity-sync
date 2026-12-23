@@ -82,6 +82,20 @@
       "url": null,
       "checkMethod": "manual",
       "notes": "本地自打包（design-taste-frontend、hallmark），部分已按实际使用场景自定义修改，无上游"
+    },
+    "win-disk-cleaner": {
+      "displayName": "Win Disk Cleaner (硬盘垃圾清理)",
+      "type": "local-custom",
+      "repo": null,
+      "url": null,
+      "checkMethod": "rules-updater",
+      "rulesUpstream": {
+        "repo": "MoscaDotTo/Winapp2",
+        "file": "Winapp2.ini",
+        "url": "https://github.com/MoscaDotTo/Winapp2",
+        "script": "plugins/win-disk-cleaner/skills/win-disk-cleaner/scripts/update-rules.mjs"
+      },
+      "notes": "本地自建 Windows 硬盘垃圾清理插件；核心规则库 Winapp2.ini 来自 MoscaDotTo/Winapp2，可通过插件内 update-rules.mjs --check / --apply 检查与更新并记录最后更新日期"
     }
   },
   "configs": {

@@ -1,0 +1,222 @@
+{
+  "schemaVersion": 1,
+  "name": "cn-apps",
+  "version": "1.1.0",
+  "lastUpdatedAt": "2026-12-23T19:45:34.461Z",
+  "entries": [
+    {
+      "id": "cn-wechat-cache",
+      "name": "微信 (WeChat) 临时缓存与日志",
+      "category": "社交与办公",
+      "risk": "safe",
+      "targets": [
+        "%AppData%\\Tencent\\WeChat\\log",
+        "%AppData%\\Tencent\\WeChat\\xweb\\crash",
+        "%AppData%\\Tencent\\WeChat\\All Users\\CefResources",
+        "%AppData%\\Tencent\\xwechat\\log",
+        "%AppData%\\Tencent\\xwechat\\crashinfo",
+        "%AppData%\\Tencent\\xwechat\\radium\\web\\cache"
+      ],
+      "notes": "仅包含日志、崩溃转储与内置浏览器缓存，不含聊天记录与收发文件。"
+    },
+    {
+      "id": "cn-wechat-msg-files",
+      "name": "微信 (WeChat) 文档目录收发文件与图片缓存",
+      "category": "社交与办公",
+      "risk": "sensitive",
+      "targets": [
+        "%UserProfile%\\Documents\\WeChat Files",
+        "%UserProfile%\\Documents\\xwechat_files"
+      ],
+      "notes": "包含聊天记录、图片与接收文件！仅用于统计占用，切勿整目录删除，建议在微信设置 -> 存储空间管理中定向清理。"
+    },
+    {
+      "id": "cn-qq-nt-cache",
+      "name": "QQ / QQNT 缓存与日志",
+      "category": "社交与办公",
+      "risk": "safe",
+      "targets": [
+        "%AppData%\\QQ\\logs",
+        "%AppData%\\QQ\\crash_files",
+        "%AppData%\\QQ\\Cache",
+        "%AppData%\\QQ\\Code Cache",
+        "%AppData%\\QQ\\GPUCache",
+        "%AppData%\\QQ\\DawnCache",
+        "%AppData%\\Tencent\\Logs",
+        "%LocalAppData%\\Tencent\\QQ\\Temp"
+      ],
+      "notes": "包含 QQNT 缓存及腾讯共享日志（Tencent\\Logs），共享日志可能来自其他腾讯应用。"
+    },
+    {
+      "id": "cn-wecom-cache",
+      "name": "企业微信 (WeCom) 日志与临时缓存",
+      "category": "社交与办公",
+      "risk": "safe",
+      "targets": [
+        "%AppData%\\Tencent\\WXWork\\Log",
+        "%AppData%\\Tencent\\WXWork\\Temp",
+        "%LocalAppData%\\Tencent\\WXWork\\Log"
+      ],
+      "notes": "日志与临时目录，可安全清理。"
+    },
+    {
+      "id": "cn-dingtalk-cache",
+      "name": "钉钉 (DingTalk) 缓存与日志",
+      "category": "社交与办公",
+      "risk": "safe",
+      "targets": [
+        "%AppData%\\DingTalk\\logs",
+        "%AppData%\\DingTalk\\cache",
+        "%AppData%\\DingTalk\\CrashReports",
+        "%LocalAppData%\\DingTalk\\Cache"
+      ],
+      "notes": "可安全清理的运行缓存与日志。"
+    },
+    {
+      "id": "cn-feishu-cache",
+      "name": "飞书 (Feishu / Lark) 缓存与日志",
+      "category": "社交与办公",
+      "risk": "safe",
+      "targets": [
+        "%AppData%\\LarkShell\\sdk_storage\\logs",
+        "%AppData%\\LarkShell\\Cache",
+        "%AppData%\\LarkShell\\Code Cache",
+        "%AppData%\\LarkShell\\GPUCache",
+        "%LocalAppData%\\Feishu\\Cache"
+      ],
+      "notes": "仅清理 Electron/CEF 缓存与日志，不清理离线文档或登录态。"
+    },
+    {
+      "id": "cn-wps-cache",
+      "name": "WPS Office 缓存、日志与更新包",
+      "category": "社交与办公",
+      "risk": "caution",
+      "targets": [
+        "%LocalAppData%\\Kingsoft\\WPS Office\\updates",
+        "%LocalAppData%\\Kingsoft\\WPS Office\\cache",
+        "%AppData%\\kingsoft\\office6\\log"
+      ],
+      "notes": "仅缓存、更新包和日志，不包含自动备份。"
+    },
+    {
+      "id": "cn-wps-backup",
+      "name": "WPS Office 自动备份",
+      "category": "社交与办公",
+      "risk": "sensitive",
+      "targets": ["%AppData%\\kingsoft\\office6\\backup"],
+      "notes": "仅统计，可能含未保存文档或历史版本，请在 WPS 中核对恢复。"
+    },
+    {
+      "id": "cn-netease-music-cache",
+      "name": "网易云音乐 音频与网页缓存",
+      "category": "影音与创作",
+      "risk": "safe",
+      "targets": [
+        "%LocalAppData%\\NetEase\\CloudMusic\\Cache",
+        "%LocalAppData%\\NetEase\\CloudMusic\\webdata\\file",
+        "%LocalAppData%\\NetEase\\CloudMusic\\Logs"
+      ],
+      "notes": "播放缓存，清理后会按需重新缓冲，不影响已下载歌单。"
+    },
+    {
+      "id": "cn-qqmusic-cache",
+      "name": "QQ 音乐 缓存与日志",
+      "category": "影音与创作",
+      "risk": "safe",
+      "targets": [
+        "%AppData%\\Tencent\\QQMusic\\Cache",
+        "%AppData%\\Tencent\\QQMusic\\Log"
+      ],
+      "notes": "音频播放缓存与运行日志。"
+    },
+    {
+      "id": "cn-bilibili-cache",
+      "name": "哔哩哔哩桌面端 (Bilibili) 缓存与日志",
+      "category": "影音与创作",
+      "risk": "safe",
+      "targets": [
+        "%AppData%\\bilibili\\Cache",
+        "%AppData%\\bilibili\\Code Cache",
+        "%AppData%\\bilibili\\GPUCache",
+        "%AppData%\\bilibili\\logs",
+        "%AppData%\\bilibili\\Crashpad"
+      ],
+      "notes": "客户端网页与 GPU 缓存，不含已离线下载视频。"
+    },
+    {
+      "id": "cn-jianying-cache",
+      "name": "剪映专业版 (JianyingPro / CapCut) 代理与渲染缓存",
+      "category": "影音与创作",
+      "risk": "caution",
+      "targets": [
+        "%LocalAppData%\\JianyingPro\\User Data\\Cache",
+        "%LocalAppData%\\JianyingPro\\User Data\\Log",
+        "%LocalAppData%\\CapCut\\User Data\\Cache",
+        "%LocalAppData%\\CapCut\\User Data\\Log"
+      ],
+      "notes": "视频剪辑缓存常达数 GB～数十 GB；清理后旧草稿重新打开会重建代理，不影响草稿工程本身。"
+    },
+    {
+      "id": "cn-baidunetdisk-cache",
+      "name": "百度网盘 缓存与日志",
+      "category": "网盘与下载",
+      "risk": "safe",
+      "targets": [
+        "%AppData%\\baidu\\BaiduNetdisk\\cache",
+        "%AppData%\\baidu\\BaiduNetdisk\\logs",
+        "%AppData%\\baidu\\BaiduNetdisk\\AutoUpdate"
+      ],
+      "notes": "客户端缓存与自动更新包，不动已下载文件。"
+    },
+    {
+      "id": "cn-quark-cache",
+      "name": "夸克网盘 / 浏览器 缓存",
+      "category": "网盘与下载",
+      "risk": "safe",
+      "targets": [
+        "%AppData%\\QuarkCloudDrive\\Cache",
+        "%AppData%\\QuarkCloudDrive\\Code Cache",
+        "%AppData%\\QuarkCloudDrive\\GPUCache",
+        "%AppData%\\QuarkCloudDrive\\logs"
+      ],
+      "notes": "Electron 缓存与日志。"
+    },
+    {
+      "id": "cn-aliyundrive-cache",
+      "name": "阿里云盘 缓存与日志",
+      "category": "网盘与下载",
+      "risk": "safe",
+      "targets": [
+        "%AppData%\\aDrive\\Cache",
+        "%AppData%\\aDrive\\Code Cache",
+        "%AppData%\\aDrive\\GPUCache",
+        "%AppData%\\aDrive\\logs"
+      ],
+      "notes": "客户端缓存与日志。"
+    },
+    {
+      "id": "cn-mihoyo-logs",
+      "name": "米哈游 / HoYoverse 游戏日志与崩溃转储",
+      "category": "游戏与平台",
+      "risk": "safe",
+      "targets": [
+        "%UserProfile%\\AppData\\LocalLow\\miHoYo\\原神\\output_log.txt",
+        "%UserProfile%\\AppData\\LocalLow\\miHoYo\\崩坏：星穹铁道\\Player.log",
+        "%LocalAppData%\\Temp\\miHoYo"
+      ],
+      "notes": "仅日志与临时目录，不碰游戏本体、截图或配置。"
+    },
+    {
+      "id": "cn-wegame-cache",
+      "name": "WeGame 缓存与日志",
+      "category": "游戏与平台",
+      "risk": "safe",
+      "targets": [
+        "%AppData%\\Tencent\\WeGame\\Cache",
+        "%AppData%\\Tencent\\WeGame\\Logs",
+        "%LocalAppData%\\Tencent\\WeGame\\Cache"
+      ],
+      "notes": "平台网页缓存与日志。"
+    }
+  ]
+}

@@ -20,6 +20,7 @@
 | **Codex Monitor** | `local-codex-cli` | `1.3.0` | [Purfeather/agy-codex-monitor](https://github.com/Purfeather/agy-codex-monitor)（自研） | 独立仓库 `main` | Windows 本地 Codex CLI 协作技能 + 原生 Sidecar 面板（实时额度、重置卡数量/安全兑换、`codex_exec` 会话过滤与安全清理） |
 | **Colab Monitor** | `local-colab-cli` | `1.0.0` | [Purfeather/agy-colab-monitor](https://github.com/Purfeather/agy-colab-monitor)（自研） | 独立仓库 `main` | Windows 本地 Google Colab CLI 监控与多号管理插件（CU 余额、消耗速率、刷新倒计时、一键切号与安全停机） |
 | **RM Guard** | `rm-guard` | `1.1.0` | 本地自建（借鉴 `dcg` 规则库） | 手动维护 | 本地破坏性命令防护插件 |
+| **Win Disk Cleaner** | `win-disk-cleaner` | `1.1.0` | 本地自建（内置 [MoscaDotTo/Winapp2](https://github.com/MoscaDotTo/Winapp2) 规则库） | `update-rules.mjs` | Windows 硬盘与缓存智能清理插件（4,100+ 规则查找表、只读预扫描、更新日期记录与可逆安全清理） |
 | **AIGC 创作技能包** | `aigc-skills-pack` | `1.0.0` | 本地自打包（含按需自定义修改，无上游） | 手动维护 | 6 个 AIGC 提示词与画布技能合集（默认禁用，按需开启） |
 | **前端设计技能包** | `frontend-design-skills-pack` | `1.0.0` | 本地自打包（含按需自定义修改，无上游） | 手动维护 | 前端与网页视觉设计技能合集（默认禁用，按需开启） |
 

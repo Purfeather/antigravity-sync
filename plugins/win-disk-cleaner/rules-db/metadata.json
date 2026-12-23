@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "winapp2": {
+    "repo": "MoscaDotTo/Winapp2",
+    "branch": "master",
+    "file": "Winapp2.ini",
+    "commitSha": "f967330a5cf0e701954fb51726e85722d0d36487",
+    "commitDate": "2026-11-21T13:54:06Z",
+    "lastCheckedAt": "2026-12-23T19:26:37.617Z",
+    "lastUpdatedAt": "2026-12-24T03:25:00+08:00",
+    "entryCount": 4068,
+    "sizeBytes": 1829879,
+    "sha256": "bf106ca3b4205e6b1b18f802cbaae430b67a5cd6591cf64dc293757ec78f60e9"
+  },
+  "customTables": {
+    "cn-apps.json": {
+      "version": "1.1.0",
+      "entryCount": 17,
+      "lastUpdatedAt": "2026-12-23T19:45:34.461Z"
+    },
+    "dev-ai.json": {
+      "version": "1.1.0",
+      "entryCount": 16,
+      "lastUpdatedAt": "2026-12-23T19:45:34.461Z"
+    }
+  }
+}

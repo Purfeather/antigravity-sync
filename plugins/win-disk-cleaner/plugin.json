@@ -1,0 +1,12 @@
+{
+  "name": "win-disk-cleaner",
+  "displayName": "Win Disk Cleaner (硬盘垃圾清理)",
+  "version": "1.1.0",
+  "description": "Windows 硬盘与缓存智能清理插件：内置 Winapp2.ini（4000+ 条规则）+ 中文常见软件与 AI/开发缓存补充查找表，支持有界只读预扫描、风险分级、规则库一键检查更新与最后更新日期记录，以及逐批预检、同卷暂存和 Windows 回收站请求。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "检查硬盘垃圾清理规则库的更新状态和最后更新日期",
+    "只读扫描本机可清理的缓存与垃圾文件（按体积排序）",
+    "在清理规则库里搜索某个软件的缓存路径"
+  ]
+}
