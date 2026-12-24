@@ -113,7 +113,7 @@ rl.on('line', async (line) => {
       result: {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'agy-archive-manager', version: '1.0.1' },
+        serverInfo: { name: 'agy-archive-manager', version: '1.0.4' },
       },
     });
   }
