@@ -1,8 +1,8 @@
 {
   "name": "agy-archive-manager",
   "displayName": "归档对话管理",
-  "version": "1.0.4",
-  "description": "在 Antigravity 系统设置「本地扩展」中原生集成归档对话管理页面：展示已归档天数与磁盘占用、预览对话摘要、支持多选批量回档或彻底删除本地文件，并支持定时自动清理过期归档。",
+  "version": "1.1.0",
+  "description": "在 Antigravity 系统设置「本地扩展」中管理归档对话与子代理。支持查看磁盘占用、预览清理清单、批量回档或删除，并可分别启用归档与子代理定期清理。",
   "author": {
     "name": "Alwayslikehaimeng",
     "url": "https://github.com/Alwayslikehaimeng"
@@ -13,6 +13,7 @@
   "suggestedPrompts": [
     "帮我看看目前有哪些已归档的对话以及占用空间",
     "把归档超过 30 天且未星标的对话列出来给我预览",
-    "帮我配置定期自动清理过期归档对话的规则"
+    "帮我配置定期自动清理过期归档对话的规则",
+    "预览可清理的子代理和预计释放空间"
   ]
 }

@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ArchiveManagerCore } from './core.mjs';
+import { ArchiveManagerCore, PARENT_FILTERS } from './core.mjs';
 import { buildSharedHtml } from './ui_shared.mjs';
 import { startSettingsInjector } from './settings_injector.mjs';
 
@@ -65,6 +65,37 @@ export function createArchiveHttpServer(core, options = {}) {
         if (pathname === '/api/archived' && method === 'GET') {
           return sendJson(200, await core.listArchivedConversations());
         }
+        if (pathname === '/api/subagents' || pathname === '/api/subagents/preview' || pathname === '/api/subagents/delete') {
+          const body = method === 'POST' ? await readJsonBody(req) : {};
+          const params = url.searchParams;
+          const minAgeHours = method === 'GET' && params.has('minAgeHours')
+            ? Number(params.get('minAgeHours') || NaN) : body.minAgeHours;
+          const includeSdk = method === 'GET' ? params.get('includeSdk') !== 'false' : body.includeSdk;
+          const parentStatus = method === 'GET' ? params.get('parentStatus') ?? undefined : body.parentStatus;
+          const skip = method === 'GET' ? params.get('skipActiveParents') : null;
+          const skipActiveParents = skip === null ? body.skipActiveParents : skip === 'true';
+          if ((minAgeHours !== undefined && (!Number.isFinite(minAgeHours) || minAgeHours < 0)) ||
+              (parentStatus !== undefined && !PARENT_FILTERS.includes(parentStatus)) ||
+              (skip !== null && !['true', 'false'].includes(skip)) ||
+              (skipActiveParents !== undefined && typeof skipActiveParents !== 'boolean') ||
+              (includeSdk !== undefined && typeof includeSdk !== 'boolean')) {
+            return sendJson(400, { error: 'Invalid subagent options' });
+          }
+          const options = { minAgeHours, includeSdk };
+          if (pathname === '/api/subagents' && method === 'GET') {
+            return sendJson(200, await core.listSubagentSessions({ ...options, parentStatus, skipActiveParents }));
+          }
+          if (pathname === '/api/subagents/preview' && (method === 'GET' || method === 'POST')) {
+            return sendJson(200, await core.previewSubagentCleanup({ ...options, parentStatus, skipActiveParents, ids: body.ids }));
+          }
+          if (pathname === '/api/subagents/delete' && method === 'POST') {
+            if (!Array.isArray(body.ids)) return sendJson(400, { error: 'Expected ids array' });
+            return sendJson(200, await core.deleteSubagentSessions(body.ids, {
+              ...options, expectedKinds: body.expectedKinds, expectedParentStatuses: body.expectedParentStatuses,
+              expectedParentIds: body.expectedParentIds,
+            }));
+          }
+        }
         if (pathname === '/api/unarchive' && method === 'POST') {
           const body = await readJsonBody(req);
           return sendJson(200, await core.unarchiveConversations(body.ids || []));
@@ -120,7 +151,10 @@ if (isMain) {
     try {
       const res = await core.checkScheduledCleanup();
       if (res?.triggered) {
-        console.log(`[archive-manager] Scheduled cleanup finished: deleted ${res.cleanedCount} items, freed ${res.freedBytes} bytes.`);
+        console.log(`[archive-manager] Scheduled cleanup: deleted ${res.details?.deletedCount || 0} archives, moved ${res.subagents?.trashedCount || 0} subagents to the Recycle Bin.`);
+        if (res.subagents?.failed.length || res.subagents?.indexWarnings.length) {
+          console.warn('[archive-manager] Subagent recycle or index warnings. See cleanup logs.');
+        }
       }
     } catch (err) {
       console.error('[archive-manager] Scheduled cleanup failed:', err.message);

@@ -1,10 +1,21 @@
 import { createInterface } from 'node:readline';
-import { ArchiveManagerCore } from '../sidecars/archive_manager/core.mjs';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { ArchiveManagerCore, PARENT_FILTERS } from '../sidecars/archive_manager/core.mjs';
 import { buildSharedHtml } from '../sidecars/archive_manager/ui_shared.mjs';
 
-const core = new ArchiveManagerCore();
 const UI_RESOURCE_URI = 'ui://archive-manager/app.html';
 const APP_HTML = buildSharedHtml({ isMcp: true });
+const SUBAGENT_OPTIONS = {
+  minAgeHours: { type: 'number', minimum: 0, default: 6, description: '保护最近有修改的小时数' },
+  includeSdk: { type: 'boolean', default: true, description: '包含 SDK / Swarm 子代理' },
+};
+const SUBAGENT_FILTERS = {
+  ...SUBAGENT_OPTIONS,
+  parentStatus: { type: 'string', enum: PARENT_FILTERS, description: '主对话状态，priority 表示已归档或已删除' },
+  skipActiveParents: { type: 'boolean', description: '跳过进行中主对话的子代理。列表默认展示全部，预览默认遵守定期清理设置。' },
+};
+const SUBAGENT_IDS = { type: 'array', items: { type: 'string' }, description: '已明确选择的完整 UUID 列表' };
 
 export const TOOLS = [
   {
@@ -51,13 +62,48 @@ export const TOOLS = [
     },
   },
   {
+    name: 'list_subagent_sessions',
+    description: '列出普通子代理、SDK 子代理和孤儿目录，含根主会话 ID、标题与状态、直接上级 ID、嵌套层数、分类统计、占用、最后活跃时间及保护原因。',
+    inputSchema: { type: 'object', properties: SUBAGENT_FILTERS },
+  },
+  {
+    name: 'preview_subagent_cleanup',
+    description: '只读预览将移入系统回收站的子代理及文件大小。孤儿目录仅在明确指定 ids 时参与预览。',
+    inputSchema: { type: 'object', properties: { ...SUBAGENT_FILTERS, ids: SUBAGENT_IDS } },
+  },
+  {
+    name: 'delete_subagent_sessions',
+    description: '将指定子代理文件移入系统回收站，可从回收站还原。失败时不会改为永久删除。请先调用 preview_subagent_cleanup 核对清单并取得用户确认。孤儿目录仅限手动选择。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...SUBAGENT_OPTIONS,
+        ids: SUBAGENT_IDS,
+        expectedParentIds: {
+          type: 'object', description: '按子代理 UUID 核对预览时的根主对话 ID，归属变化时拒绝移入回收站',
+          additionalProperties: { type: 'string' },
+        },
+        expectedParentStatuses: {
+          type: 'object', description: '按子代理 UUID 核对预览时的主对话状态，状态变化时拒绝移入回收站',
+          additionalProperties: { type: 'string', enum: ['active', 'archived', 'missing', 'unknown'] },
+        },
+        expectedKinds: {
+          type: 'object',
+          description: '可选，按 UUID 核对预览时的分类，发生变化时拒绝移入回收站',
+          additionalProperties: { type: 'string', enum: ['system', 'system_sdk', 'orphan_brain'] },
+        },
+      },
+      required: ['ids'],
+    },
+  },
+  {
     name: 'get_auto_cleanup_settings',
-    description: '获取过期归档对话定期自动清理的配置规则与上次执行时间。',
+    description: '获取归档和子代理定期清理的配置规则与上次执行时间。',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'update_auto_cleanup_settings',
-    description: '更新过期归档定期自动清理的配置（保留天数、检查周期、星标/置顶保护等）。',
+    description: '更新归档和子代理定期清理的独立开关、保留时间及共用检查周期。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -66,6 +112,10 @@ export const TOOLS = [
         checkIntervalHours: { type: 'number', description: '检查间隔小时（默认24小时）' },
         skipStarred: { type: 'boolean', description: '是否跳过已星标对话' },
         skipPinned: { type: 'boolean', description: '是否跳过已置顶对话' },
+        subagentAutoCleanupEnabled: { type: 'boolean', description: '是否定期将过期子代理移入系统回收站（默认关闭，可还原）' },
+        subagentRetentionHours: { type: 'integer', minimum: 1, maximum: 8760, description: '子代理保留小时数（默认 24，至少保护 6 小时）' },
+        subagentIncludeSdk: { type: 'boolean', description: '定期清理包含 SDK 子代理（默认开启）' },
+        subagentSkipActiveParents: { type: 'boolean', description: '跳过进行中主对话的子代理（默认开启）' },
       },
     },
   },
@@ -81,7 +131,7 @@ export const TOOLS = [
   },
   {
     name: 'get_cleanup_logs',
-    description: '查看最近的手动与定期归档清理历史记录。',
+    description: '查看最近的手动和定期清理记录，含归档与子代理。',
     inputSchema: { type: 'object', properties: {} },
   },
 ];
@@ -90,12 +140,12 @@ function sendJson(obj) {
   process.stdout.write(JSON.stringify(obj) + '\n');
 }
 
-const rl = createInterface({
-  input: process.stdin,
-  terminal: false,
-});
+export function startMcpServer(core = new ArchiveManagerCore()) {
+  const rl = createInterface({ input: process.stdin, terminal: false });
+  rl.on('line', (line) => handleLine(core, line));
+}
 
-rl.on('line', async (line) => {
+async function handleLine(core, line) {
   if (!line || !line.trim()) return;
   let msg;
   try {
@@ -113,7 +163,7 @@ rl.on('line', async (line) => {
       result: {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'agy-archive-manager', version: '1.0.4' },
+        serverInfo: { name: 'agy-archive-manager', version: '1.1.0' },
       },
     });
   }
@@ -215,6 +265,31 @@ rl.on('line', async (line) => {
         });
       }
 
+      if (['list_subagent_sessions', 'preview_subagent_cleanup', 'delete_subagent_sessions'].includes(toolName)) {
+        const options = { minAgeHours: args.minAgeHours, includeSdk: args.includeSdk };
+        const filters = { ...options, parentStatus: args.parentStatus, skipActiveParents: args.skipActiveParents };
+        let res;
+        if (toolName === 'list_subagent_sessions') {
+          res = await core.listSubagentSessions(filters);
+        } else if (toolName === 'preview_subagent_cleanup') {
+          res = await core.previewSubagentCleanup({ ...filters, ids: args.ids });
+        } else {
+          if (!Array.isArray(args.ids)) throw new Error('Expected ids array');
+          res = await core.deleteSubagentSessions(args.ids, {
+            ...options, expectedKinds: args.expectedKinds, expectedParentStatuses: args.expectedParentStatuses,
+            expectedParentIds: args.expectedParentIds,
+          });
+        }
+        return sendJson({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+            structuredContent: res,
+          },
+        });
+      }
+
       if (toolName === 'get_auto_cleanup_settings') {
         const settings = core.getSettings();
         return sendJson({
@@ -284,4 +359,8 @@ rl.on('line', async (line) => {
   if (id !== undefined) {
     return sendJson({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found: ' + method } });
   }
-});
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  startMcpServer();
+}

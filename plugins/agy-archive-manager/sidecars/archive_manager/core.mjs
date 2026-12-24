@@ -1,9 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { LanguageServerClient } from './ls_client.mjs';
+import { createWindowsTrashWorker, moveToUnixTrash, serializeTrashBatch } from './trash.mjs';
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HOUR_MS = 3600 * 1000;
+const DEFAULT_MIN_AGE_HOURS = 6;
+const SESSION_EXTENSIONS = ['pb', 'db', 'db-wal', 'db-shm'];
+export const PARENT_FILTERS = Object.freeze(['all', 'priority', 'active', 'archived', 'missing', 'unknown']);
 
 export const DEFAULT_SETTINGS = Object.freeze({
   autoCleanupEnabled: false,
@@ -11,6 +16,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   checkIntervalHours: 24,
   skipStarred: true,
   skipPinned: true,
+  subagentAutoCleanupEnabled: false,
+  subagentRetentionHours: 24,
+  subagentIncludeSdk: true,
+  subagentSkipActiveParents: true,
   lastAutoCleanupAtMs: 0,
 });
 
@@ -59,11 +68,150 @@ export function parseAnnotationPbtxt(text = '') {
   return { archived, starred, pinned, title };
 }
 
+function subagentSettings(patch, defaults) {
+  return {
+    subagentAutoCleanupEnabled: typeof patch.subagentAutoCleanupEnabled === 'boolean'
+      ? patch.subagentAutoCleanupEnabled : defaults.subagentAutoCleanupEnabled,
+    subagentRetentionHours: Number.isInteger(patch.subagentRetentionHours) && patch.subagentRetentionHours >= 1
+      ? Math.min(8760, patch.subagentRetentionHours) : defaults.subagentRetentionHours,
+    subagentIncludeSdk: typeof patch.subagentIncludeSdk === 'boolean' ? patch.subagentIncludeSdk : defaults.subagentIncludeSdk,
+    subagentSkipActiveParents: typeof patch.subagentSkipActiveParents === 'boolean'
+      ? patch.subagentSkipActiveParents : defaults.subagentSkipActiveParents,
+  };
+}
+
+// Missing paths are allowed. Access errors, links (including junctions) and
+// unexpected file types must never be interpreted as evidence of an orphan.
+function checkedStat(path, directory = false) {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat && !(directory ? stat.isDirectory() : stat.isFile())) {
+    throw new Error('Unsafe session path');
+  }
+  return stat;
+}
+
+const PREVIEW_BYTES = 32 * 1024;
+const MAX_PARENT_DEPTH = 16;
+
+function readPrefix(path, size) {
+  const fd = openSync(path, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(Math.min(size, PREVIEW_BYTES));
+    let length = 0;
+    while (length < buf.length) {
+      const n = readSync(fd, buf, length, buf.length - length);
+      if (!n) break;
+      length += n;
+    }
+    const text = buf.toString('utf8', 0, length);
+    // Never treat a truncated JSON record as an identity or a preview.
+    return length < size ? text.slice(0, text.lastIndexOf('\n') + 1) : text;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function cleanPreview(text, limit = 200) {
+  const clean = text.replace(/<[^<>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const chars = Array.from(clean);
+  return chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : clean;
+}
+
+function recordText(record) {
+  const value = record?.message?.content ?? record?.content ?? record?.text ?? record?.message ?? record?.prompt ?? record?.parts;
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value.map((part) => typeof part === 'string' ? part : part?.text).filter(Boolean).join('\n');
+  }
+  return typeof value?.text === 'string' ? value.text : '';
+}
+
+function sessionDetails(lines) {
+  let role = '';
+  let workspace = '';
+  let parentId = '';
+  let task = '';
+  let instruction = '';
+  let fallback = '';
+  for (const line of lines) {
+    let record;
+    try { record = JSON.parse(line); } catch { continue; }
+    const raw = recordText(record);
+    if (!raw) continue;
+    const location = raw.match(/\bWorkspace:[ \t]*([^\r\n<>|]+)/i);
+    if (location && !workspace) {
+      const path = location[1].trim().replace(/^["'`]|["'`]$/g, '').replace(/[\\/]+$/, '');
+      workspace = cleanPreview(path.split(/[\\/]/).pop(), 80);
+    }
+
+    const marker = raw.search(/\[Message\]/i);
+    const message = marker < 0 ? null : raw.slice(marker).match(/^\[Message\]([\s\S]*?)\bcontent\s*=\s*([\s\S]*)/i);
+    if (marker >= 0 && !parentId) {
+      const header = message ? message[1] : raw.slice(marker).split(/[\r\n<]/, 1)[0];
+      const sender = header.match(/\bsender\s*=\s*([^\s]+)/i)?.[1];
+      if (sender && UUID_RE.test(sender)) parentId = sender;
+    }
+    if (!message && (marker >= 0 || /SessionStart hook|\[agy-fast startup snapshot\]/i.test(raw))) continue;
+    let text = message ? message[2] : raw;
+    if (/^\s*The following is a <SYSTEM_MESSAGE>/i.test(text)) {
+      // The wrapper can contain a second opening tag after the explanation.
+      const body = text.slice(text.indexOf('>') + 1);
+      const tag = body.search(/<SYSTEM_MESSAGE>/i);
+      text = tag >= 0 ? body.slice(tag) : body.replace(/^[^\n]*(?:\n|$)/, '');
+    }
+    text = text.replace(/<\/?SYSTEM_MESSAGE>/gi, ' ').trim();
+    if (record?.type === 'SYSTEM_MESSAGE' || message) {
+      const name = raw.match(/\bYou are\s+`([^`\r\n]+)`/i)?.[1] ||
+        raw.match(/\bRole:[ \t]*([^\r\n<]+)/i)?.[1];
+      if (name && !role) role = cleanPreview(name.replace(/`/g, ''), 64);
+      if (message) task ||= cleanPreview(text);
+      else {
+        const body = text.replace(/^(?:You are\s+`[^`\n]+`[.!]?|Role:[^\n]*)(?:\n|$)/i, '');
+        instruction ||= cleanPreview(body);
+      }
+    } else if (/^(MODEL|MODEL_MESSAGE|MODEL_OUTPUT|MODEL_RESPONSE|USER|USER_INPUT|USER_MESSAGE)$/i.test(record?.type || record?.role)) {
+      fallback ||= cleanPreview(text);
+    }
+  }
+  return { role, workspace, directParentId: parentId, preview: task || instruction || fallback || '无任务预览' };
+}
+
+function measureBrain(dir, usage, entries) {
+  const stat = checkedStat(dir, true);
+  usage.lastActiveAtMs = Math.max(usage.lastActiveAtMs, stat.mtimeMs);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entries && entries.length < 8 && !/^(\.|\$|desktop\.ini$|thumbs\.db$)/i.test(entry.name)) {
+      entries.push(entry.name);
+    }
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      measureBrain(path, usage);
+    } else {
+      const file = checkedStat(path);
+      usage.diskBytes += file.size;
+      usage.lastActiveAtMs = Math.max(usage.lastActiveAtMs, file.mtimeMs);
+    }
+  }
+}
+
+function summarizeSessions(items) {
+  const counts = { system: 0, system_sdk: 0, orphan_brain: 0 };
+  const parentStatus = { active: 0, archived: 0, missing: 0, unknown: 0 };
+  let totalBytes = 0;
+  for (const item of items) {
+    counts[item.kind]++;
+    parentStatus[item.parentStatus]++;
+    totalBytes += item.diskBytes;
+  }
+  return { count: items.length, counts, totalBytes, summary: { parentStatus }, items };
+}
+
 export class ArchiveManagerCore {
   constructor(options = {}) {
     this.appDataDir = options.appDataDir || resolveAppDataDir();
     this.statePath = options.statePath || join(homedir(), '.gemini', 'config', 'archive-manager', 'state.json');
     this.lsClient = options.lsClient || new LanguageServerClient();
+    this.moveToTrash = options.moveToTrash;
     this.now = options.now || (() => Date.now());
 
     this.brainDir = join(this.appDataDir, 'brain');
@@ -80,7 +228,7 @@ export class ArchiveManagerCore {
         const raw = JSON.parse(readFileSync(this.statePath, 'utf8'));
         return {
           trackerInitialized: Boolean(raw?.trackerInitialized),
-          settings: { ...DEFAULT_SETTINGS, ...(raw?.settings || {}) },
+          settings: { ...DEFAULT_SETTINGS, ...raw?.settings, ...subagentSettings(raw?.settings || {}, DEFAULT_SETTINGS) },
           archivedTracker: raw?.archivedTracker && typeof raw.archivedTracker === 'object' ? raw.archivedTracker : {},
           cleanupLogs: Array.isArray(raw?.cleanupLogs) ? raw.cleanupLogs.slice(0, 50) : [],
         };
@@ -114,15 +262,19 @@ export class ArchiveManagerCore {
   }
 
   getSettings() {
+    // The MCP and sidecar processes share the same state file.
+    this.state = this.loadState();
     return { ...this.state.settings };
   }
 
   getCleanupLogs() {
+    this.state = this.loadState();
     return [...(this.state.cleanupLogs || [])];
   }
 
   updateSettings(patch = {}) {
-    const updated = { ...this.state.settings };
+    this.state = this.loadState();
+    const updated = { ...this.state.settings, ...subagentSettings(patch, this.state.settings) };
 
     if (typeof patch.autoCleanupEnabled === 'boolean') {
       updated.autoCleanupEnabled = patch.autoCleanupEnabled;
@@ -252,6 +404,7 @@ export class ArchiveManagerCore {
     }
 
     const archived = allConvs.filter((c) => c?.annotations?.archived === true && UUID_RE.test(c?.id || ''));
+    this.state = this.loadState();
     const now = this.now();
     let stateChanged = false;
 
@@ -335,7 +488,6 @@ export class ArchiveManagerCore {
     for (const id of list) {
       try {
         await this.lsClient.setArchived(id, false);
-        delete this.state.archivedTracker[id];
         success.push(id);
       } catch (err) {
         failed.push({ id, error: err.message });
@@ -343,6 +495,8 @@ export class ArchiveManagerCore {
     }
 
     if (success.length > 0) {
+      this.state = this.loadState();
+      for (const id of success) delete this.state.archivedTracker[id];
       this.saveState();
     }
 
@@ -387,7 +541,6 @@ export class ArchiveManagerCore {
           }
         }
 
-        delete this.state.archivedTracker[id];
         this.diskSizeCache.delete(id);
         totalFreedBytes += usageBytes;
         success.push(id);
@@ -397,6 +550,8 @@ export class ArchiveManagerCore {
     }
 
     if (success.length > 0) {
+      this.state = this.loadState();
+      for (const id of success) delete this.state.archivedTracker[id];
       this.saveState();
     }
 
@@ -407,6 +562,372 @@ export class ArchiveManagerCore {
       success,
       failed,
     };
+  }
+
+  async getSessionIndex() {
+    try {
+      const conversations = await this.lsClient.listAllConversations(true, true);
+      if (!Array.isArray(conversations)) return null;
+      const index = new Map();
+      for (const conv of conversations) {
+        if (typeof conv?.id !== 'string' || !UUID_RE.test(conv.id)) return null;
+        const key = conv.id.toLowerCase();
+        const previous = index.get(key);
+        const running = [conv.state?.runState, conv.runState].some((state) => /^(RUN_STATE_)?RUNNING$/i.test(state));
+        // A listed conversation is a main session unless explicitly marked.
+        const subagent = conv.isSubagent === true || conv.state?.isSubagent === true;
+        index.set(key, {
+          running: running || Boolean(previous?.running),
+          main: !subagent || Boolean(previous?.main),
+          archived: (conv.annotations?.archived ?? conv.archived) === true && previous?.archived !== false,
+          title: conv.annotations?.title || conv.title || previous?.title || conv.state?.summary || '',
+          updated: Math.max(previous?.updated || 0, Date.parse(conv.state?.updateTime) || 0),
+        });
+      }
+      return index;
+    } catch {
+      return null;
+    }
+  }
+
+  getParentInfo(parentId, index, scan, node) {
+    const key = parentId.toLowerCase();
+    if (scan.parents.has(key)) return scan.parents.get(key);
+    const listed = index?.get(key);
+    const path = join(this.annotationsDir, scan.annotations.get(key) || key + '.pbtxt');
+    const stat = checkedStat(path);
+    let title = '';
+    let archived;
+    if (stat) {
+      const text = readPrefix(path, stat.size);
+      title = parseAnnotationPbtxt(text).title;
+      // Never interpret an archive flag inside the title or a comment.
+      const fields = text.replace(/"(?:[^"\\]|\\.)*"|#[^\r\n]*/g, '');
+      const flag = fields.match(/\barchived\s*:\s*(true|false)\b/i);
+      if (flag) archived = flag[1].toLowerCase() === 'true';
+    }
+    // Conflicting explicit states favor the active project. Only a complete
+    // index can establish that a parent is missing from all three sources.
+    let parentStatus = 'active';
+    const isArchived = listed ? listed.archived && archived !== false : archived === true;
+    if (isArchived) {
+      parentStatus = 'archived';
+    } else if (!listed && !stat && !node?.main && !scan.byId.has(key)) {
+      parentStatus = index ? 'missing' : 'unknown';
+    }
+    const parentTitle = cleanPreview(String(title || listed?.title || node?.title || ''), 100);
+    const info = { parentTitle, parentStatus };
+    scan.parents.set(key, info);
+    return info;
+  }
+
+  getSessionFiles() {
+    checkedStat(this.appDataDir, true);
+    const brains = new Map();
+    if (checkedStat(this.brainDir, true)) {
+      for (const id of readdirSync(this.brainDir)) {
+        if (UUID_RE.test(id)) brains.set(id.toLowerCase(), id);
+      }
+    }
+    const byId = new Map();
+    const annotations = new Map();
+    if (checkedStat(this.annotationsDir, true)) {
+      for (const name of readdirSync(this.annotationsDir)) {
+        if (name.toLowerCase().endsWith('.pbtxt')) annotations.set(name.slice(0, -6).toLowerCase(), name);
+      }
+    }
+    if (checkedStat(this.conversationsDir, true)) {
+      for (const name of readdirSync(this.conversationsDir)) {
+        const key = name.split('.')[0].toLowerCase();
+        if (!byId.has(key)) byId.set(key, []);
+        byId.get(key).push(name);
+      }
+    }
+    return { byId, annotations, brains, nodes: new Map(), parents: new Map() };
+  }
+
+  readSessionNode(key, index, scan) {
+    if (!UUID_RE.test(key)) throw new Error('Invalid conversation UUID');
+    if (index?.get(key)?.main || scan.annotations.has(key)) return { main: true };
+    if (scan.nodes.has(key)) return scan.nodes.get(key);
+    const id = scan.brains.get(key);
+    if (!id) return null;
+    const brain = join(this.brainDir, id);
+    if (!checkedStat(brain, true)) throw new Error('会话目录已变化');
+    const generated = join(brain, '.system_generated');
+    const logs = join(generated, 'logs');
+    const transcript = join(logs, 'transcript.jsonl');
+    checkedStat(generated, true);
+    checkedStat(logs, true);
+    const transcriptStat = checkedStat(transcript);
+    let node;
+    if (transcriptStat) {
+      const lines = readPrefix(transcript, transcriptStat.size).split(/\r?\n/, 6);
+      const first = JSON.parse(lines[0].trim());
+      if (first?.source === 'USER_EXPLICIT') {
+        node = { main: true, title: cleanPreview(recordText(first), 64) };
+      } else if (first?.type === 'SYSTEM_MESSAGE' && ['SYSTEM', 'SYSTEM_SDK'].includes(first.source)) {
+        node = { kind: first.source.toLowerCase(), ...sessionDetails(lines) };
+      } else {
+        throw new Error('无法确认会话身份');
+      }
+    } else if (checkedStat(join(this.conversationsDir, id + '.db')) ||
+               checkedStat(join(this.conversationsDir, id + '.pb'))) {
+      // A listed subagent without a transcript has no usable sender.
+      node = index?.get(key)?.main === false ? { directParentId: '' } : { main: true };
+    } else {
+      node = { kind: 'orphan_brain', directParentId: '' };
+    }
+    scan.nodes.set(key, node);
+    return node;
+  }
+
+  getRecycledParents() {
+    // If only an intermediate was recycled, its children can still reach the
+    // root via the audit log. Never reuse a previous title or archive status.
+    const moved = new Map();
+    for (const log of this.getCleanupLogs()) {
+      if (log?.scope !== 'subagent' || !Array.isArray(log.items)) continue;
+      for (const item of log.items) {
+        if (!item?.trashed || typeof item.id !== 'string' || !UUID_RE.test(item.id)) continue;
+        const key = item.id.toLowerCase();
+        const parent = item.directParentId;
+        if (!moved.has(key) && typeof parent === 'string' && (!parent || UUID_RE.test(parent))) {
+          moved.set(key, parent);
+        }
+      }
+    }
+    return moved;
+  }
+
+  resolveSessionRoot(id, directParentId, index, scan, moved) {
+    const visited = new Set([id.toLowerCase()]);
+    const unknown = { parentId: '', parentTitle: '', parentStatus: 'unknown', depth: 0 };
+    let parentId = directParentId;
+    let depth = 0;
+    while (parentId) {
+      const key = parentId.toLowerCase();
+      if (visited.has(key) || depth >= MAX_PARENT_DEPTH) {
+        return { ...unknown, lineageError: '主对话归属链循环或超出深度限制' };
+      }
+      visited.add(key);
+      depth++;
+      const node = this.readSessionNode(key, index, scan);
+      if (node?.invalid) return { ...unknown, lineageError: '无法核实上级会话身份' };
+      if (!node && !scan.byId.has(key) && moved?.has(key)) {
+        parentId = moved.get(key);
+      } else if (node?.main || (!node && !index?.has(key))) {
+        return { parentId: key, depth, ...this.getParentInfo(key, index, scan, node) };
+      } else {
+        parentId = node?.directParentId;
+      }
+    }
+    return unknown;
+  }
+
+  inspectSubagent(id, index, minAgeHours, scan = this.getSessionFiles(), moved) {
+    if (typeof id !== 'string' || !UUID_RE.test(id)) return null;
+    const key = id.toLowerCase();
+    const listed = index?.get(key);
+    const node = this.readSessionNode(key, index, scan);
+    if (!node?.kind || checkedStat(join(this.annotationsDir, id + '.pbtxt'))) return null;
+    const { kind, role, workspace = '', directParentId } = node;
+    const brain = join(this.brainDir, id);
+    const usage = { diskBytes: 0, lastActiveAtMs: listed?.updated || 0 };
+    const entries = [];
+    measureBrain(brain, usage, kind === 'orphan_brain' ? entries : null);
+    for (const name of scan.byId.get(key) || []) {
+      const stat = checkedStat(join(this.conversationsDir, name));
+      usage.lastActiveAtMs = Math.max(usage.lastActiveAtMs, stat.mtimeMs);
+      if (SESSION_EXTENSIONS.includes(name.slice(id.length + 1))) usage.diskBytes += stat.size;
+    }
+
+    const root = this.resolveSessionRoot(id, directParentId, index, scan, moved);
+    const ageHours = Math.max(0, (this.now() - usage.lastActiveAtMs) / HOUR_MS);
+    let protectedReason = '';
+    if (!index) protectedReason = '无法核实主对话列表';
+    else if (listed?.running) protectedReason = '正在运行';
+    else if (root.lineageError) protectedReason = root.lineageError;
+    else if (ageHours < minAgeHours) protectedReason = '最近 ' + minAgeHours + ' 小时内有修改';
+    const item = { id, kind, ...usage, ageHours, protected: Boolean(protectedReason), protectedReason };
+    const labels = { system: '普通子代理', system_sdk: 'SDK 子代理', orphan_brain: '孤儿目录' };
+    const preview = node.preview || (entries.length ? '包含目录/文件：' + entries.join(', ').slice(0, 192) : '无可见目录或文件');
+    const title = role || root.parentTitle || workspace || labels[kind] + ' ' + id.slice(0, 8);
+    return { ...item, ...root, directParentId, title, preview, workspace, entries };
+  }
+
+  async listSubagentSessions(options = {}) {
+    const { minAgeHours = DEFAULT_MIN_AGE_HOURS, includeSdk = true, parentStatus = 'all', skipActiveParents = false } = options;
+    if (!Number.isFinite(minAgeHours) || minAgeHours < 0) throw new Error('Invalid minAgeHours');
+    if (!PARENT_FILTERS.includes(parentStatus) || typeof skipActiveParents !== 'boolean') throw new Error('Invalid parent filter');
+    const items = [];
+    if (!checkedStat(this.brainDir, true)) return summarizeSessions(items);
+    const index = await this.getSessionIndex();
+    const scan = this.getSessionFiles();
+    const moved = this.getRecycledParents();
+    // Build the complete graph before applying any display or cleanup filter.
+    for (const key of scan.brains.keys()) {
+      try { this.readSessionNode(key, index, scan); } catch { scan.nodes.set(key, { invalid: true }); }
+    }
+    for (const [key, node] of scan.nodes) {
+      if (!node.kind) continue;
+      const id = scan.brains.get(key);
+      try {
+        const item = this.inspectSubagent(id, index, minAgeHours, scan, moved);
+        if (!item || (!includeSdk && item.kind === 'system_sdk')) continue;
+        if (skipActiveParents && item.parentStatus === 'active') continue;
+        if (parentStatus === 'priority') {
+          if (!['archived', 'missing'].includes(item.parentStatus)) continue;
+        } else if (parentStatus !== 'all' && item.parentStatus !== parentStatus) continue;
+        items.push(item);
+      } catch {
+        // Unreadable or ambiguous data cannot establish a safe identity.
+      }
+    }
+    items.sort((a, b) => a.lastActiveAtMs - b.lastActiveAtMs);
+    return summarizeSessions(items);
+  }
+
+  async previewSubagentCleanup(options = {}) {
+    const { skipActiveParents = this.getSettings().subagentSkipActiveParents } = options;
+    if (typeof skipActiveParents !== 'boolean') throw new Error('Invalid skipActiveParents');
+    const { items } = await this.listSubagentSessions({ ...options, skipActiveParents: false });
+    const selected = options.ids === undefined ? null : new Set(Array.isArray(options.ids) ? options.ids : []);
+    const candidates = [];
+    const skipped = [];
+    for (const item of items) {
+      if (selected ? !selected.has(item.id) : item.kind === 'orphan_brain') continue;
+      let reason = item.protectedReason;
+      if (!reason && skipActiveParents && item.parentStatus === 'active') reason = '所属主对话进行中';
+      if (reason) skipped.push({ id: item.id, parentStatus: item.parentStatus, reason });
+      else candidates.push(item);
+    }
+    return { dryRun: true, mode: 'recycle_bin', skipActiveParents, skipped, ...summarizeSessions(candidates) };
+  }
+
+  async deleteSubagentSessions(ids, options = {}) {
+    let worker;
+    const moveToTrash = async (paths) => {
+      const batch = serializeTrashBatch(this.appDataDir, paths);
+      if (this.moveToTrash) return await this.moveToTrash(paths);
+      if (process.platform !== 'win32') return moveToUnixTrash(paths);
+      worker ||= createWindowsTrashWorker();
+      await worker.move(batch);
+    };
+    try {
+      return await this.#recycleSubagentSessions(ids, options, moveToTrash);
+    } finally {
+      worker?.close();
+    }
+  }
+
+  async #recycleSubagentSessions(ids, options, moveToTrash) {
+    const { minAgeHours = DEFAULT_MIN_AGE_HOURS, includeSdk = true, scheduled = false } = options;
+    if (!Number.isFinite(minAgeHours) || minAgeHours < 0) throw new Error('Invalid minAgeHours');
+    const list = Array.isArray(ids) ? [...new Set(ids)] : [];
+    const success = [];
+    const failed = [];
+    const items = [];
+    const indexWarnings = [];
+    const moved = this.getRecycledParents();
+    let trashedBytes = 0;
+
+    for (const id of list) {
+      try {
+        if (typeof id !== 'string' || !UUID_RE.test(id)) throw new Error('Invalid conversation UUID');
+        const index = await this.getSessionIndex();
+        if (!index) throw new Error('无法核实主对话列表');
+        if (index.get(id.toLowerCase())?.main) throw new Error('主对话受保护');
+        const item = this.inspectSubagent(id, index, minAgeHours, this.getSessionFiles(), moved);
+        if (!item) throw new Error('无法确认子代理身份');
+        if (item.protected) throw new Error(item.protectedReason);
+        if (options.expectedKinds && options.expectedKinds[id] !== item.kind) {
+          throw new Error('分类已变化，请重新预览');
+        }
+        if (options.expectedParentStatuses && options.expectedParentStatuses[id] !== item.parentStatus) {
+          throw new Error('主对话状态已变化，请重新预览');
+        }
+        if (options.expectedParentIds && options.expectedParentIds[id] !== item.parentId) {
+          throw new Error('所属主对话已变化，请重新预览');
+        }
+        if (!includeSdk && item.kind === 'system_sdk') {
+          throw new Error('不符合清理规则');
+        }
+        if (scheduled) {
+          const settings = this.getSettings();
+          if (settings.subagentSkipActiveParents && item.parentStatus === 'active') throw new Error('所属主对话进行中');
+          if (!settings.subagentAutoCleanupEnabled || item.kind === 'orphan_brain' ||
+              (item.kind === 'system_sdk' && !settings.subagentIncludeSdk) ||
+              item.ageHours < Math.max(DEFAULT_MIN_AGE_HOURS, settings.subagentRetentionHours)) {
+            throw new Error('不符合定期清理规则');
+          }
+        }
+
+        // DeleteConversation may permanently remove files. Never call it
+        // until the whole local session has left the original paths.
+        const brain = resolve(this.brainDir, id);
+        const files = SESSION_EXTENSIONS.map((ext) => resolve(this.conversationsDir, id + '.' + ext));
+        const paths = [...files.filter((path) => checkedStat(path)), brain];
+        try {
+          await moveToTrash(paths);
+          if (paths.some((path) => lstatSync(path, { throwIfNoEntry: false }))) {
+            throw new Error('原路径仍有文件，请检查回收站');
+          }
+        } catch (err) {
+          const missing = paths.filter((path) => !existsSync(path));
+          const error = '移入回收站失败：' + err.message + (missing.length ? '。部分文件可能已移入，请核对回收站。' : '');
+          failed.push({ id, error, missing });
+          continue;
+        }
+        this.diskSizeCache.delete(id);
+        trashedBytes += item.diskBytes;
+        moved.set(id.toLowerCase(), item.directParentId);
+        items.push({
+          id, kind: item.kind, directParentId: item.directParentId, parentId: item.parentId,
+          parentStatus: item.parentStatus, diskBytes: item.diskBytes, trashed: true,
+        });
+        success.push(id);
+        try {
+          const latest = await this.getSessionIndex();
+          const listed = latest?.get(id.toLowerCase());
+          checkedStat(this.appDataDir, true);
+          checkedStat(this.brainDir, true);
+          checkedStat(this.conversationsDir, true);
+          checkedStat(this.annotationsDir, true);
+          if (!latest || listed?.main || listed?.running || checkedStat(join(this.annotationsDir, id + '.pbtxt')) ||
+              checkedStat(brain, true) || files.some((path) => checkedStat(path))) {
+            throw new Error('无法确认会话状态或文件已重新生成，已跳过索引清理');
+          }
+          await this.lsClient.deleteConversation(id);
+        } catch (err) {
+          if (!/^not_found$/i.test(err.code) && !/^(conversation )?not[ _]found\b/i.test(err.message)) {
+            indexWarnings.push({ id, error: err.message });
+          }
+        }
+      } catch (err) {
+        failed.push({ id: typeof id === 'string' ? id : '', error: err.message });
+      }
+    }
+
+    // Keep the previous result fields for callers that count removed sessions.
+    // Moving to trash does not necessarily increase free disk space.
+    const result = {
+      ok: failed.length === 0, mode: 'recycle_bin', trigger: scheduled ? 'scheduled' : 'manual',
+      trashed: success, trashedCount: success.length, trashedBytes,
+      deleted: success, deletedCount: success.length, freedBytes: trashedBytes, success, failed, indexWarnings,
+      message: '已移入回收站 ' + success.length + ' 项，可从系统回收站还原。' +
+        (failed.length ? failed.length + ' 项未完成。' : '') +
+        (indexWarnings.length ? indexWarnings.length + ' 项索引未清理。' : ''),
+    };
+    if (list.length) {
+      this.state = this.loadState();
+      this.state.cleanupLogs.unshift({
+        timestamp: this.now(), scope: 'subagent', count: success.length, items, ...result,
+      });
+      this.state.cleanupLogs = this.state.cleanupLogs.slice(0, 50);
+      this.saveState();
+    }
+    return result;
   }
 
   async getAutoCleanupPreview() {
@@ -434,48 +955,52 @@ export class ArchiveManagerCore {
   }
 
   async runAutoCleanup(isManual = false) {
-    const preview = await this.getAutoCleanupPreview();
+    const settings = this.getSettings();
+    const mode = isManual ? 'manual' : 'scheduled';
     const now = this.now();
-
-    if (preview.count === 0) {
-      this.state.settings.lastAutoCleanupAtMs = now;
-      this.saveState();
-      return {
-        triggered: true,
-        cleanedCount: 0,
-        freedBytes: 0,
-        mode: isManual ? 'manual' : 'scheduled',
-      };
+    const result = { triggered: true, cleanedCount: 0, freedBytes: 0, mode };
+    // The existing manual archive command remains archive-only.
+    if (isManual || settings.autoCleanupEnabled) {
+      const preview = await this.getAutoCleanupPreview();
+      if (preview.count) {
+        const details = await this.deleteConversations(preview.items.map((i) => i.id));
+        result.details = details;
+        result.cleanedCount = details.deletedCount;
+        result.freedBytes = details.freedBytes;
+        this.state = this.loadState();
+        this.state.cleanupLogs.unshift({
+          timestamp: now, mode, count: details.deletedCount, freedBytes: details.freedBytes,
+          items: preview.items.map((i) => ({ id: i.id, title: i.title, archivedDays: i.archivedDays })),
+        });
+        this.state.cleanupLogs = this.state.cleanupLogs.slice(0, 50);
+        this.saveState();
+      }
     }
 
-    const idsToDelete = preview.items.map((i) => i.id);
-    const deleteResult = await this.deleteConversations(idsToDelete);
-
-    const logEntry = {
-      timestamp: now,
-      mode: isManual ? 'manual' : 'scheduled',
-      count: deleteResult.deletedCount,
-      freedBytes: deleteResult.freedBytes,
-      items: preview.items.map((i) => ({ id: i.id, title: i.title, archivedDays: i.archivedDays })),
-    };
-
-    this.state.cleanupLogs.unshift(logEntry);
-    this.state.cleanupLogs = this.state.cleanupLogs.slice(0, 50);
+    if (!isManual && settings.subagentAutoCleanupEnabled) {
+      const options = {
+        minAgeHours: Math.max(DEFAULT_MIN_AGE_HOURS, settings.subagentRetentionHours),
+        includeSdk: settings.subagentIncludeSdk,
+        skipActiveParents: settings.subagentSkipActiveParents,
+        scheduled: true,
+      };
+      const preview = await this.previewSubagentCleanup(options);
+      options.expectedParentIds = Object.fromEntries(preview.items.map((item) => [item.id, item.parentId]));
+      const details = await this.deleteSubagentSessions(preview.items.map((i) => i.id), options);
+      result.subagents = { ...details, skipped: preview.skipped };
+      result.cleanedCount += details.deletedCount;
+      result.trashedBytes = details.trashedBytes;
+    }
+    this.state = this.loadState();
     this.state.settings.lastAutoCleanupAtMs = now;
     this.saveState();
-
-    return {
-      triggered: true,
-      cleanedCount: deleteResult.deletedCount,
-      freedBytes: deleteResult.freedBytes,
-      mode: logEntry.mode,
-      details: deleteResult,
-    };
+    return result;
   }
 
   async checkScheduledCleanup() {
+    if (this.cleanupRunning) return { triggered: false, reason: 'already_running' };
     const settings = this.getSettings();
-    if (!settings.autoCleanupEnabled) {
+    if (!settings.autoCleanupEnabled && !settings.subagentAutoCleanupEnabled) {
       return { triggered: false, reason: 'disabled' };
     }
 
@@ -485,6 +1010,11 @@ export class ArchiveManagerCore {
       return { triggered: false, reason: 'interval_not_reached' };
     }
 
-    return await this.runAutoCleanup(false);
+    this.cleanupRunning = true;
+    try {
+      return await this.runAutoCleanup(false);
+    } finally {
+      this.cleanupRunning = false;
+    }
   }
 }

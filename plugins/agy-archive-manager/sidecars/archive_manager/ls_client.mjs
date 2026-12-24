@@ -66,13 +66,15 @@ export class LanguageServerClient {
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      throw new Error(`RPC ${serviceMethod} failed with HTTP ${res.status}: ${errText}`);
+      const error = new Error(`RPC ${serviceMethod} failed with HTTP ${res.status}: ${errText}`);
+      try { error.code = JSON.parse(errText)?.code; } catch {}
+      throw error;
     }
 
     return await res.json();
   }
 
-  async listAllConversations(includeArchived = true) {
+  async listAllConversations(includeArchived = true, requireComplete = false) {
     let all = [];
     let pageToken = '';
     const maxPages = 20;
@@ -88,11 +90,21 @@ export class LanguageServerClient {
         reqBody.pageToken = pageToken;
       }
       const data = await this.callRpc('product.v1.ConversationService/ListConversations', reqBody);
+      if (requireComplete) {
+        // An empty protobuf response may omit the repeated conversations field.
+        if (!data || typeof data !== 'object' || Array.isArray(data) || data.error || data.code ||
+            (!('conversations' in data) && Object.keys(data).some((key) => key !== 'nextPageToken')) ||
+            ('conversations' in data && !Array.isArray(data.conversations)) ||
+            ('nextPageToken' in data && typeof data.nextPageToken !== 'string')) {
+          throw new Error('Invalid ListConversations response');
+        }
+      }
       const items = Array.isArray(data?.conversations) ? data.conversations : [];
       all.push(...items);
       pageToken = data?.nextPageToken || '';
     } while (pageToken && pageCount < maxPages);
 
+    if (requireComplete && pageToken) throw new Error('Incomplete ListConversations response');
     return all;
   }
 

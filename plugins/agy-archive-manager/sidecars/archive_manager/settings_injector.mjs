@@ -15,7 +15,7 @@ const ARCHIVE_ICON_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="
 export function buildSettingsInjectionScript() {
   return `
     (function() {
-      var VER = '9';
+      var VER = '14';
       if (window.__archiveManagerInstalled === VER) return 'already';
       if (window.__archiveManagerDispose) {
         try { window.__archiveManagerDispose(); } catch {}
@@ -538,6 +538,17 @@ export function startSettingsInjector(core, options = {}) {
     try {
       if (endpoint === '/api/archived') {
         result = await core.listArchivedConversations();
+      } else if (endpoint === '/api/subagents' && method === 'GET') {
+        result = await core.listSubagentSessions({ parentStatus: data?.parentStatus, skipActiveParents: data?.skipActiveParents });
+      } else if (endpoint === '/api/subagents/preview' && method === 'POST') {
+        result = await core.previewSubagentCleanup({
+          ids: data?.ids, parentStatus: data?.parentStatus, skipActiveParents: data?.skipActiveParents,
+        });
+      } else if (endpoint === '/api/subagents/delete' && method === 'POST') {
+        result = await core.deleteSubagentSessions(data?.ids, {
+          expectedKinds: data?.expectedKinds, expectedParentStatuses: data?.expectedParentStatuses,
+          expectedParentIds: data?.expectedParentIds,
+        });
       } else if (endpoint === '/api/unarchive') {
         result = await core.unarchiveConversations(data?.ids || []);
       } else if (endpoint === '/api/delete') {

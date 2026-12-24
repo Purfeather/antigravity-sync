@@ -7,8 +7,11 @@
       "type": "github",
       "repo": "Alwayslikehaimeng/agy-archive-manager",
       "url": "https://github.com/Alwayslikehaimeng/agy-archive-manager",
+      "forkRepo": "Purfeather/agy-archive-manager",
+      "forkBranch": "feat/subagent-cleanup",
+      "upstreamPr": "https://github.com/Alwayslikehaimeng/agy-archive-manager/pull/2",
       "checkMethod": "github-release",
-      "notes": "第三方开源插件，可通过 GitHub Releases / plugin.json 检查更新"
+      "notes": "第三方开源插件 + 本地子代理安全清理增强（已提上游 PR #2，源码保留于 fork feat/subagent-cleanup；若上游发新版未合并 PR，可 git fetch origin && git rebase origin/main 同步）"
     },
     "agy-claude-studio": {
       "displayName": "Claude Studio",
