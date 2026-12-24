@@ -17,7 +17,7 @@
 | **agy-fast** | `agy-fast` | `0.3.5` | [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast) | 内置 updater / GitHub Release | 非侵入式 MCP 加速插件（批量搜索、原子多文件编辑、符号切片读取、并发检查与会话快照） |
 | **Usage & Speed Monitor** | `usage-monitor` | `1.6.6` | [yuhuan-dev/antigravity-usage-monitor](https://github.com/yuhuan-dev/antigravity-usage-monitor) | 插件内 / GitHub Release | 实时生成速度、TTFT、上下文与配额监控插件 |
 | **Chrome DevTools** | `chrome-devtools-plugin` | `1.15.0` | 官方插件市场（[ChromeDevTools/chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp)） | 插件市场 | Chrome DevTools & Puppeteer 自动化与调试插件 |
-| **Codex Monitor** | `local-codex-cli` | `1.3.0` | [Purfeather/agy-codex-monitor](https://github.com/Purfeather/agy-codex-monitor)（自研） | 独立仓库 `main` | Windows 本地 Codex CLI 协作技能 + 原生 Sidecar 面板（实时额度、重置卡数量/安全兑换、`codex_exec` 会话过滤与安全清理） |
+| **Codex Monitor** | `local-codex-cli` | `1.3.1` | [Purfeather/agy-codex-monitor](https://github.com/Purfeather/agy-codex-monitor)（自研） | 独立仓库 `main` | Windows 本地 Codex CLI 协作技能 + 原生 Sidecar 面板（实时额度、重置卡数量/安全兑换、`codex_exec` 会话过滤与安全清理） |
 | **Colab Monitor** | `local-colab-cli` | `1.0.0` | [Purfeather/agy-colab-monitor](https://github.com/Purfeather/agy-colab-monitor)（自研） | 独立仓库 `main` | Windows 本地 Google Colab CLI 监控与多号管理插件（CU 余额、消耗速率、刷新倒计时、一键切号与安全停机） |
 | **RM Guard** | `rm-guard` | `1.1.0` | 本地自建（借鉴 `dcg` 规则库） | 手动维护 | 本地破坏性命令防护插件 |
 | **Win Disk Cleaner** | `win-disk-cleaner` | `1.1.0` | 本地自建（内置 [MoscaDotTo/Winapp2](https://github.com/MoscaDotTo/Winapp2) 规则库） | `update-rules.mjs` | Windows 硬盘与缓存智能清理插件（4,100+ 规则查找表、只读预扫描、更新日期记录与可逆安全清理） |

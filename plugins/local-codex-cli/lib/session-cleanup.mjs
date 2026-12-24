@@ -28,14 +28,25 @@ function normalizeTimestampMs(msVal, secVal) {
   );
 }
 
-function resolveRolloutStat(rolloutPath) {
+function resolveExistingRolloutPath(rolloutPath) {
   const clean = stripExtendedPathPrefix(rolloutPath);
   if (!clean) return null;
   try {
-    if (existsSync(clean)) return statSync(clean);
+    if (existsSync(clean)) return clean;
     if (!clean.endsWith('.zst') && existsSync(`${clean}.zst`)) {
-      return statSync(`${clean}.zst`);
+      return `${clean}.zst`;
     }
+  } catch {
+    // ignore stat failure
+  }
+  return null;
+}
+
+function resolveRolloutStat(rolloutPath) {
+  const resolved = resolveExistingRolloutPath(rolloutPath);
+  if (!resolved) return null;
+  try {
+    return statSync(resolved);
   } catch {
     // ignore stat failure
   }
@@ -142,7 +153,7 @@ function collectJsonlFiles(dir, out, depth = 0) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       collectJsonlFiles(full, out, depth + 1);
-    } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+    } else if (entry.isFile() && (entry.name.endsWith('.jsonl') || entry.name.endsWith('.jsonl.zst'))) {
       try {
         const st = statSync(full);
         out.push({ path: full, mtimeMs: st.mtimeMs });
@@ -155,19 +166,22 @@ function collectJsonlFiles(dir, out, depth = 0) {
 
 function readSqliteSession(s, sessionsRoot, now) {
   if (s.archived || !isExecSession(s)) return s;
+  const resolvedRollout = resolveExistingRolloutPath(s.rolloutPath);
+  if (!resolvedRollout) return { ...s, incomplete: true };
   try {
-    const path = relative(realpathSync(sessionsRoot), realpathSync(s.rolloutPath));
-    if (!path.endsWith('.jsonl') || path.startsWith('..' + sep) || isAbsolute(path)) {
+    const path = relative(realpathSync(sessionsRoot), realpathSync(resolvedRollout));
+    if (!(path.endsWith('.jsonl') || path.endsWith('.jsonl.zst')) || path.startsWith('..' + sep) || isAbsolute(path)) {
       return { ...s, incomplete: true };
     }
   } catch {
     return { ...s, incomplete: true };
   }
-  const detail = parseSessionFile(s.rolloutPath, s.updatedAt, now);
+  const detail = parseSessionFile(resolvedRollout, s.updatedAt, now);
   if (!detail || String(detail.id).toLowerCase() !== s.id) return { ...s, incomplete: true };
   if (!isExecSession(detail)) return { ...s, source: detail.source, originator: detail.originator, incomplete: true };
   return {
     ...s,
+    rolloutPath: resolvedRollout,
     cwd: s.cwd || stripExtendedPathPrefix(detail.cwd),
     title: s.title || detail.title,
     model: detail.model || s.model,

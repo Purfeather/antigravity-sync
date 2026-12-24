@@ -3,6 +3,7 @@ import { existsSync, fstatSync, openSync, closeSync, readSync, readdirSync, stat
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
+import * as zlib from 'node:zlib';
 import { formatWindowLabel } from './codex-rpc.mjs';
 
 export function isExecSession(session) {
@@ -19,6 +20,8 @@ const execFileAsync = promisify(execFile);
 const ACTIVE_SESSION_WINDOW_MS = 35_000;
 const TAIL_BYTES = 64 * 1024;
 const HEAD_BYTES = 64 * 1024;
+const MAX_ZST_COMPRESSED_BYTES = 32 * 1024 * 1024;
+const MAX_ZST_DECOMPRESSED_BYTES = 128 * 1024 * 1024;
 
 /**
  * Inspect active `codex.exe` processes on Windows using PowerShell CIM query.
@@ -195,7 +198,7 @@ function collectRecentJsonlFiles(dir, out, depth = 0) {
       if (dirsVisited >= limit && out.length >= 12) continue;
       dirsVisited++;
       collectRecentJsonlFiles(full, out, depth + 1);
-    } else if (entry.name.endsWith('.jsonl')) {
+    } else if (entry.name.endsWith('.jsonl') || entry.name.endsWith('.jsonl.zst')) {
       try {
         const st = statSync(full);
         out.push({ path: full, mtimeMs: st.mtimeMs, size: st.size });
@@ -212,19 +215,41 @@ export function parseSessionFile(filePath, mtimeMs, now = Date.now()) {
     fd = openSync(filePath, 'r');
     const st = fstatSync(fd);
     if (!st.isFile()) return null;
-    let head = readSliceUtf8(fd, 0, Math.min(st.size, HEAD_BYTES));
-    // Read complete metadata, never infer a deletion target from a regex on truncated JSON.
-    if (!head.includes('\n') && st.size > HEAD_BYTES) {
-      head = readSliceUtf8(fd, 0, Math.min(st.size, 1024 * 1024));
+    const isZst = filePath.toLowerCase().endsWith('.jsonl.zst');
+    let head;
+    let tail;
+    let tailStart = 0;
+    if (isZst) {
+      if (typeof zlib.zstdDecompressSync !== 'function' || st.size <= 0 || st.size > MAX_ZST_COMPRESSED_BYTES) {
+        return null;
+      }
+      const compressed = readSliceBuffer(fd, 0, st.size);
+      const rawBuf = zlib.zstdDecompressSync(compressed, { maxOutputLength: MAX_ZST_DECOMPRESSED_BYTES });
+      const full = rawBuf.toString('utf8');
+      const nl = full.indexOf('\n');
+      head = nl >= 0 ? full.slice(0, nl) : full;
+      if (rawBuf.length > TAIL_BYTES) {
+        tailStart = rawBuf.length - TAIL_BYTES;
+        tail = rawBuf.subarray(tailStart - 1).toString('utf8');
+      } else {
+        tailStart = 0;
+        tail = full;
+      }
+    } else {
+      head = readSliceUtf8(fd, 0, Math.min(st.size, HEAD_BYTES));
+      // Read complete metadata, never infer a deletion target from a regex on truncated JSON.
+      if (!head.includes('\n') && st.size > HEAD_BYTES) {
+        head = readSliceUtf8(fd, 0, Math.min(st.size, 1024 * 1024));
+      }
+      tailStart = Math.max(0, st.size - TAIL_BYTES);
+      tail = tailStart ? readSliceUtf8(fd, tailStart - 1, TAIL_BYTES + 1) : head;
     }
     const first = JSON.parse(head.split('\n', 1)[0]);
     if (first.type !== 'session_meta' || typeof first.payload?.id !== 'string' || !first.payload.id) return null;
     const meta = first.payload;
-    const tailStart = Math.max(0, st.size - TAIL_BYTES);
-    const tail = tailStart ? readSliceUtf8(fd, tailStart - 1, TAIL_BYTES + 1) : head;
     const cleanTail = tail.split(/\r?\n/);
     if (tailStart) cleanTail.shift();
-    const filenameId = basename(filePath).match(/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i)?.[1];
+    const filenameId = basename(filePath).match(/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/i)?.[1];
     let incomplete = !cleanTail.some(line => line.trim()) || Boolean(filenameId && filenameId.toLowerCase() !== meta.id.toLowerCase());
 
     let lastEventKind = 'idle';
@@ -353,11 +378,15 @@ function normalizeJsonlRateLimits(rl, timestampMs) {
   };
 }
 
-function readSliceUtf8(fd, offset, length) {
+function readSliceBuffer(fd, offset, length) {
   const buf = Buffer.alloc(length);
   const bytesRead = readSync(fd, buf, 0, length, offset);
   if (bytesRead !== length) throw new Error('Incomplete session read');
-  return buf.toString('utf8');
+  return buf;
+}
+
+function readSliceUtf8(fd, offset, length) {
+  return readSliceBuffer(fd, offset, length).toString('utf8');
 }
 
 /**

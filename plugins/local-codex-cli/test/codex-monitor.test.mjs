@@ -1024,3 +1024,70 @@ test('monitorSession collapses whitespace and truncates oversized multi-line pro
   assert.ok(session.title.startsWith('第一行摘要 详细信息🚀'));
   assert.ok(session.title.endsWith('…'));
 });
+
+test('compressed .jsonl.zst rollouts verify cleanly in SQLite and JSONL modes while corrupt archives fail safely', async (t) => {
+  const zlib = await import('node:zlib');
+  if (typeof zlib.zstdCompressSync !== 'function') return;
+  const { DatabaseSync } = await import('node:sqlite');
+  const codexHome = createTestHome(t);
+  const old = monitorNow - 300_000;
+  const zstPathFor = (id) => join(codexHome, 'sessions', `rollout-2026-12-11T16-06-02-${id}.jsonl.zst`);
+  const sqlitePathFor = (id) => join(codexHome, 'sessions', `rollout-2026-12-11T16-06-02-${id}.jsonl`);
+
+  const writeZst = (id, meta, events = []) => {
+    const p = zstPathFor(id);
+    const content = [{ type: 'session_meta', payload: meta }, ...events].map(l => JSON.stringify(l)).join('\n') + '\n';
+    writeFileSync(p, zlib.zstdCompressSync(Buffer.from(content, 'utf8')));
+    const date = new Date(old);
+    utimesSync(p, date, date);
+    return p;
+  };
+
+  writeZst(uuid(1), { id: uuid(1), source: 'exec', originator: 'codex_exec', cwd: join(codexHome, 'proj-zst') }, [
+    { timestamp: new Date(old).toISOString(), type: 'turn_context', payload: { model: 'gpt-6.3-astra' } },
+    { timestamp: new Date(old).toISOString(), type: 'event_msg', payload: { type: 'task_complete' } },
+  ]);
+  writeFileSync(zstPathFor(uuid(2)), Buffer.from('not-valid-zstd-data'));
+  utimesSync(zstPathFor(uuid(2)), new Date(old), new Date(old));
+  writeZst(uuid(3), { id: uuid(99), source: 'exec', originator: 'codex_exec' });
+
+  // 1) JSONL-only fallback (no SQLite)
+  const calls = [];
+  const svc = mockMonitor({ codexHome, execFileFn: async (_, args) => calls.push(args.at(-1)) });
+  const jsonlStatus = await svc.getStatus();
+  assert.deepEqual(jsonlStatus.sessions.map(s => s.id), [uuid(1), uuid(99)]);
+  assert.equal(jsonlStatus.sessions.find(s => s.id === uuid(1)).canDelete, true);
+  assert.equal(jsonlStatus.sessions.find(s => s.id === uuid(99)).canDelete, false);
+
+  // 2) SQLite pointing to uncompressed .jsonl path while disk holds .jsonl.zst
+  const db = new DatabaseSync(join(codexHome, 'state_5.sqlite'));
+  try {
+    db.exec('CREATE TABLE threads (id TEXT, source TEXT, originator TEXT, updated_at_ms INTEGER, archived INTEGER, is_pinned INTEGER, rollout_path TEXT, title TEXT)');
+    const add = db.prepare('INSERT INTO threads VALUES (?, ?, ?, ?, 0, 0, ?, ?)');
+    add.run(uuid(1), 'exec', 'codex_exec', old, sqlitePathFor(uuid(1)), 'compressed valid');
+    add.run(uuid(2), 'exec', 'codex_exec', old, sqlitePathFor(uuid(2)), 'compressed corrupt');
+    add.run(uuid(3), 'exec', 'codex_exec', old, sqlitePathFor(uuid(3)), 'compressed mismatch');
+  } finally {
+    db.close();
+  }
+
+  const sqlStatus = await svc.getStatus();
+  const s1 = sqlStatus.sessions.find(s => s.id === uuid(1));
+  const s2 = sqlStatus.sessions.find(s => s.id === uuid(2));
+  const s3 = sqlStatus.sessions.find(s => s.id === uuid(3));
+  assert.equal(s1.canDelete, true);
+  assert.equal(s1.deleteBlockedReason, null);
+  assert.equal(s1.model, 'gpt-6.3-astra');
+  assert.ok(s1.sizeBytes > 0);
+  assert.equal(s2.canDelete, false);
+  assert.match(s2.deleteBlockedReason, /无法核实/);
+  assert.equal(s3.canDelete, false);
+  assert.match(s3.deleteBlockedReason, /无法核实/);
+
+  const delOk = await svc.deleteExecSessions({ confirm: true, id: uuid(1) });
+  assert.equal(delOk.ok, true);
+  assert.equal(delOk.deletedCount, 1);
+  assert.deepEqual(calls, [uuid(1)]);
+  assert.equal((await svc.deleteExecSessions({ confirm: true, id: uuid(2) })).ok, false);
+  assert.equal((await svc.deleteExecSessions({ confirm: true, id: uuid(3) })).ok, false);
+});
