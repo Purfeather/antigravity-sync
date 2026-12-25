@@ -10,6 +10,7 @@
   const rippleCore = globalThis.__agCsRippleCore;
   const mascotCore = globalThis.__agCsMascotCore;
   const crabAssets = globalThis.__agCsCrabAssets;
+  const geminiMascotAssets = globalThis.__agCsGeminiMascotAssets;
   const cornerDotsCore = globalThis.__agCsCornerDotsCore;
   const effortCore = globalThis.__agCsEffortCore;
   const periodicCore = globalThis.__agCsPeriodicCore;
@@ -151,10 +152,11 @@
     if (!opt || !periodicCore) return;
     const label = String(opt.label || opt.modelId || '').trim();
     if (!label && (opt.value === undefined || opt.value === null || opt.value === 0)) return;
+    restoredOrchPlannerOnce = true;
     const parsed = periodicCore.parseOptionEffort(label);
     const el =
       typeof periodicCore.matchGemini4Element === 'function'
-        ? periodicCore.matchGemini4Element(parsed.base || label)
+        ? periodicCore.matchGemini4Element(parsed.base || label, opt.modelId || '')
         : null;
     const next = {
       value: opt.value,
@@ -225,7 +227,8 @@
     if (restoredOrchPlannerOnce || typeof pick.select !== 'function') return;
     restoredOrchPlannerOnce = true;
 
-    const activeSym = String(state.activeSymbol || '');
+    const enforceSymbolMatch = Array.isArray(state.all) && state.all.length > 1;
+    const activeSym = enforceSymbolMatch ? String(state.activeSymbol || '') : '';
     const getPlannerSym = (p) => {
       if (!p || typeof periodicCore?.matchGemini4Element !== 'function') return '';
       const parsed = periodicCore.parseOptionEffort(p.label || p.modelId || '');
@@ -242,7 +245,7 @@
             (lastOrchPlannerMeta.modelId && p.modelId === lastOrchPlannerMeta.modelId) ||
             (lastOrchPlannerMeta.label && p.label === lastOrchPlannerMeta.label)
         ) || null;
-      if (candidate && (!activeSym || !getPlannerSym(candidate) || getPlannerSym(candidate) === activeSym)) {
+      if (candidate && (!enforceSymbolMatch || !activeSym || !getPlannerSym(candidate) || getPlannerSym(candidate) === activeSym)) {
         target = candidate;
       }
     }
@@ -252,7 +255,7 @@
         lastStandardModelMeta,
         lastStandardModelMeta.effortId
       );
-      if (candidate && (!activeSym || !getPlannerSym(candidate) || getPlannerSym(candidate) === activeSym)) {
+      if (candidate && (!enforceSymbolMatch || !activeSym || !getPlannerSym(candidate) || getPlannerSym(candidate) === activeSym)) {
         target = candidate;
       }
     }
@@ -944,7 +947,7 @@
   }
 
   return {
-    usageCore, rippleCore, mascotCore, crabAssets, cornerDotsCore, effortCore, periodicCore, quotaRetryCore,
+    usageCore, rippleCore, mascotCore, crabAssets, geminiMascotAssets, cornerDotsCore, effortCore, periodicCore, quotaRetryCore,
     streamStepsCore, forkCore, nodeContains, getEffectivePalette, isUsageStatsEnabled,
     domTranslator, STORAGE_USAGE_CACHE_KEY, rememberOrchestratorPlanner,
     readOrchestratorPrefHint, syncOrRestoreOrchestratorPlanner, rememberStandardModel,

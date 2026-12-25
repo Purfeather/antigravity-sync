@@ -35,7 +35,12 @@
   }
 
   function findSidecarLinkBridge() {
-    const activeCid = foregroundConversationId();
+    let activeCid = '';
+    try {
+      activeCid = foregroundConversationId();
+    } catch {
+      return null;
+    }
     let fallback = null;
     try {
       const searchFiber = (start, limit) => {
@@ -89,6 +94,176 @@
       if (rootHit) return rootHit;
     } catch {}
     return fallback;
+  }
+
+  function findHostExtensibilityAndStore() {
+    let ext = null;
+    let store = null;
+    try {
+      store = typeof runtime.findHostReduxStore === 'function' ? runtime.findHostReduxStore() : null;
+    } catch {}
+    try {
+      const rootEl = document.getElementById('root') || document.body?.firstElementChild;
+      if (rootEl) {
+        const fk = Object.keys(rootEl).find((k) => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+        const start = fk ? rootEl[fk]?.current || rootEl[fk] : null;
+        if (start) {
+          const queue = [start];
+          let visited = 0;
+          while (queue.length && visited < 15000 && (!ext || !store)) {
+            const f = queue.shift();
+            visited += 1;
+            const val = f?.memoizedProps?.value;
+            if (val && typeof val === 'object') {
+              if (!ext && typeof val.get === 'function' && Array.isArray(val.featureNames)) {
+                try {
+                  const candidate = val.get('extensibility');
+                  if (candidate && typeof candidate.provider?.getState === 'function') {
+                    ext = candidate;
+                  }
+                } catch {}
+              }
+              if (
+                !store &&
+                val.store &&
+                typeof val.store.getState === 'function' &&
+                typeof val.store.dispatch === 'function'
+              ) {
+                store = val.store;
+              }
+            }
+            if (f?.child) queue.push(f.child);
+            if (f?.sibling) queue.push(f.sibling);
+          }
+        }
+      }
+    } catch {}
+    return { ext, store };
+  }
+
+  function resolveHostSidecarPanelScope(state) {
+    let projectId = '';
+    try {
+      const parsed = new URL(String(typeof location !== 'undefined' ? location.href || '' : ''));
+      projectId = String(parsed.searchParams.get('project') || '').trim();
+    } catch {}
+    const stateSnapshotStore = { getState: () => state };
+    const hasVisibleConvo = Boolean(findVisibleConversationView(true));
+    const hasHomeRoot = Boolean(runtime.findHomeRoot());
+    const readDraftScope = () => {
+      const drafts = state?.sidePanelV2?.draftCascadeIds || state?.sidePanel?.draftCascadeIds;
+      if (!drafts || typeof drafts !== 'object') return null;
+      const draftKey = projectId || 'outside-of-project';
+      if (!Object.prototype.hasOwnProperty.call(drafts, draftKey)) return null;
+      const rawDraftCid = drafts[draftKey];
+      if (typeof rawDraftCid !== 'string') return null;
+      const draftCid = normalizeCascadeId(rawDraftCid);
+      if (!draftCid) return null;
+      const panelScope = projectId
+        ? { kind: 'draft', cascadeId: draftCid, projectId }
+        : { kind: 'draft', cascadeId: draftCid };
+      return { panelScope, cascadeId: draftCid };
+    };
+    if (hasVisibleConvo) {
+      const activeCid = foregroundConversationId(stateSnapshotStore);
+      if (activeCid) {
+        return { panelScope: { kind: 'cascadeId', cascadeId: activeCid }, cascadeId: activeCid };
+      }
+      // Empty string confirms a fresh blank draft conversation; null means a transitioning view.
+      if (activeCid === '') return readDraftScope();
+      return null;
+    }
+    if (hasHomeRoot) {
+      return readDraftScope();
+    }
+    // Neither a visible conversation view nor a confirmed Home surface is mounted:
+    // refuse to route using cached drafts or stale Redux conversation state.
+    return null;
+  }
+
+  function openSidecarViaExtensibilityStore(sidecarId, fallbackTitle = '') {
+    const id = normalizeToolbarSidecarId(sidecarId);
+    if (!id) return false;
+    const hostInfo = discoverHostSidecarPlugins(true);
+    if ((hostInfo.disabledIds && hostInfo.disabledIds.has(id)) || !isToolbarPluginVisibleInHost(id, hostInfo)) {
+      return false;
+    }
+
+    const { ext, store } = findHostExtensibilityAndStore();
+    if (!ext || !store) return false;
+
+    let states = null;
+    try {
+      states = ext.provider.getState();
+    } catch {
+      return false;
+    }
+    if (!Array.isArray(states) || !states.length) return false;
+
+    const sc = states.find((item) => normalizeToolbarSidecarId(item?.sidecarId) === id);
+    if (!sc) return false;
+    const scCfg = sc.config || {};
+    if (scCfg.disabled || scCfg.hasWebUi === false || sc.userConfig?.enabled === false) {
+      return false;
+    }
+
+    let state = null;
+    try {
+      state = store.getState();
+    } catch {
+      return false;
+    }
+    let scopeInfo = null;
+    try {
+      scopeInfo = resolveHostSidecarPanelScope(state);
+    } catch {
+      return false;
+    }
+    if (!scopeInfo) return false;
+
+    const meta = parseHostSidecarMeta(id, scCfg, fallbackTitle || id.split('/')[0], {
+      pluginName: id.split('/')[0] || '',
+      isBundled: typeof sc.isBundled === 'boolean' ? sc.isBundled : undefined,
+    });
+    const viewPath = meta.viewPath || '/';
+    const title = meta.title || fallbackTitle || id.split('/')[0];
+    let url = '';
+    if (sc.baseUrl && typeof ext.resolveSidecarUrl === 'function') {
+      try {
+        url = String(ext.resolveSidecarUrl(sc.baseUrl, viewPath) || '');
+      } catch {}
+    } else if (sc.baseUrl) {
+      url = String(sc.baseUrl);
+    }
+    const canLazyStart = Boolean(typeof ext.ensureSidecarStarted === 'function' && scopeInfo.cascadeId);
+    if (!url && !canLazyStart) return false;
+
+    const sidecarView = { sidecarId: id, path: viewPath, url, title };
+    if (scopeInfo.cascadeId) sidecarView.cascadeId = scopeInfo.cascadeId;
+    const tabId = `sidecar__${id}__${viewPath}`;
+    try {
+      store.dispatch({
+        type: 'sidePanelV2/setContent',
+        payload: {
+          panelScope: scopeInfo.panelScope,
+          content: { type: 'sidecarView', sidecarView },
+          tabId,
+        },
+      });
+      store.dispatch({
+        type: 'sidePanel/setSidePanelOpen',
+        payload: {
+          panelScope: scopeInfo.panelScope,
+          isOpen: true,
+        },
+      });
+      if (!url && canLazyStart) {
+        Promise.resolve(ext.ensureSidecarStarted(id, scopeInfo.cascadeId)).catch(() => {});
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   function findRightSidecarTabButton(strip, spec) {
@@ -153,6 +328,9 @@
           return { ok: true, status: 'opened' };
         } catch {}
       }
+    }
+    if (openSidecarViaExtensibilityStore(spec.sidecarId, 'Claude Studio')) {
+      return { ok: true, status: 'opened' };
     }
     return { ok: false, status: 'not_found' };
   }
@@ -471,7 +649,7 @@
         } catch {}
       }
       if (!tabId) continue;
-      if (tabId === spec.tabId || sidecarId === spec.sidecarId) continue;
+      if (tabId === spec.tabId || tabId.startsWith(`sidecar__${spec.sidecarId}__`) || sidecarId === spec.sidecarId) continue;
       const label = (btn.textContent || '').trim();
       if (!btn.getAttribute('aria-label') && spec.labelRe.test(label)) continue;
       if (preferredTabId && tabId === preferredTabId) return btn;
@@ -611,6 +789,7 @@
   }
 
   function detachDockSplitListeners() {
+    clearDockedHiddenAuxTabs();
     if (pinnedDock.resizeObserver) {
       try {
         pinnedDock.resizeObserver.disconnect();
@@ -715,6 +894,7 @@
     );
     stopDockDrag();
     stopDockTracking();
+    clearDockedHiddenAuxTabs();
     releaseDockedStudioSlot();
     detachDockSplitListeners();
     detachDockToggleListeners();
@@ -2337,9 +2517,9 @@
       return { ok: true, status: 'switched' };
     }
 
+    const meta = toolbarPluginMeta.get(id) || discoverHostSidecarPlugins().map.get(id) || null;
     const bridge = findSidecarLinkBridge();
     if (bridge) {
-      const meta = toolbarPluginMeta.get(id) || discoverHostSidecarPlugins().map.get(id) || null;
       const primaryTarget = meta?.targetPath || `${id}/`;
       const fallbackTarget = id;
       let targetToOpen = primaryTarget;
@@ -2359,6 +2539,11 @@
           return { ok: true, status: 'opened' };
         } catch {}
       }
+    }
+    if (openSidecarViaExtensibilityStore(id, meta?.title || '')) {
+      pinnedDock.userForcedAuxOpen = true;
+      pinnedDock.userToggledAuxAt = Date.now();
+      return { ok: true, status: 'opened' };
     }
     return { ok: false, status: 'not_found' };
   }
@@ -2681,6 +2866,139 @@
     }
   }
 
+  const DOCK_HIDDEN_TAB_ATTR = 'data-ag-cs-dock-hidden-tab';
+  const dockHiddenAuxNodes = new Set();
+
+  function clearDockedHiddenAuxTabs() {
+    for (const node of dockHiddenAuxNodes) {
+      try {
+        node.removeAttribute?.(DOCK_HIDDEN_TAB_ATTR);
+      } catch {}
+    }
+    dockHiddenAuxNodes.clear();
+    try {
+      document.querySelectorAll?.(`[${DOCK_HIDDEN_TAB_ATTR}]`).forEach((el) => {
+        try {
+          el.removeAttribute?.(DOCK_HIDDEN_TAB_ATTR);
+        } catch {}
+      });
+    } catch {}
+  }
+
+  function isStudioAuxTabElement(el, spec = RIGHT_PANE_TARGETS.studio) {
+    if (!el || !spec) return false;
+    if (el.getAttribute?.('data-testid') === 'side-panel-new-tab-button') return false;
+    if (typeof el.closest === 'function' && el.closest('.agy-hover-actions')) return false;
+    const tabId = String(el.getAttribute?.('data-tab-id') || '');
+    const prefix = `sidecar__${spec.sidecarId}__`;
+    if (tabId) {
+      return tabId === spec.tabId || tabId.startsWith(prefix);
+    }
+    const aria = el.getAttribute?.('aria-label') || '';
+    if (aria) return false;
+    try {
+      const fk = Object.keys(el).find((k) => k.startsWith('__reactFiber'));
+      let f = fk ? el[fk] : null;
+      for (let i = 0; i < 6 && f; i += 1, f = f.return) {
+        const tab = f?.memoizedProps?.tab;
+        if (tab) {
+          return (
+            tab.id === spec.tabId ||
+            (typeof tab.id === 'string' && tab.id.startsWith(prefix)) ||
+            tab.content?.sidecarView?.sidecarId === spec.sidecarId
+          );
+        }
+      }
+    } catch {}
+    const label = (el.textContent || '').trim();
+    return Boolean(label && spec.labelRe.test(label));
+  }
+
+  function resolveAuxTabContainer(el, strip) {
+    if (!el || !strip) return el || null;
+    if (typeof el.closest === 'function') {
+      const wrap = el.closest('.agy-aux-tab');
+      if (wrap && wrap !== strip && (typeof strip.contains !== 'function' || strip.contains(wrap))) {
+        return wrap;
+      }
+    }
+    return el;
+  }
+
+  function syncDockedStudioAuxTabs(split) {
+    const nextHidden = new Set();
+    if (split && split.getAttribute?.('data-ag-cs-dock-open') === '1') {
+      const strips = typeof split.querySelectorAll === 'function'
+        ? Array.from(split.querySelectorAll('[data-side-panel-strip]'))
+        : [];
+      const spec = RIGHT_PANE_TARGETS.studio;
+      const prefix = `sidecar__${spec.sidecarId}__`;
+      for (const strip of strips) {
+        const studioTabNodes = new Set();
+        const candidates = typeof strip.querySelectorAll === 'function'
+          ? Array.from(strip.querySelectorAll('button, [data-tab-id]'))
+          : [];
+        for (const el of candidates) {
+          if (!isStudioAuxTabElement(el, spec)) continue;
+          const container = resolveAuxTabContainer(el, strip);
+          if (container) {
+            studioTabNodes.add(container);
+            nextHidden.add(container);
+          }
+        }
+        if (studioTabNodes.size === 0) continue;
+
+        const activeTabId = String(strip.getAttribute?.('data-active-tab-id') || '');
+        const isStudioActive = activeTabId === spec.tabId || activeTabId.startsWith(prefix);
+        const isEmptyNewTabState = !activeTabId || activeTabId === 'newTab__empty' || isStudioActive;
+        if (!isEmptyNewTabState) continue;
+
+        let hasOtherVisibleTab = Boolean(
+          strip.querySelector?.('[data-testid="side-panel-pending-terminal-tab"]') ||
+          strip.querySelector?.('[data-testid="side-panel-custom-extra-header"]')
+        );
+        if (!hasOtherVisibleTab && typeof strip.querySelectorAll === 'function') {
+          const auxTabs = Array.from(strip.querySelectorAll('.agy-aux-tab'));
+          if (auxTabs.some((t) => !studioTabNodes.has(t))) {
+            hasOtherVisibleTab = true;
+          }
+        }
+        if (!hasOtherVisibleTab && typeof strip.querySelectorAll === 'function') {
+          const trailingBtns = Array.from(strip.querySelectorAll('[data-testid="side-panel-custom-trailing-tabs"] button'));
+          if (trailingBtns.some((b) => !studioTabNodes.has(resolveAuxTabContainer(b, strip)))) {
+            hasOtherVisibleTab = true;
+          }
+        }
+        if (!hasOtherVisibleTab) {
+          hasOtherVisibleTab = Boolean(findNonStudioTabButton(strip));
+        }
+        if (!hasOtherVisibleTab) {
+          const newTabBtn = strip.querySelector?.('[data-testid="side-panel-new-tab-button"]');
+          if (newTabBtn && !newTabBtn.getAttribute?.('aria-haspopup')) {
+            nextHidden.add(newTabBtn);
+          }
+        }
+      }
+    }
+
+    for (const prev of Array.from(dockHiddenAuxNodes)) {
+      if (!nextHidden.has(prev)) {
+        try {
+          prev.removeAttribute?.(DOCK_HIDDEN_TAB_ATTR);
+        } catch {}
+        dockHiddenAuxNodes.delete(prev);
+      }
+    }
+    for (const node of nextHidden) {
+      try {
+        if (node.getAttribute?.(DOCK_HIDDEN_TAB_ATTR) !== '1') {
+          node.setAttribute?.(DOCK_HIDDEN_TAB_ATTR, '1');
+        }
+        dockHiddenAuxNodes.add(node);
+      } catch {}
+    }
+  }
+
   function applyPinnedDockStateToDom(opts = {}) {
     if (!pinnedDock.el || !pinnedDock.splitEl) return;
     const { splitW, insetChanged } = syncDockSplitMetrics(pinnedDock.splitEl);
@@ -2739,6 +3057,7 @@
     } else if (wasSolo) {
       pinnedDock.splitEl.removeAttribute('data-ag-cs-dock-solo');
     }
+    syncDockedStudioAuxTabs(pinnedDock.splitEl);
     const widthChanged = setStylePropIfChanged(pinnedDock.splitEl.style, '--ag-cs-dock-w', nextDockW) || prevDockW !== nextDockW;
     const stateChanged =
       Boolean(opts.forceTrack) ||

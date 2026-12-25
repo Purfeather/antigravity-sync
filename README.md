@@ -13,7 +13,7 @@
 | 插件名称 | 目录名 | 版本 | 来源 | 更新检查 | 说明 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **归档对话管理** | `agy-archive-manager` | `1.1.0` | [Alwayslikehaimeng/agy-archive-manager](https://github.com/Alwayslikehaimeng/agy-archive-manager)（含 [PR #2](https://github.com/Alwayslikehaimeng/agy-archive-manager/pull/2) / [fork](https://github.com/Purfeather/agy-archive-manager/tree/feat/subagent-cleanup)） | GitHub Release / Fork Rebase | 归档对话管理、子代理安全移入回收站（按根主会话分组折叠与活跃主会话保护）及定时自动清理 |
-| **Claude Studio** | `agy-claude-studio` | `2.7.1` | [eosglyph/agy-claude-studio](https://github.com/eosglyph/agy-claude-studio) | 插件内 / GitHub Release | 原生界面美学插件（暖灰/黑曜石配色、毛玻璃、模型选择器、Clawd 等） |
+| **Claude Studio** | `agy-claude-studio` | `2.8.0` | [eosglyph/agy-claude-studio](https://github.com/eosglyph/agy-claude-studio) | 插件内 / GitHub Release | 原生界面美学插件（暖灰/黑曜石配色、毛玻璃、模型选择器、Clawd 等） |
 | **agy-fast** | `agy-fast` | `0.3.5` | [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast) | 内置 updater / GitHub Release | 非侵入式 MCP 加速插件（批量搜索、原子多文件编辑、符号切片读取、并发检查与会话快照） |
 | **Usage & Speed Monitor** | `usage-monitor` | `1.6.6` | [yuhuan-dev/antigravity-usage-monitor](https://github.com/yuhuan-dev/antigravity-usage-monitor) | 插件内 / GitHub Release | 实时生成速度、TTFT、上下文与配额监控插件 |
 | **Chrome DevTools** | `chrome-devtools-plugin` | `1.15.0` | 官方插件市场（[ChromeDevTools/chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp)） | 插件市场 | Chrome DevTools & Puppeteer 自动化与调试插件 |
